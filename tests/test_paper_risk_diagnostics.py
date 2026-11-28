@@ -1,0 +1,64 @@
+import unittest
+from datetime import datetime, timezone
+
+from paper_risk_diagnostics import build_paper_risk_diagnostic_lines
+
+
+def snapshot(cash=7.92, daily_start=8.0, capital=8.0,
+             daily_date="2026-11-28", daily_pct=1.0, max_pct=3.0):
+    return {
+        "initial_capital": capital,
+        "cash": cash,
+        "daily_start_equity": daily_start,
+        "daily_loss_percent": daily_pct,
+        "max_loss_percent": max_pct,
+        "daily_loss_date": daily_date,
+        "position": None,
+        "halted": True,
+        "halt_reason": "EMERGENCY_STOP",
+        "halt_detail": "operator requested emergency stop",
+    }
+
+
+class PaperRiskDiagnosticTests(unittest.TestCase):
+    def test_reports_daily_loss_limit_even_if_persisted_reason_is_emergency_stop(self):
+        lines = build_paper_risk_diagnostic_lines(
+            snapshot(), now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
+        )
+        joined = "\n".join(lines)
+        self.assertIn("وضعیت عددی سقف زیان روزانه: ACTIVE", joined)
+        self.assertIn("علت ثبت‌شده توقف موتور: EMERGENCY_STOP", joined)
+
+    def test_reports_cumulative_loss_independently(self):
+        lines = build_paper_risk_diagnostic_lines(
+            snapshot(cash=7.75), now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
+        )
+        self.assertIn("وضعیت عددی سقف زیان تجمعی: ACTIVE", "\n".join(lines))
+
+    def test_next_utc_reset_is_next_midnight(self):
+        lines = build_paper_risk_diagnostic_lines(
+            snapshot(cash=8.0),
+            now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc),
+        )
+        self.assertIn(
+            "بازنشانی بعدی روز UTC: 2026-11-29 00:00:00 UTC", "\n".join(lines)
+        )
+
+    def test_diagnostic_does_not_mutate_input_state(self):
+        state = snapshot()
+        before = dict(state)
+        build_paper_risk_diagnostic_lines(
+            state, now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
+        )
+        self.assertEqual(state, before)
+
+    def test_invalid_state_fails_read_only_without_crashing(self):
+        self.assertTrue(
+            build_paper_risk_diagnostic_lines({})[0].startswith(
+                "وضعیت محاسبات ریسک آزمایشی: ERROR:"
+            )
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
