@@ -1,0 +1,226 @@
+"""Read-only public market-data ingestion, independent of paper execution.
+
+This worker owns only a WebSocket subscription, a candle builder and durable
+candle storage. It deliberately has no dependency on paper engines,
+coordinators, signals, intents, account credentials or order APIs.
+"""
+import threading
+import time
+
+from android_tls import tabdeal_websocket_ssl_options
+from candle_archive import record_closed_candles
+from candle_history import save_candle_cache, validate_closed_candles
+from market_candles import TradeCandleBuilder
+from trade_stream_probe import (
+    BROADCAST_URL,
+    is_trade_timestamp_fresh,
+    parse_trade_message,
+)
+from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
+
+
+class ReadOnlyMarketDataWorker:
+    """Collect and persist verified candles; never evaluates or executes trades."""
+
+    def __init__(
+        self, symbol, archive_path, cache_path=None, stop_event=None,
+        on_status=None, on_health=None, websocket_app_factory=None,
+        clock=None, sleep=None,
+    ):
+        if not isinstance(symbol, str) or not symbol.endswith("_USDT"):
+            raise ValueError("symbol must be an exchange-native USDT futures symbol")
+        self.symbol = symbol.upper()
+        self.archive_path = archive_path
+        self.cache_path = cache_path
+        self.stop_event = stop_event or threading.Event()
+        self.on_status = on_status
+        self.on_health = on_health
+        self.websocket_app_factory = websocket_app_factory
+        self.clock = clock or time.monotonic
+        self.sleep = sleep or time.sleep
+        self.builder = TradeCandleBuilder(self.symbol, max_candles=2000)
+        self._lock = threading.RLock()
+        self._ws = None
+        self._health = {
+            "mode": "read_only_market_data",
+            "worker_phase": "idle",
+            "symbol": self.symbol,
+            "websocket_connected": False,
+            "received_messages": 0,
+            "valid_market_trades": 0,
+            "closed_candles": 0,
+            "durable_candle_count": 0,
+            "last_error": "",
+            "live_orders": False,
+            "paper_execution": False,
+        }
+
+    def _publish(self, **values):
+        with self._lock:
+            self._health.update(values)
+            snapshot = dict(self._health)
+        if callable(self.on_health):
+            try:
+                self.on_health(snapshot)
+            except Exception:
+                pass
+        return snapshot
+
+    def status(self):
+        with self._lock:
+            return dict(self._health)
+
+    def stop(self):
+        self.stop_event.set()
+        ws = self._ws
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+    def process_message(self, message, now_ms=None):
+        """Validate one broadcast frame; accept only this symbol's fresh trades."""
+        self._publish(received_messages=self._health["received_messages"] + 1)
+        parsed = parse_trade_message(message)
+        if not parsed.get("ok"):
+            return {"accepted": False, "reason": parsed.get("reason", "invalid_message")}
+        if parsed.get("symbol") != self.symbol:
+            return {"accepted": False, "reason": "symbol_mismatch"}
+        if not is_trade_timestamp_fresh(parsed.get("timestamp_ms"), now_ms=now_ms):
+            return {"accepted": False, "reason": "stale_trade"}
+        result = self.builder.add_trade(parsed)
+        if not result.get("accepted"):
+            return result
+        self._publish(
+            valid_market_trades=self._health["valid_market_trades"] + 1,
+            last_trade_timestamp_ms=parsed["timestamp_ms"],
+        )
+        # The one-symbol subscription provides a conservative event-time
+        # watermark. A 30-second grace period avoids finalizing on a delayed tick.
+        finalized = self.builder.finalize_due(
+            parsed["timestamp_ms"], grace_ms=30_000
+        )
+        if finalized.get("finalized"):
+            self._persist_closed_candles()
+        self._publish(
+            closed_candles=len(self.builder.closed),
+            builder_ready=bool(self.builder.is_ready),
+        )
+        return {"accepted": True, "builder": result, "finalized": finalized}
+
+    def _persist_closed_candles(self):
+        rows = validate_closed_candles(
+            list(self.builder.closed), int(time.time() * 1000),
+            interval_ms=self.builder.interval_ms,
+            limit=self.builder.closed.maxlen,
+        )
+        if not rows:
+            return 0
+        count = record_closed_candles(
+            self.archive_path, self.symbol, rows,
+            interval_ms=self.builder.interval_ms,
+        )
+        if self.cache_path:
+            save_candle_cache(self.cache_path, self.symbol, rows)
+        self._publish(durable_candle_count=count)
+        return count
+
+    def run(self):
+        """Run bounded reconnects until stopped; transport errors never enable trading."""
+        try:
+            import websocket
+        except Exception as exc:
+            self._publish(worker_phase="unavailable",
+                          last_error="websocket_import: {}".format(type(exc).__name__))
+            return
+
+        factory = self.websocket_app_factory or websocket.WebSocketApp
+        attempt = 0
+        while not self.stop_event.is_set():
+            attempt += 1
+            watchdog = TradeStreamWatchdog(silence_timeout=45.0, clock=self.clock)
+            socket_state = {"opened": False, "error": None}
+
+            def on_open(ws):
+                socket_state["opened"] = True
+                watchdog.connected()
+                self._ws = ws
+                try:
+                    # Verified Tabdeal public-feed protocol: plain-text symbol.
+                    ws.send(self.symbol)
+                    self._publish(worker_phase="connected_waiting_for_trade",
+                                  websocket_connected=True, retry_attempt=attempt)
+                except Exception as exc:
+                    socket_state["error"] = "subscribe: {}".format(type(exc).__name__)
+                    ws.close()
+
+            def on_message(ws, message):
+                outcome = self.process_message(message)
+                if outcome.get("accepted"):
+                    watchdog.mark_valid_trade()
+                elif outcome.get("reason") not in {
+                    "non_trade_event", "symbol_mismatch", "stale_trade"
+                }:
+                    self._publish(last_rejected_message=outcome.get("reason", "invalid"))
+
+            def on_error(ws, error):
+                socket_state["error"] = "{}: {}".format(
+                    type(error).__name__, str(error)[:120]
+                )
+
+            def on_close(ws, code, reason):
+                self._publish(websocket_connected=False)
+
+            app = None
+            try:
+                app = factory(
+                    BROADCAST_URL, on_open=on_open, on_message=on_message,
+                    on_error=on_error, on_close=on_close,
+                )
+                self._ws = app
+                self._publish(worker_phase="connecting",
+                              websocket_connected=False, retry_attempt=attempt)
+                monitor_stop = threading.Event()
+
+                def monitor():
+                    while not monitor_stop.wait(1.0):
+                        if self.stop_event.is_set():
+                            try:
+                                app.close()
+                            except Exception:
+                                pass
+                            return
+                        if socket_state["opened"] and watchdog.is_stale():
+                            self._publish(last_error="valid_trade_watchdog_timeout")
+                            try:
+                                app.close()
+                            except Exception:
+                                pass
+                            return
+
+                monitor_thread = threading.Thread(target=monitor, daemon=True)
+                monitor_thread.start()
+                try:
+                    app.run_forever(
+                        sslopt=tabdeal_websocket_ssl_options(),
+                        ping_interval=20, ping_timeout=10,
+                    )
+                finally:
+                    monitor_stop.set()
+                    monitor_thread.join(timeout=1.5)
+            except Exception as exc:
+                socket_state["error"] = "{}: {}".format(
+                    type(exc).__name__, str(exc)[:120]
+                )
+            finally:
+                self._ws = None
+                self._publish(websocket_connected=False)
+            if self.stop_event.is_set():
+                break
+            self._publish(worker_phase="reconnecting",
+                          last_error=socket_state["error"] or "socket_closed")
+            delay = reconnect_backoff_seconds(attempt)
+            if self.stop_event.wait(delay):
+                break
+        self._publish(worker_phase="stopped", websocket_connected=False)
