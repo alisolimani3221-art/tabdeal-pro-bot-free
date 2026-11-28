@@ -60,6 +60,7 @@ from paper_trader import (PaperTradingEngine, diagnose_signal,
 from trade_stream_probe import (
     BROADCAST_URL, parse_trade_message, is_trade_timestamp_fresh,
 )
+from market_data_worker import ReadOnlyMarketDataWorker
 from openai_assistant import analyze_with_openai
 from ai_diagnostics import (build_ai_diagnostic_context,
                              build_engine_health_report_lines)
@@ -2076,6 +2077,18 @@ class FuturesAnalyzerApp(App):
         )
         rearm_button.bind(on_press=lambda _button: self.request_rearm_paper_runner())
         body.add_widget(rearm_button)
+        data_controls = BoxLayout(orientation="horizontal", spacing=dp(7),
+                                  size_hint_y=None, height=dp(42))
+        data_start_button = Button(
+            markup=True, text=fa("شروع پایش فقط داده"), font_name=FONT_NAME,
+            background_normal="", background_color=(0.10, 0.38, 0.34, 1),
+        )
+        data_stop_button = Button(
+            markup=True, text=fa("توقف پایش داده"), font_name=FONT_NAME,
+        )
+        data_controls.add_widget(data_start_button)
+        data_controls.add_widget(data_stop_button)
+        body.add_widget(data_controls)
         controls = BoxLayout(orientation="horizontal", spacing=dp(7),
                              size_hint_y=None, height=dp(48))
         start_button = Button(markup=True, text=fa("شروع آزمایش"), font_name=FONT_NAME)
@@ -2092,6 +2105,8 @@ class FuturesAnalyzerApp(App):
         self.auto_popup = popup
         start_button.bind(on_press=lambda _button: self.start_auto_paper_trader())
         stop_button.bind(on_press=lambda _button: self.stop_auto_paper_trader())
+        data_start_button.bind(on_press=lambda _button: self.start_read_only_market_data())
+        data_stop_button.bind(on_press=lambda _button: self.stop_read_only_market_data())
         close_button.bind(on_press=popup.dismiss)
         popup.open()
         if not getattr(self, "runtime_lock_ready", False):
@@ -2107,6 +2122,84 @@ class FuturesAnalyzerApp(App):
             ))
         else:
             self.update_auto_status("قفل انحصاری اجرای برنامه در حافظه داخلی برقرار است؛ شبیه‌ساز فقط آزمایشی است و سفارش واقعی ارسال نمی‌کند.")
+
+    def start_read_only_market_data(self):
+        """Start public candle collection without touching any paper-trading gate."""
+        thread = getattr(self, "read_only_market_data_thread", None)
+        if thread is not None and thread.is_alive():
+            self.update_auto_status("پایش فقط داده از قبل فعال است؛ هیچ معامله‌ای اجرا نمی‌شود.")
+            return
+        symbol = str(self.current_symbol).upper()
+        if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
+            self.update_auto_status("نماد برای پایش داده معتبر نیست.")
+            return
+        archive_path = os.path.join(self.user_data_dir, "closed-candles.sqlite3")
+        cache_path = os.path.join(self.user_data_dir, "candle-cache", symbol + ".json")
+        builder = TradeCandleBuilder(symbol, max_candles=2000)
+        try:
+            archived = load_latest_contiguous_candles(
+                archive_path, symbol, int(time.time() * 1000),
+                interval_ms=builder.interval_ms, limit=builder.closed.maxlen,
+            )
+            if archived:
+                builder.restore_closed_candles(archived)
+        except Exception as exc:
+            self.update_auto_status(
+                "بازیابی تاریخچه برای پایش فقط داده ناموفق بود: "
+                + type(exc).__name__
+            )
+            return
+
+        def report_health(snapshot):
+            phase = snapshot.get("worker_phase", "running")
+            count = snapshot.get("closed_candles", 0)
+            durable = snapshot.get("durable_candle_count", 0)
+            message = (
+                "پایش فقط داده فعال است: {} | وضعیت اتصال: {} | "
+                "کندل بسته: {} | ذخیره دائمی: {}. "
+                "اجرای معامله آزمایشی و ارسال سفارش واقعی غیرفعال است."
+            ).format(symbol, phase, count, durable)
+            Clock.schedule_once(
+                lambda _dt, value=message: self.update_auto_status(value), 0
+            )
+
+        worker = ReadOnlyMarketDataWorker(
+            symbol, archive_path, cache_path=cache_path,
+            on_health=report_health,
+        )
+        worker.builder = builder
+        self.read_only_market_data_worker = worker
+        self.auto_candle_builder = builder
+        self.auto_candle_archive_path = archive_path
+        self.auto_candle_cache_path = cache_path
+        thread = threading.Thread(
+            target=worker.run, name="ReadOnlyMarketData-" + symbol, daemon=True
+        )
+        self.read_only_market_data_thread = thread
+        thread.start()
+        self.update_auto_status(
+            "پایش فقط داده برای {} شروع شد. قفل معاملات دست‌نخورده است؛ "
+            "فقط معاملات عمومی بازار دریافت و کندل‌های بسته ذخیره می‌شوند."
+            .format(symbol)
+        )
+
+    def stop_read_only_market_data(self, timeout=3.0):
+        """Stop only the read-only collector; do not change emergency/risk state."""
+        worker = getattr(self, "read_only_market_data_worker", None)
+        thread = getattr(self, "read_only_market_data_thread", None)
+        if worker is None or thread is None:
+            self.update_auto_status("پایش فقط داده در حال اجرا نیست.")
+            return True
+        worker.stop()
+        if thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=max(0.0, float(timeout)))
+        stopped = not thread.is_alive()
+        self.update_auto_status(
+            "پایش فقط داده متوقف شد؛ قفل ایمنی معاملات تغییری نکرد."
+            if stopped else
+            "درخواست توقف پایش فقط داده ارسال شد؛ خروج رشته هنوز کامل نشده است."
+        )
+        return stopped
 
     def _persist_paper_engine_state(self, engine):
         """Durably persist the latest paper-only snapshot under one writer lock."""
@@ -2341,6 +2434,16 @@ class FuturesAnalyzerApp(App):
                 + type(exc).__name__ + ": " + str(exc)[:120]
             )
             return
+        # Only after the strict paper-runner gate succeeds may the read-only
+        # collector be handed off. If the gate fails, candle collection stays up.
+        data_thread = getattr(self, "read_only_market_data_thread", None)
+        if data_thread is not None and data_thread.is_alive():
+            self.stop_read_only_market_data(timeout=3.0)
+            if data_thread.is_alive():
+                self.update_auto_status(
+                    "شروع شبیه‌ساز انجام نشد؛ ابتدا باید پایش فقط داده کاملاً متوقف شود."
+                )
+                return
         symbol = str(self.current_symbol).upper()
         if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
             self.update_auto_status("نماد انتخاب‌شده معتبر نیست؛ شروع انجام نشد.")
