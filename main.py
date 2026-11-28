@@ -2177,11 +2177,18 @@ class FuturesAnalyzerApp(App):
         )
         self.read_only_market_data_thread = thread
         thread.start()
-        self.update_auto_status(
+        keepalive_started = self._start_background_market_service()
+        message = (
             "پایش فقط داده برای {} شروع شد. قفل معاملات دست‌نخورده است؛ "
             "فقط معاملات عمومی بازار دریافت و کندل‌های بسته ذخیره می‌شوند."
-            .format(symbol)
-        )
+        ).format(symbol)
+        if not keepalive_started:
+            message += (
+                " سرویس نگهدارنده پس‌زمینه فعال نشد؛ پایداری دریافت داده هنگام "
+                "خاموشی صفحه تضمین‌شده نیست: "
+                + str(getattr(self, "_background_service_error", "unknown"))
+            )
+        self.update_auto_status(message)
 
     def stop_read_only_market_data(self, timeout=3.0):
         """Stop only the read-only collector; do not change emergency/risk state."""
@@ -2194,6 +2201,9 @@ class FuturesAnalyzerApp(App):
         if thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=max(0.0, float(timeout)))
         stopped = not thread.is_alive()
+        paper_thread = getattr(self, "auto_trader_thread", None)
+        if stopped and (paper_thread is None or not paper_thread.is_alive()):
+            self._stop_background_market_service()
         self.update_auto_status(
             "پایش فقط داده متوقف شد؛ قفل ایمنی معاملات تغییری نکرد."
             if stopped else
