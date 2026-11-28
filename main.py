@@ -52,6 +52,7 @@ from candle_history import (load_candle_cache, save_candle_cache,
                             validate_closed_candles, archive_candle_cache)
 from candle_archive import (record_closed_candles, count_closed_candles,
                             load_latest_contiguous_candles)
+from paper_risk_diagnostics import build_paper_risk_diagnostic_lines
 from paper_trader import (PaperTradingEngine, diagnose_signal,
                           prepare_live_market_snapshot, paper_scan_due,
                           reconcile_paper_market_tick, PAPER_SCAN_INTERVAL_SECONDS,
@@ -1774,6 +1775,7 @@ class FuturesAnalyzerApp(App):
         depth_status = "OK" if results.get("bids") and results.get("asks") else "NOT VERIFIED"
         coordinator_status = "UNAVAILABLE"
         paper_state_status = "NOT FOUND"
+        paper_risk_lines = []
         try:
             session = getattr(self, "coordinator_session", None)
             if session is not None:
@@ -1798,6 +1800,7 @@ class FuturesAnalyzerApp(App):
                 with open(paper_path, "r", encoding="utf-8") as paper_file:
                     paper_state = json.load(paper_file)
                 if isinstance(paper_state, dict):
+                    paper_risk_lines = build_paper_risk_diagnostic_lines(paper_state)
                     paper_state_status = "halted={}; reason={!r}; detail={!r}; has_position={}; closed_trades={}".format(
                         paper_state.get("halted"), paper_state.get("halt_reason"),
                         paper_state.get("halt_detail"), paper_state.get("position") is not None,
@@ -1846,6 +1849,7 @@ class FuturesAnalyzerApp(App):
             "آخرین بررسی اتصال: " + str(getattr(self, "last_diagnostic_time", "نامشخص")),
             "وضعیت کلید امن API: " + credential_status,
         ]
+        lines.extend(paper_risk_lines)
         lines.extend(build_engine_health_report_lines(self))
         for key in ("website", "market_ping", "ping_error", "market_info", "depth_status",
                     "depth_http", "depth_content_type", "market_symbol",
