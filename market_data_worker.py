@@ -209,7 +209,7 @@ class ReadOnlyMarketDataWorker:
                 try:
                     app.run_forever(
                         sslopt=tabdeal_websocket_ssl_options(),
-                        ping_interval=20, ping_timeout=10, timeout=12,
+                        ping_interval=20, ping_timeout=10,
                     )
                 finally:
                     monitor_stop.set()
