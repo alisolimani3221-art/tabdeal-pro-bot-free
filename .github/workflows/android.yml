@@ -48,6 +48,7 @@ on:
       - fix/preserve-closed-candles-on-reconnect-20261127
       - fix/android-foreground-market-service-v156-20261127
       - feature/smart-mtf-trend-analysis-v157-20261128
+      - fix/v1.60-paper-risk-diagnostics-20261128
       # Isolated v1.53 staged-warmup regression verification branch.
     paths:
       - 'main.py'
@@ -80,6 +81,7 @@ on:
       - 'risk_analysis.py'
       - 'requirements.txt'
       - 'paper_trader.py'
+      - 'paper_risk_diagnostics.py'
       - 'paper_engine_state_store.py'
       - 'tabdeal_trade.py'
       - 'trade_state_store.py'
