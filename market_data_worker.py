@@ -137,12 +137,17 @@ class ReadOnlyMarketDataWorker:
 
         factory = self.websocket_app_factory or websocket.WebSocketApp
         attempt = 0
+        connected_once = False
         while not self.stop_event.is_set():
             attempt += 1
             watchdog = TradeStreamWatchdog(silence_timeout=45.0, clock=self.clock)
             socket_state = {"opened": False, "error": None}
 
             def on_open(ws):
+                nonlocal connected_once
+                if connected_once:
+                    self.builder.reset_after_reconnect()
+                connected_once = True
                 socket_state["opened"] = True
                 watchdog.connected()
                 self._ws = ws
@@ -204,7 +209,7 @@ class ReadOnlyMarketDataWorker:
                 try:
                     app.run_forever(
                         sslopt=tabdeal_websocket_ssl_options(),
-                        ping_interval=20, ping_timeout=10,
+                        ping_interval=20, ping_timeout=10, timeout=12,
                     )
                 finally:
                     monitor_stop.set()
