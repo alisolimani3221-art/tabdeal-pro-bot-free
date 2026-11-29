@@ -95,6 +95,14 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("data_worker.is_alive()", start)
         self.assertIn("self._stop_background_market_service()", start)
 
+    def test_startup_schedules_read_only_data_fallback_after_paper_start_attempt(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source[source.index("    def on_start(self):"):]
+        self.assertIn("start_data_if_paper_runner_is_blocked", start)
+        self.assertIn("self.start_read_only_market_data()", start)
+        self.assertIn("Clock.schedule_once(start_data_if_paper_runner_is_blocked, 1.5)", start)
+        self.assertIn("paper_worker.is_alive()", start)
+
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
         for permission in (
