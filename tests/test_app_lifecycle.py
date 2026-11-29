@@ -141,9 +141,10 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app.start_auto_paper_trader = Mock()
             app.on_start()
 
-        clock.schedule_once.assert_called_once()
-        callback, delay = clock.schedule_once.call_args.args
+        self.assertEqual(clock.schedule_once.call_count, 2)
+        callback, delay = clock.schedule_once.call_args_list[0].args
         self.assertEqual(delay, 0.5)
+        self.assertEqual(clock.schedule_once.call_args_list[1].args[1], 1.5)
         app.start_auto_paper_trader.assert_not_called()
         callback(0)
         app.start_auto_paper_trader.assert_called_once_with()
