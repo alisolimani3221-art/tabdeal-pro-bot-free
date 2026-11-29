@@ -6,6 +6,7 @@ coordinators, signals, intents, account credentials or order APIs.
 """
 import math
 import threading
+import certifi
 import time
 
 from android_tls import tabdeal_websocket_ssl_options
@@ -206,7 +207,7 @@ class ReadOnlyMarketDataWorker:
                               websocket_connected=False, retry_attempt=attempt)
                 def run_socket():
                     app.run_forever(
-                        sslopt=tabdeal_websocket_ssl_options(),
+                        sslopt=tabdeal_websocket_ssl_options(certifi.where()),
                         ping_interval=20, ping_timeout=10,
                     )
 
