@@ -204,26 +204,30 @@ class ReadOnlyMarketDataWorker:
                               websocket_connected=False, retry_attempt=attempt)
                 monitor_stop = threading.Event()
                 connection_started = self.clock()
+                handshake_timer = None
 
-                # Poll promptly for short configured handshake deadlines while
-                # keeping the production monitor lightweight.
-                monitor_interval = min(1.0, max(0.02, self.handshake_timeout / 4.0))
+                def close_for_handshake_timeout():
+                    if socket_state["opened"] or self.stop_event.is_set():
+                        return
+                    socket_state["error"] = "websocket_handshake_timeout"
+                    self._publish(
+                        worker_phase="reconnecting",
+                        last_error="websocket_handshake_timeout",
+                    )
+                    try:
+                        app.close()
+                    except Exception:
+                        pass
+
+                handshake_timer = threading.Timer(
+                    self.handshake_timeout, close_for_handshake_timeout
+                )
+                handshake_timer.daemon = True
+                handshake_timer.start()
 
                 def monitor():
-                    while not monitor_stop.wait(monitor_interval):
+                    while not monitor_stop.wait(1.0):
                         if self.stop_event.is_set():
-                            try:
-                                app.close()
-                            except Exception:
-                                pass
-                            return
-                        if (not socket_state["opened"]
-                                and self.clock() - connection_started >= self.handshake_timeout):
-                            socket_state["error"] = "websocket_handshake_timeout"
-                            self._publish(
-                                worker_phase="reconnecting",
-                                last_error="websocket_handshake_timeout",
-                            )
                             try:
                                 app.close()
                             except Exception:
@@ -247,6 +251,9 @@ class ReadOnlyMarketDataWorker:
                     )
                 finally:
                     monitor_stop.set()
+                    if handshake_timer is not None:
+                        handshake_timer.cancel()
+                        handshake_timer.join(timeout=1.0)
                     monitor_thread.join(timeout=1.5)
             except Exception as exc:
                 socket_state["error"] = "{}: {}".format(
