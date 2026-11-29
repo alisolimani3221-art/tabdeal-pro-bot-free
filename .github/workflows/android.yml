@@ -27,6 +27,7 @@ on:
       - fix/orderbook-symbol-canonicalization-20261126
       - fix/persist-and-resume-candle-history-20261126
       - fix/preserve-closed-candles-on-reconnect-20261127
+      - fix/v1.60-paper-risk-diagnostics-20261128
   push:
     branches:
       - release/v1.49
