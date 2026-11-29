@@ -10,7 +10,7 @@ import certifi
 import time
 
 from android_tls import tabdeal_websocket_ssl_options
-from candle_archive import record_closed_candles
+from candle_archive import count_closed_candles, record_closed_candles
 from candle_history import save_candle_cache, validate_closed_candles
 from market_candles import TradeCandleBuilder
 from trade_stream_probe import (
@@ -80,6 +80,20 @@ class ReadOnlyMarketDataWorker:
     def status(self):
         with self._lock:
             return dict(self._health)
+
+    def sync_builder_snapshot(self):
+        """Publish restored candle history before the first live trade arrives."""
+        with self._lock:
+            closed_count = len(self.builder.closed)
+            builder_ready = bool(self.builder.is_ready)
+        durable_count = count_closed_candles(
+            self.archive_path, self.symbol, self.builder.interval_ms
+        )
+        return self._publish(
+            closed_candles=closed_count,
+            durable_candle_count=durable_count,
+            builder_ready=builder_ready,
+        )
 
     def stop(self):
         self.stop_event.set()
