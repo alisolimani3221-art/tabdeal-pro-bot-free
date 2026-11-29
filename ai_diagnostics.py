@@ -370,3 +370,44 @@ def build_engine_health_report_lines(app):
         "آخرین خطای کارگر فقط داده: " + (data["last_error"] or "ندارد"),
     ])
     return lines
+
+
+
+def build_orderbook_health_report_lines(app):
+    """Report the latest order-book poll outcome, not merely an older valid snapshot."""
+    diagnostics = getattr(app, "last_diagnostic_results", {})
+    diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+    snapshot = getattr(app, "last_market_snapshot", {})
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    bids = snapshot.get("bids", diagnostics.get("bids", []))
+    asks = snapshot.get("asks", diagnostics.get("asks", []))
+    bids = bids if isinstance(bids, (list, tuple)) else []
+    asks = asks if isinstance(asks, (list, tuple)) else []
+    last_error = _safe_status(getattr(app, "orderbook_last_error", ""), 220)
+    last_success = _safe_status(
+        getattr(app, "orderbook_last_success_at", "")
+        or diagnostics.get("orderbook_poll_last_success", ""), 80
+    )
+    updates = getattr(app, "orderbook_update_count", diagnostics.get("orderbook_poll_updates", 0))
+    if type(updates) is not int or updates < 0:
+        updates = 0
+    if last_error:
+        state = "POLL_FAILED_STALE" if last_success else "POLL_FAILED_NO_VALID_SNAPSHOT"
+    elif last_success:
+        state = "LATEST_POLL_SUCCESS"
+    elif bids and asks:
+        state = "INITIAL_CHECK_SUCCESS_ONLY"
+    else:
+        state = "NOT_VERIFIED"
+    symbol = _safe_status(
+        snapshot.get("symbol") or diagnostics.get("market_symbol")
+        or getattr(app, "current_symbol", "unknown"), 40
+    )
+    return [
+        "وضعیت آخرین دریافت دفتر سفارش: " + state,
+        "نماد آخرین تصویر دفتر سفارش: " + symbol,
+        "ردیف‌های معتبر تصویر ذخیره‌شده: خرید={} | فروش={}".format(len(bids), len(asks)),
+        "تعداد دریافت‌های خودکار موفق: " + str(updates),
+        "زمان آخرین دریافت خودکار موفق: " + (last_success or "ثبت نشده"),
+        "خطای آخرین دریافت خودکار: " + (last_error or "ندارد"),
+    ]
