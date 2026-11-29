@@ -310,7 +310,7 @@ def build_engine_health_report_lines(app):
         item = health.get(key)
         return "not recorded" if item is None else "{:.1f}".format(float(item))
 
-    return [
+    lines = [
         "سلامت جریان معاملات: " + value("health_state", "UNKNOWN"),
         "مرحله کاری موتور: " + value("worker_phase"),
         "اتصال WebSocket: " + value("websocket_connected", "false"),
