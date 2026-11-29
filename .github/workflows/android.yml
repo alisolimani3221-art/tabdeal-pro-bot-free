@@ -68,6 +68,7 @@ on:
       - 'trade_broadcast_capacity_probe.py'
       - 'orderbook_multisymbol_ws_probe.py'
       - 'market_candles.py'
+      - 'market_data_worker.py'
       - 'candle_history.py'
       - 'candle_archive.py'
       - 'multi_symbol_paper_coordinator.py'
