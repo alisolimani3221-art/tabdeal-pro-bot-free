@@ -205,8 +205,12 @@ class ReadOnlyMarketDataWorker:
                 monitor_stop = threading.Event()
                 connection_started = self.clock()
 
+                # Poll promptly for short configured handshake deadlines while
+                # keeping the production monitor lightweight.
+                monitor_interval = min(1.0, max(0.02, self.handshake_timeout / 4.0))
+
                 def monitor():
-                    while not monitor_stop.wait(1.0):
+                    while not monitor_stop.wait(monitor_interval):
                         if self.stop_event.is_set():
                             try:
                                 app.close()
