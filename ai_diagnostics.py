@@ -170,6 +170,56 @@ def _engine_health(app, worker_alive):
     return result
 
 
+def _read_only_market_data_health(app):
+    """Report the independent public-data worker without conflating it with paper execution."""
+    worker = getattr(app, "read_only_market_data_worker", None)
+    thread = getattr(app, "read_only_market_data_thread", None)
+    alive = bool(thread is not None and thread.is_alive())
+    if worker is None:
+        return {
+            "state": "NOT_STARTED",
+            "thread_alive": alive,
+            "websocket_connected": False,
+            "worker_phase": "not_started",
+            "received_messages": 0,
+            "valid_market_trades": 0,
+            "closed_candles": 0,
+            "durable_candle_count": 0,
+            "last_error": "",
+        }
+    try:
+        snapshot = worker.status()
+    except Exception as exc:
+        snapshot = {"worker_phase": "status_error",
+                    "last_error": type(exc).__name__}
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    connected = bool(snapshot.get("websocket_connected"))
+    phase = _safe_status(snapshot.get("worker_phase", "unknown"), 80)
+    if not alive:
+        state = "WORKER_STOPPED"
+    elif connected:
+        state = "CONNECTED"
+    else:
+        state = "CONNECTING_OR_DISCONNECTED"
+    result = {
+        "state": state,
+        "thread_alive": alive,
+        "websocket_connected": connected,
+        "worker_phase": phase,
+        "received_messages": snapshot.get("received_messages", 0),
+        "valid_market_trades": snapshot.get("valid_market_trades", 0),
+        "closed_candles": snapshot.get("closed_candles", 0),
+        "durable_candle_count": snapshot.get("durable_candle_count", 0),
+        "last_error": _safe_status(snapshot.get("last_error", ""), 240),
+    }
+    for key in ("received_messages", "valid_market_trades",
+                "closed_candles", "durable_candle_count"):
+        value = result[key]
+        result[key] = value if type(value) is int and value >= 0 else 0
+    return result
+
+
 def build_ai_diagnostic_context(app):
     """Build a read-only snapshot; never include account data, API keys or secrets."""
     diagnostics = _bounded_mapping(
@@ -208,6 +258,7 @@ def build_ai_diagnostic_context(app):
         ),
         "market_snapshot": market,
         "technical_analysis": technical,
+        "read_only_market_data": _read_only_market_data_health(app),
         "engine": {
             "thread_alive": worker_alive,
             "worker_status": _safe_status(
@@ -304,3 +355,18 @@ def build_engine_health_report_lines(app):
         "عمر اتصال WebSocket (ثانیه): " + age("connected_age_seconds"),
         "آخرین خطای جریان: " + value("last_stream_error", "ندارد")[:240],
     ]
+    # This collector is deliberately independent of the paper engine and its
+    # emergency/risk gates; expose its own transport and ingestion evidence.
+    data = _read_only_market_data_health(app)
+    lines.extend([
+        "وضعیت پایش فقط داده: " + data["state"],
+        "مرحله کارگر فقط داده: " + data["worker_phase"],
+        "رشته کارگر فقط داده زنده: " + str(data["thread_alive"]),
+        "اتصال WebSocket فقط داده: " + str(data["websocket_connected"]),
+        "پیام‌های دریافتی کارگر فقط داده: " + str(data["received_messages"]),
+        "معاملات معتبر کارگر فقط داده: " + str(data["valid_market_trades"]),
+        "کندل‌های بسته کارگر فقط داده: " + str(data["closed_candles"]),
+        "کندل‌های ذخیره‌شده کارگر فقط داده: " + str(data["durable_candle_count"]),
+        "آخرین خطای کارگر فقط داده: " + (data["last_error"] or "ندارد"),
+    ])
+    return lines
