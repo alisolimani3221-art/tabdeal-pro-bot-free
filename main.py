@@ -63,7 +63,8 @@ from trade_stream_probe import (
 from market_data_worker import ReadOnlyMarketDataWorker
 from openai_assistant import analyze_with_openai
 from ai_diagnostics import (build_ai_diagnostic_context,
-                             build_engine_health_report_lines)
+                             build_engine_health_report_lines,
+                             build_orderbook_health_report_lines)
 from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
 from app_runtime_guard import AppRuntimeGuard
 from trade_coordinator_session import TradeCoordinatorSession
@@ -1852,6 +1853,7 @@ class FuturesAnalyzerApp(App):
         ]
         lines.extend(paper_risk_lines)
         lines.extend(build_engine_health_report_lines(self))
+        lines.extend(build_orderbook_health_report_lines(self))
         for key in ("website", "market_ping", "ping_error", "market_info", "depth_status",
                     "depth_http", "depth_content_type", "market_symbol",
                     "depth_diagnostic", "market_error", "analysis_error", "summary_error"):
