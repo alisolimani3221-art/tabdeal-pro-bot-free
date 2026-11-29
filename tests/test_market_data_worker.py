@@ -156,11 +156,13 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 websocket_app_factory=OpenWebSocketApp,
                 handshake_timeout=1.0,
             )
+            worker._publish(last_error="WebSocketBadStatusException: Handshake status 502 Bad Gateway")
             thread = threading.Thread(target=worker.run, daemon=True)
             with patch.dict("sys.modules", {"websocket": SimpleNamespace(WebSocketApp=OpenWebSocketApp)}):
                 thread.start()
                 self.assertTrue(opened.wait(1.5), "successful WebSocket handshake callback did not run")
                 self.assertEqual(worker.status()["worker_phase"], "connected_waiting_for_trade")
+                self.assertEqual(worker.status()["last_error"], "")
                 self.assertTrue(thread.is_alive(), "successful handshake was closed by its timeout")
                 worker.stop()
                 thread.join(timeout=2.5)
