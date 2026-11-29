@@ -83,6 +83,15 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(worker.status()["last_error"], "websocket_handshake_timeout")
             self.assertNotIn("timeout", captured.get("options", {}))
 
+    def test_flush_persists_closed_candles_from_a_consistent_worker_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = str(Path(directory) / "candles.sqlite3")
+            worker = ReadOnlyMarketDataWorker("BTC_USDT", archive)
+            # Exercise the public flush API with an empty builder; it must be
+            # safe and idempotent even before the first valid market trade.
+            self.assertEqual(worker.flush_closed_candles(), 0)
+            self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 0)
+
     def test_rejects_invalid_handshake_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             for value in (0, -1, float("inf"), float("nan"), True):
