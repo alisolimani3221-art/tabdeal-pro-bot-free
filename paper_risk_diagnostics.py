@@ -46,6 +46,7 @@ def build_paper_risk_diagnostic_lines(state, now=None):
         cumulative_floor = capital * (1.0 - cumulative_pct / 100.0)
         daily_loss = max(0.0, daily_start - cash)
         cumulative_loss = max(0.0, capital - cash)
+        daily_period_current = stored_day == current.date().isoformat()
         daily_active = cash <= daily_floor
         cumulative_active = cash <= cumulative_floor
         next_utc = datetime.combine(
@@ -56,11 +57,15 @@ def build_paper_risk_diagnostic_lines(state, now=None):
             "سرمایه اولیه آزمایشی (USDT): {:.8f}".format(capital),
             "موجودی نقدی آزمایشی (USDT): {:.8f}".format(cash),
             "مبنای محاسبه زیان روز UTC: " + stored_day,
+            "وضعیت تاریخ مبنای روز UTC: " + ("CURRENT" if daily_period_current else "STALE_SNAPSHOT"),
             "سرمایه مبنای روز UTC (USDT): {:.8f}".format(daily_start),
             "سقف زیان روزانه: {:.4f}%".format(daily_pct),
             "مرز توقف زیان روزانه (USDT): {:.8f}".format(daily_floor),
             "زیان روزانه فعلی (USDT): {:.8f}".format(daily_loss),
-            "وضعیت عددی سقف زیان روزانه: " + ("ACTIVE" if daily_active else "CLEAR"),
+            "وضعیت عددی سقف زیان روزانه: " + (
+                ("ACTIVE" if daily_active else "CLEAR")
+                if daily_period_current else "STALE_SNAPSHOT (روز جاری تأیید نشده)"
+            ),
             "مرز توقف زیان تجمعی (USDT): {:.8f}".format(cumulative_floor),
             "سقف زیان تجمعی: {:.4f}%".format(cumulative_pct),
             "زیان تجمعی فعلی (USDT): {:.8f}".format(cumulative_loss),
