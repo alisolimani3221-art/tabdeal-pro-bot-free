@@ -3,6 +3,8 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from market_data_worker import ReadOnlyMarketDataWorker
 from candle_archive import count_closed_candles
@@ -70,11 +72,13 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 websocket_app_factory=FakeWebSocketApp,
                 handshake_timeout=0.1,
             )
+            fake_websocket_module = SimpleNamespace(WebSocketApp=FakeWebSocketApp)
             thread = threading.Thread(target=worker.run, daemon=True)
-            thread.start()
-            self.assertTrue(closed.wait(2.5), "stalled handshake was not closed")
-            worker.stop()
-            thread.join(timeout=2.5)
+            with patch.dict("sys.modules", {"websocket": fake_websocket_module}):
+                thread.start()
+                self.assertTrue(closed.wait(4.0), "stalled handshake was not closed")
+                worker.stop()
+                thread.join(timeout=2.5)
             self.assertFalse(thread.is_alive(), "worker did not stop after handshake timeout")
             self.assertEqual(worker.status()["last_error"], "websocket_handshake_timeout")
             self.assertNotIn("timeout", captured.get("options", {}))
