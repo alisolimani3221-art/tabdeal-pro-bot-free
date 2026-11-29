@@ -92,6 +92,39 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(worker.flush_closed_candles(), 0)
             self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 0)
 
+    def test_successful_handshake_cancels_timeout_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            closed = threading.Event()
+
+            class OpenWebSocketApp:
+                def __init__(self, url, on_open, **kwargs):
+                    self.on_open = on_open
+
+                def run_forever(self, **kwargs):
+                    self.on_open(self)
+                    closed.wait(2.0)
+
+                def send(self, message):
+                    self.subscription = message
+
+                def close(self):
+                    closed.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                websocket_app_factory=OpenWebSocketApp,
+                handshake_timeout=0.1,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch.dict("sys.modules", {"websocket": SimpleNamespace(WebSocketApp=OpenWebSocketApp)}):
+                thread.start()
+                thread.join(timeout=0.35)
+                self.assertTrue(thread.is_alive(), "successful handshake was closed by its timeout")
+                self.assertEqual(worker.status()["worker_phase"], "connected_waiting_for_trade")
+                worker.stop()
+                thread.join(timeout=2.5)
+            self.assertFalse(thread.is_alive())
+
     def test_rejects_invalid_handshake_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             for value in (0, -1, float("inf"), float("nan"), True):
