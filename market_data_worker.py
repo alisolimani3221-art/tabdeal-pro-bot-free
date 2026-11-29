@@ -197,7 +197,8 @@ class ReadOnlyMarketDataWorker:
                     # Verified Tabdeal public-feed protocol: plain-text symbol.
                     ws.send(self.symbol)
                     self._publish(worker_phase="connected_waiting_for_trade",
-                                  websocket_connected=True, retry_attempt=attempt)
+                                  websocket_connected=True, retry_attempt=attempt,
+                                  last_error="")
                 except Exception as exc:
                     socket_state["error"] = "subscribe: {}".format(type(exc).__name__)
                     ws.close()
