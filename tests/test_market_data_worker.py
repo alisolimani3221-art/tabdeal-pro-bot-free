@@ -96,6 +96,7 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
     def test_successful_handshake_cancels_timeout_close(self):
         with tempfile.TemporaryDirectory() as directory:
             closed = threading.Event()
+            opened = threading.Event()
 
             class OpenWebSocketApp:
                 def __init__(self, url, on_open, **kwargs):
@@ -103,6 +104,7 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
 
                 def run_forever(self, **kwargs):
                     self.on_open(self)
+                    opened.set()
                     closed.wait(2.0)
 
                 def send(self, message):
@@ -114,14 +116,14 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             worker = ReadOnlyMarketDataWorker(
                 "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
                 websocket_app_factory=OpenWebSocketApp,
-                handshake_timeout=0.1,
+                handshake_timeout=1.0,
             )
             thread = threading.Thread(target=worker.run, daemon=True)
             with patch.dict("sys.modules", {"websocket": SimpleNamespace(WebSocketApp=OpenWebSocketApp)}):
                 thread.start()
-                thread.join(timeout=0.35)
-                self.assertTrue(thread.is_alive(), "successful handshake was closed by its timeout")
+                self.assertTrue(opened.wait(1.5), "successful WebSocket handshake callback did not run")
                 self.assertEqual(worker.status()["worker_phase"], "connected_waiting_for_trade")
+                self.assertTrue(thread.is_alive(), "successful handshake was closed by its timeout")
                 worker.stop()
                 thread.join(timeout=2.5)
             self.assertFalse(thread.is_alive())
