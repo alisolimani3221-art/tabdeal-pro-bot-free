@@ -3828,6 +3828,15 @@ class FuturesAnalyzerApp(App):
         archive_path = getattr(self, "auto_candle_archive_path", None)
         if builder is None or not archive_path:
             return 0
+        read_only_worker = getattr(self, "read_only_market_data_worker", None)
+        read_only_thread = getattr(self, "read_only_market_data_thread", None)
+        if (
+            read_only_worker is not None
+            and read_only_thread is not None
+            and read_only_thread.is_alive()
+            and getattr(read_only_worker, "builder", None) is builder
+        ):
+            return read_only_worker.flush_closed_candles()
         rows = list(getattr(builder, "closed", ()) or ())
         if not rows:
             return count_closed_candles(
