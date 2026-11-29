@@ -107,7 +107,7 @@ on:
 concurrency:
   # Push and pull_request events for the same head branch share one build slot.
   # The protected base branch (for example main) remains in its own group.
-  group: tabdeal-free-apk-build-${{ github.event.pull_request.head.ref || github.ref_name }}
+  group: tabdeal-free-apk-build-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
