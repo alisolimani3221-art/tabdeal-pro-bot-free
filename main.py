@@ -3910,7 +3910,11 @@ class FuturesAnalyzerApp(App):
                     + type(exc).__name__
                 )
         worker = getattr(self, "auto_trader_thread", None)
-        if worker is not None and worker.is_alive():
+        data_worker = getattr(self, "read_only_market_data_thread", None)
+        if (
+            (worker is not None and worker.is_alive())
+            or (data_worker is not None and data_worker.is_alive())
+        ):
             if not self._start_background_market_service():
                 self.update_auto_status(
                     "سرویس نگهدارندهٔ پس‌زمینه شروع نشد؛ رشتهٔ بازار همچنان عادی اجرا می‌شود. علت: "
@@ -3961,7 +3965,11 @@ class FuturesAnalyzerApp(App):
         # If the Activity is recreated while the same-process worker is alive,
         # keep its foreground service and avoid dropping the CPU lock.
         existing_worker = getattr(self, "auto_trader_thread", None)
-        if existing_worker is None or not existing_worker.is_alive():
+        data_worker = getattr(self, "read_only_market_data_thread", None)
+        if not (
+            (existing_worker is not None and existing_worker.is_alive())
+            or (data_worker is not None and data_worker.is_alive())
+        ):
             self._stop_background_market_service()
         try:
             from jnius import autoclass
@@ -4033,12 +4041,15 @@ class FuturesAnalyzerApp(App):
 
         market_worker = getattr(self, "auto_trader_thread", None)
         stop_event = getattr(self, "auto_stop_event", None)
-        keep_monitoring = (
+        paper_monitoring = (
             market_worker is not None
             and market_worker.is_alive()
             and stop_event is not None
             and not stop_event.is_set()
         )
+        data_worker = getattr(self, "read_only_market_data_thread", None)
+        data_monitoring = data_worker is not None and data_worker.is_alive()
+        keep_monitoring = paper_monitoring or data_monitoring
         if keep_monitoring:
             try:
                 self._flush_candle_archive()
