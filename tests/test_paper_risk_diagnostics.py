@@ -29,6 +29,24 @@ class PaperRiskDiagnosticTests(unittest.TestCase):
         self.assertIn("وضعیت عددی سقف زیان روزانه: ACTIVE", joined)
         self.assertIn("علت ثبت‌شده توقف موتور: EMERGENCY_STOP", joined)
 
+    def test_marks_previous_utc_day_as_stale_without_claiming_current_daily_status(self):
+        lines = build_paper_risk_diagnostic_lines(
+            snapshot(cash=7.85488018, daily_start=7.93490906),
+            now=datetime(2026, 11, 29, 8, 48, tzinfo=timezone.utc),
+        )
+        joined = "\n".join(lines)
+        self.assertIn("وضعیت تاریخ مبنای روز UTC: STALE_SNAPSHOT", joined)
+        self.assertIn("وضعیت عددی سقف زیان روزانه: STALE_SNAPSHOT", joined)
+        self.assertIn("وضعیت عددی سقف زیان تجمعی: CLEAR", joined)
+
+    def test_current_utc_day_keeps_numeric_daily_status(self):
+        lines = build_paper_risk_diagnostic_lines(
+            snapshot(), now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
+        )
+        joined = "\n".join(lines)
+        self.assertIn("وضعیت تاریخ مبنای روز UTC: CURRENT", joined)
+        self.assertIn("وضعیت عددی سقف زیان روزانه: ACTIVE", joined)
+
     def test_reports_cumulative_loss_independently(self):
         lines = build_paper_risk_diagnostic_lines(
             snapshot(cash=7.75), now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
