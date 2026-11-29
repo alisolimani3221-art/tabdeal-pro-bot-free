@@ -58,6 +58,45 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(context["market_snapshot"]["bids"][0], [100, 2])
 
 
+    def test_read_only_worker_health_is_independent_of_paper_safety_gate(self):
+        worker = Mock()
+        worker.status.return_value = {
+            "worker_phase": "connected_waiting_for_trade",
+            "websocket_connected": True,
+            "received_messages": 17,
+            "valid_market_trades": 12,
+            "closed_candles": 4,
+            "durable_candle_count": 4,
+            "last_error": "",
+        }
+        thread = Mock()
+        thread.is_alive.return_value = True
+        app = SimpleNamespace(
+            auto_trader_thread=None,
+            auto_health={"worker_phase": "blocked_by_safety"},
+            read_only_market_data_worker=worker,
+            read_only_market_data_thread=thread,
+        )
+        context = build_ai_diagnostic_context(app)
+        self.assertEqual(context["engine"]["health"]["health_state"], "BLOCKED_BY_SAFETY")
+        data = context["read_only_market_data"]
+        self.assertEqual(data["state"], "CONNECTED")
+        self.assertTrue(data["websocket_connected"])
+        self.assertEqual(data["valid_market_trades"], 12)
+        from ai_diagnostics import build_engine_health_report_lines
+        report = "\\n".join(build_engine_health_report_lines(app))
+        self.assertIn("وضعیت پایش فقط داده: CONNECTED", report)
+        self.assertIn("معاملات معتبر کارگر فقط داده: 12", report)
+
+    def test_read_only_worker_not_started_is_explicit(self):
+        context = build_ai_diagnostic_context(SimpleNamespace())
+        self.assertEqual(
+            context["read_only_market_data"]["state"], "NOT_STARTED"
+        )
+        from ai_diagnostics import build_engine_health_report_lines
+        report = "\\n".join(build_engine_health_report_lines(SimpleNamespace()))
+        self.assertIn("وضعیت پایش فقط داده: NOT_STARTED", report)
+
     def test_thread_alive_without_socket_is_not_healthy(self):
         worker = Mock()
         worker.is_alive.return_value = True
