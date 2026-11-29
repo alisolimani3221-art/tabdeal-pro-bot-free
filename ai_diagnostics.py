@@ -392,7 +392,14 @@ def build_orderbook_health_report_lines(app):
     if type(updates) is not int or updates < 0:
         updates = 0
     if last_error:
-        state = "POLL_FAILED_STALE" if last_success else "POLL_FAILED_NO_VALID_SNAPSHOT"
+        # An initial connection-check book is still a valid prior snapshot.
+        # If the first automatic poll fails, report it as stale rather than
+        # claiming that no valid order book has ever been received.
+        state = (
+            "POLL_FAILED_STALE"
+            if last_success or (bids and asks)
+            else "POLL_FAILED_NO_VALID_SNAPSHOT"
+        )
     elif last_success:
         state = "LATEST_POLL_SUCCESS"
     elif bids and asks:
