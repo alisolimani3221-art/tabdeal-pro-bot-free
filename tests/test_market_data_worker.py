@@ -98,6 +98,25 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(snapshot["durable_candle_count"], 23)
             self.assertFalse(snapshot["builder_ready"])
 
+    def test_builder_reset_diagnostics_explain_candle_count_drop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            rows = [[minute * 60_000, 100, 102, 99, 101, 4]
+                    for minute in range(100, 122)]
+            worker.builder.restore_closed_candles(rows)
+            before = worker._publish_builder_diagnostics("test_before_reset")
+            self.assertEqual(before["closed_candles"], 22)
+            self.assertEqual(before["builder_history_clear_count"], 0)
+
+            worker.builder.reset_after_gap()
+            after = worker._publish_builder_diagnostics("test_after_reset")
+            self.assertEqual(after["closed_candles"], 0)
+            self.assertEqual(after["builder_history_clear_count"], 1)
+            self.assertEqual(after["builder_last_reset_reason"], "explicit_gap_reset")
+            self.assertEqual(after["last_finalize_reason"], "test_after_reset")
+
     def test_flush_persists_closed_candles_from_a_consistent_worker_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = str(Path(directory) / "candles.sqlite3")
