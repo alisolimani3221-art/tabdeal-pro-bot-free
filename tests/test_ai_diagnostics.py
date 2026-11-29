@@ -377,6 +377,20 @@ class AIDiagnosticContextTests(unittest.TestCase):
         report = "\\n".join(build_orderbook_health_report_lines(app))
         self.assertIn("وضعیت آخرین دریافت دفتر سفارش: NOT_VERIFIED", report)
 
+    def test_first_poll_failure_marks_initial_connection_snapshot_stale(self):
+        from ai_diagnostics import build_orderbook_health_report_lines
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            last_diagnostic_results={"bids": [[100, 1]], "asks": [[101, 1]],
+                                     "depth_status": 200},
+            orderbook_last_error="Timeout: first automatic poll failed",
+            orderbook_update_count=0,
+        )
+        report = "\\n".join(build_orderbook_health_report_lines(app))
+        self.assertIn("وضعیت آخرین دریافت دفتر سفارش: POLL_FAILED_STALE", report)
+        self.assertIn("خرید=1 | فروش=1", report)
+        self.assertIn("Timeout: first automatic poll failed", report)
+
 
 if __name__ == "__main__":
     unittest.main()
