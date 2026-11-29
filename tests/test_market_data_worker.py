@@ -1,5 +1,6 @@
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -47,6 +48,46 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             result = worker.process_message(frame, now_ms=1800000000000)
             self.assertEqual(result["reason"], "stale_trade")
             self.assertEqual(worker.status()["valid_market_trades"], 0)
+
+    def test_websocket_handshake_timeout_closes_stalled_connection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            closed = threading.Event()
+            captured = {}
+
+            class FakeWebSocketApp:
+                def __init__(self, *args, **kwargs):
+                    captured["instance"] = self
+
+                def run_forever(self, **kwargs):
+                    captured["options"] = kwargs
+                    closed.wait(3.0)
+
+                def close(self):
+                    closed.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                websocket_app_factory=FakeWebSocketApp,
+                handshake_timeout=0.1,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            thread.start()
+            self.assertTrue(closed.wait(2.5), "stalled handshake was not closed")
+            worker.stop()
+            thread.join(timeout=2.5)
+            self.assertFalse(thread.is_alive(), "worker did not stop after handshake timeout")
+            self.assertEqual(worker.status()["last_error"], "websocket_handshake_timeout")
+            self.assertNotIn("timeout", captured.get("options", {}))
+
+    def test_rejects_invalid_handshake_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for value in (0, -1, float("inf"), float("nan"), True):
+                with self.subTest(value=value):
+                    with self.assertRaises(ValueError):
+                        ReadOnlyMarketDataWorker(
+                            "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                            handshake_timeout=value,
+                        )
 
     def test_no_paper_or_order_execution_dependencies(self):
         import inspect
