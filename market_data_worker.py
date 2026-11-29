@@ -204,58 +204,48 @@ class ReadOnlyMarketDataWorker:
                 self._ws = app
                 self._publish(worker_phase="connecting",
                               websocket_connected=False, retry_attempt=attempt)
-                monitor_stop = threading.Event()
-                def monitor_handshake():
-                    # Event-based deadline avoids Timer scheduling races and
-                    # makes a successful on_open permanently cancel the deadline.
-                    if handshake_complete.wait(self.handshake_timeout):
-                        return
-                    if self.stop_event.is_set():
-                        return
-                    socket_state["error"] = "websocket_handshake_timeout"
-                    self._publish(
-                        worker_phase="reconnecting",
-                        last_error="websocket_handshake_timeout",
-                    )
-                    try:
-                        app.close()
-                    except Exception:
-                        pass
-
-                handshake_thread = threading.Thread(
-                    target=monitor_handshake, daemon=True
-                )
-                handshake_thread.start()
-
-                def monitor():
-                    while not monitor_stop.wait(1.0):
-                        if self.stop_event.is_set():
-                            try:
-                                app.close()
-                            except Exception:
-                                pass
-                            return
-                        if socket_state["opened"] and watchdog.is_stale():
-                            socket_state["error"] = "valid_trade_watchdog_timeout"
-                            self._publish(last_error="valid_trade_watchdog_timeout")
-                            try:
-                                app.close()
-                            except Exception:
-                                pass
-                            return
-
-                monitor_thread = threading.Thread(target=monitor, daemon=True)
-                monitor_thread.start()
-                try:
+                def run_socket():
                     app.run_forever(
                         sslopt=tabdeal_websocket_ssl_options(),
                         ping_interval=20, ping_timeout=10,
                     )
-                finally:
-                    monitor_stop.set()
-                    handshake_complete.set()
-                    handshake_thread.join(timeout=1.5)
-                    monitor_thread.join(timeout=1.5)
+
+                socket_thread = threading.Thread(target=run_socket, daemon=True)
+                socket_thread.start()
+
+                # Keep the owning worker thread in control of the deadline.
+                # This avoids timer-thread races and lets it close a stalled
+                # socket even when the websocket library's run_forever blocks.
+                if not handshake_complete.wait(self.handshake_timeout):
+                    if not self.stop_event.is_set():
+                        socket_state["error"] = "websocket_handshake_timeout"
+                        self._publish(
+                            worker_phase="reconnecting",
+                            last_error="websocket_handshake_timeout",
+                        )
+                        try:
+                            app.close()
+                        except Exception:
+                            pass
+
+                while socket_thread.is_alive():
+                    if self.stop_event.is_set():
+                        try:
+                            app.close()
+                        except Exception:
+                            pass
+                        break
+                    if socket_state["opened"] and watchdog.is_stale():
+                        socket_state["error"] = "valid_trade_watchdog_timeout"
+                        self._publish(last_error="valid_trade_watchdog_timeout")
+                        try:
+                            app.close()
+                        except Exception:
+                            pass
+                        break
+                    socket_thread.join(timeout=0.2)
+
+                socket_thread.join(timeout=1.5)
             except Exception as exc:
                 socket_state["error"] = "{}: {}".format(
                     type(exc).__name__, str(exc)[:120]
