@@ -2168,6 +2168,10 @@ class FuturesAnalyzerApp(App):
             on_health=report_health,
         )
         worker.builder = builder
+        # The worker owns a restored builder supplied by the app. Publish its
+        # existing contiguous history immediately; otherwise diagnostics show
+        # zero candles until the first new bar closes despite a warm cache.
+        worker.sync_builder_snapshot()
         self.read_only_market_data_worker = worker
         self.auto_candle_builder = builder
         self.auto_candle_archive_path = archive_path
