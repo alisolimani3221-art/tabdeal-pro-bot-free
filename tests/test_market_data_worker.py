@@ -84,6 +84,20 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(worker.status()["last_error"], "websocket_handshake_timeout")
             self.assertNotIn("timeout", captured.get("options", {}))
 
+    def test_sync_builder_snapshot_reports_restored_history_and_archive_count(self):
+        from candle_archive import record_closed_candles
+        with tempfile.TemporaryDirectory() as directory:
+            archive = str(Path(directory) / "candles.sqlite3")
+            rows = [[minute * 60_000, 100, 102, 99, 101, 4]
+                    for minute in range(100, 123)]
+            record_closed_candles(archive, "BTC_USDT", rows)
+            worker = ReadOnlyMarketDataWorker("BTC_USDT", archive)
+            worker.builder.restore_closed_candles(rows)
+            snapshot = worker.sync_builder_snapshot()
+            self.assertEqual(snapshot["closed_candles"], 23)
+            self.assertEqual(snapshot["durable_candle_count"], 23)
+            self.assertFalse(snapshot["builder_ready"])
+
     def test_flush_persists_closed_candles_from_a_consistent_worker_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = str(Path(directory) / "candles.sqlite3")
