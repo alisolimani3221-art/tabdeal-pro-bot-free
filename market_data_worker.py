@@ -158,6 +158,7 @@ class ReadOnlyMarketDataWorker:
             attempt += 1
             watchdog = TradeStreamWatchdog(silence_timeout=45.0, clock=self.clock)
             socket_state = {"opened": False, "error": None}
+            handshake_complete = threading.Event()
 
             def on_open(ws):
                 nonlocal connected_once
@@ -165,6 +166,7 @@ class ReadOnlyMarketDataWorker:
                     self.builder.reset_after_reconnect()
                 connected_once = True
                 socket_state["opened"] = True
+                handshake_complete.set()
                 watchdog.connected()
                 self._ws = ws
                 try:
@@ -203,11 +205,12 @@ class ReadOnlyMarketDataWorker:
                 self._publish(worker_phase="connecting",
                               websocket_connected=False, retry_attempt=attempt)
                 monitor_stop = threading.Event()
-                connection_started = self.clock()
-                handshake_timer = None
-
-                def close_for_handshake_timeout():
-                    if socket_state["opened"] or self.stop_event.is_set():
+                def monitor_handshake():
+                    # Event-based deadline avoids Timer scheduling races and
+                    # makes a successful on_open permanently cancel the deadline.
+                    if handshake_complete.wait(self.handshake_timeout):
+                        return
+                    if self.stop_event.is_set():
                         return
                     socket_state["error"] = "websocket_handshake_timeout"
                     self._publish(
@@ -219,11 +222,10 @@ class ReadOnlyMarketDataWorker:
                     except Exception:
                         pass
 
-                handshake_timer = threading.Timer(
-                    self.handshake_timeout, close_for_handshake_timeout
+                handshake_thread = threading.Thread(
+                    target=monitor_handshake, daemon=True
                 )
-                handshake_timer.daemon = True
-                handshake_timer.start()
+                handshake_thread.start()
 
                 def monitor():
                     while not monitor_stop.wait(1.0):
@@ -251,9 +253,8 @@ class ReadOnlyMarketDataWorker:
                     )
                 finally:
                     monitor_stop.set()
-                    if handshake_timer is not None:
-                        handshake_timer.cancel()
-                        handshake_timer.join(timeout=1.0)
+                    handshake_complete.set()
+                    handshake_thread.join(timeout=1.5)
                     monitor_thread.join(timeout=1.5)
             except Exception as exc:
                 socket_state["error"] = "{}: {}".format(
