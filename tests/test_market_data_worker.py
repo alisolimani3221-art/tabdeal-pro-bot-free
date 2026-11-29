@@ -11,6 +11,7 @@ from candle_archive import count_closed_candles
 
 
 class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
+    # Handshake deadline uses an event watcher so open/timeout races are deterministic.
     def test_worker_is_explicitly_read_only_and_does_not_require_paper_engine(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = ReadOnlyMarketDataWorker(
