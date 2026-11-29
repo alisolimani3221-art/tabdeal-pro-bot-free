@@ -96,6 +96,14 @@ class ReadOnlyMarketDataWorker:
         )
 
     def stop(self):
+        """Flush verified closed bars before stopping; retain worker on flush failure."""
+        try:
+            self.flush_closed_candles()
+        except Exception as exc:
+            self._publish(
+                last_error="stop_flush_failed: {}".format(type(exc).__name__)
+            )
+            return False
         self.stop_event.set()
         ws = self._ws
         if ws is not None:
@@ -103,6 +111,7 @@ class ReadOnlyMarketDataWorker:
                 ws.close()
             except Exception:
                 pass
+        return True
 
     def process_message(self, message, now_ms=None):
         """Validate one broadcast frame; accept only this symbol's fresh trades."""
