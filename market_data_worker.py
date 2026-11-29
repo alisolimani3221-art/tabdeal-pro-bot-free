@@ -99,32 +99,38 @@ class ReadOnlyMarketDataWorker:
             return {"accepted": False, "reason": "symbol_mismatch"}
         if not is_trade_timestamp_fresh(parsed.get("timestamp_ms"), now_ms=now_ms):
             return {"accepted": False, "reason": "stale_trade"}
-        result = self.builder.add_trade(parsed)
-        if not result.get("accepted"):
-            return result
-        self._publish(
-            valid_market_trades=self._health["valid_market_trades"] + 1,
-            last_trade_timestamp_ms=parsed["timestamp_ms"],
-        )
-        # The one-symbol subscription provides a conservative event-time
-        # watermark. A 30-second grace period avoids finalizing on a delayed tick.
-        finalized = self.builder.finalize_due(
-            parsed["timestamp_ms"], grace_ms=30_000
-        )
-        if finalized.get("finalized"):
-            self._persist_closed_candles()
-        self._publish(
-            closed_candles=len(self.builder.closed),
-            builder_ready=bool(self.builder.is_ready),
-        )
+        with self._lock:
+            result = self.builder.add_trade(parsed)
+            if not result.get("accepted"):
+                return result
+            self._publish(
+                valid_market_trades=self._health["valid_market_trades"] + 1,
+                last_trade_timestamp_ms=parsed["timestamp_ms"],
+            )
+            # The one-symbol subscription provides a conservative event-time
+            # watermark. A 30-second grace period avoids finalizing on a delayed tick.
+            finalized = self.builder.finalize_due(
+                parsed["timestamp_ms"], grace_ms=30_000
+            )
+            if finalized.get("finalized"):
+                self._persist_closed_candles()
+            closed_count = len(self.builder.closed)
+            ready = bool(self.builder.is_ready)
+        self._publish(closed_candles=closed_count, builder_ready=ready)
         return {"accepted": True, "builder": result, "finalized": finalized}
 
+    def flush_closed_candles(self):
+        """Persist a consistent closed-candle snapshot for lifecycle callbacks."""
+        with self._lock:
+            return self._persist_closed_candles()
+
     def _persist_closed_candles(self):
-        rows = validate_closed_candles(
-            list(self.builder.closed), int(time.time() * 1000),
-            interval_ms=self.builder.interval_ms,
-            limit=self.builder.closed.maxlen,
-        )
+        with self._lock:
+            rows = validate_closed_candles(
+                list(self.builder.closed), int(time.time() * 1000),
+                interval_ms=self.builder.interval_ms,
+                limit=self.builder.closed.maxlen,
+            )
         if not rows:
             return 0
         count = record_closed_candles(
