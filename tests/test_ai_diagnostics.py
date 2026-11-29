@@ -327,5 +327,56 @@ class AIDiagnosticContextTests(unittest.TestCase):
             rendered,
         )
 
+    def test_orderbook_report_does_not_call_old_snapshot_fresh_after_poll_error(self):
+        from ai_diagnostics import build_orderbook_health_report_lines
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            last_market_snapshot={
+                "symbol": "BTC_USDT",
+                "bids": [(100.0, 2.0)],
+                "asks": [(101.0, 3.0)],
+            },
+            last_diagnostic_results={"depth_status": 200},
+            orderbook_last_success_at="2026-11-29T10:00:00",
+            orderbook_last_error="Timeout: read timed out",
+            orderbook_update_count=4,
+        )
+        report = "\\n".join(build_orderbook_health_report_lines(app))
+        self.assertIn("وضعیت آخرین دریافت دفتر سفارش: POLL_FAILED_STALE", report)
+        self.assertIn("خرید=1 | فروش=1", report)
+        self.assertIn("Timeout: read timed out", report)
+
+    def test_orderbook_report_distinguishes_success_from_initial_check(self):
+        from ai_diagnostics import build_orderbook_health_report_lines
+        initial = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            last_diagnostic_results={"bids": [[100, 1]], "asks": [[101, 1]]},
+        )
+        self.assertIn(
+            "INITIAL_CHECK_SUCCESS_ONLY",
+            "\\n".join(build_orderbook_health_report_lines(initial)),
+        )
+        live = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            last_market_snapshot={
+                "symbol": "BTC_USDT",
+                "bids": [(100.0, 1.0)],
+                "asks": [(101.0, 1.0)],
+            },
+            orderbook_last_success_at="2026-11-29T10:00:00",
+            orderbook_update_count=2,
+        )
+        self.assertIn(
+            "LATEST_POLL_SUCCESS",
+            "\\n".join(build_orderbook_health_report_lines(live)),
+        )
+
+    def test_orderbook_report_marks_unverified_without_snapshot(self):
+        from ai_diagnostics import build_orderbook_health_report_lines
+        app = SimpleNamespace(current_symbol="BTC_USDT")
+        report = "\\n".join(build_orderbook_health_report_lines(app))
+        self.assertIn("وضعیت آخرین دریافت دفتر سفارش: NOT_VERIFIED", report)
+
+
 if __name__ == "__main__":
     unittest.main()
