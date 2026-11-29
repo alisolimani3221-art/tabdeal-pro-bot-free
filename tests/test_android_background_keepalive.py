@@ -91,7 +91,9 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         start_end = source.index("\n    def ", start_start + 10)
         start = source[start_start:start_end]
         self.assertIn("existing_worker.is_alive()", start)
-        self.assertIn("if existing_worker is None or not existing_worker.is_alive():", start)
+        self.assertIn("data_worker = getattr(self, \"read_only_market_data_thread\", None)", start)
+        self.assertIn("data_worker.is_alive()", start)
+        self.assertIn("self._stop_background_market_service()", start)
 
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
