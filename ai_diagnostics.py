@@ -186,6 +186,16 @@ def _read_only_market_data_health(app):
             "closed_candles": 0,
             "durable_candle_count": 0,
             "last_error": "",
+            "builder_gaps": 0, "builder_reconnect_count": 0,
+            "builder_history_clear_count": 0,
+            "builder_partial_buckets_discarded": 0,
+            "builder_last_reset_reason": "",
+            "builder_reconnect_check_pending": False,
+            "builder_reconnect_warmup_pending": False,
+            "builder_has_forming_candle": False,
+            "builder_forming_open_time_ms": None,
+            "builder_last_trade_timestamp_ms": None,
+            "last_finalize_reason": "",
         }
     try:
         snapshot = worker.status()
@@ -213,8 +223,19 @@ def _read_only_market_data_health(app):
         "durable_candle_count": snapshot.get("durable_candle_count", 0),
         "last_error": _safe_status(snapshot.get("last_error", ""), 240),
     }
+    for key in (
+        "builder_gaps", "builder_reconnect_count",
+        "builder_history_clear_count", "builder_partial_buckets_discarded",
+        "builder_last_reset_reason", "builder_reconnect_check_pending",
+        "builder_reconnect_warmup_pending", "builder_has_forming_candle",
+        "builder_forming_open_time_ms", "builder_last_trade_timestamp_ms",
+        "last_finalize_reason",
+    ):
+        result[key] = snapshot.get(key, "" if "reason" in key else 0)
     for key in ("received_messages", "valid_market_trades",
-                "closed_candles", "durable_candle_count"):
+                "closed_candles", "durable_candle_count",
+                "builder_gaps", "builder_reconnect_count",
+                "builder_history_clear_count", "builder_partial_buckets_discarded"):
         value = result[key]
         result[key] = value if type(value) is int and value >= 0 else 0
     return result
@@ -367,6 +388,15 @@ def build_engine_health_report_lines(app):
         "معاملات معتبر کارگر فقط داده: " + str(data["valid_market_trades"]),
         "کندل‌های بسته کارگر فقط داده: " + str(data["closed_candles"]),
         "کندل‌های ذخیره‌شده کارگر فقط داده: " + str(data["durable_candle_count"]),
+        "شکاف‌های کندل‌ساز کارگر: " + str(data["builder_gaps"]),
+        "اتصال مجدد کارگر: " + str(data["builder_reconnect_count"]),
+        "دفعات پاک‌سازی تاریخچه کارگر: " + str(data["builder_history_clear_count"]),
+        "کندل ناقص حذف‌شده کارگر: " + str(data["builder_partial_buckets_discarded"]),
+        "آخرین علت بازنشانی کندل‌ساز کارگر: " + str(data["builder_last_reset_reason"] or "ثبت نشده"),
+        "بررسی پیوستگی پس از اتصال مجدد: " + str(data["builder_reconnect_check_pending"]),
+        "انتظار کندل کامل پس از اتصال مجدد: " + str(data["builder_reconnect_warmup_pending"]),
+        "وضعیت کندل در حال تشکیل کارگر: " + str(data["builder_has_forming_candle"]),
+        "آخرین علت نهایی‌سازی کندل: " + str(data["last_finalize_reason"] or "ثبت نشده"),
         "آخرین خطای کارگر فقط داده: " + (data["last_error"] or "ندارد"),
     ])
     return lines
