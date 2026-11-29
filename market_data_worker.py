@@ -4,6 +4,7 @@ This worker owns only a WebSocket subscription, a candle builder and durable
 candle storage. It deliberately has no dependency on paper engines,
 coordinators, signals, intents, account credentials or order APIs.
 """
+import math
 import threading
 import time
 
@@ -25,10 +26,19 @@ class ReadOnlyMarketDataWorker:
     def __init__(
         self, symbol, archive_path, cache_path=None, stop_event=None,
         on_status=None, on_health=None, websocket_app_factory=None,
-        clock=None, sleep=None,
+        clock=None, sleep=None, handshake_timeout=15.0,
     ):
         if not isinstance(symbol, str) or not symbol.endswith("_USDT"):
             raise ValueError("symbol must be an exchange-native USDT futures symbol")
+        if isinstance(handshake_timeout, bool):
+            raise ValueError("handshake_timeout must be positive and finite")
+        try:
+            handshake_timeout = float(handshake_timeout)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("handshake_timeout must be positive and finite")
+        if not math.isfinite(handshake_timeout) or handshake_timeout <= 0:
+            raise ValueError("handshake_timeout must be positive and finite")
+        self.handshake_timeout = handshake_timeout
         self.symbol = symbol.upper()
         self.archive_path = archive_path
         self.cache_path = cache_path
@@ -187,6 +197,7 @@ class ReadOnlyMarketDataWorker:
                 self._publish(worker_phase="connecting",
                               websocket_connected=False, retry_attempt=attempt)
                 monitor_stop = threading.Event()
+                connection_started = self.clock()
 
                 def monitor():
                     while not monitor_stop.wait(1.0):
@@ -196,7 +207,20 @@ class ReadOnlyMarketDataWorker:
                             except Exception:
                                 pass
                             return
+                        if (not socket_state["opened"]
+                                and self.clock() - connection_started >= self.handshake_timeout):
+                            socket_state["error"] = "websocket_handshake_timeout"
+                            self._publish(
+                                worker_phase="reconnecting",
+                                last_error="websocket_handshake_timeout",
+                            )
+                            try:
+                                app.close()
+                            except Exception:
+                                pass
+                            return
                         if socket_state["opened"] and watchdog.is_stale():
+                            socket_state["error"] = "valid_trade_watchdog_timeout"
                             self._publish(last_error="valid_trade_watchdog_timeout")
                             try:
                                 app.close()
