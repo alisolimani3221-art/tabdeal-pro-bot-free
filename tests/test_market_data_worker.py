@@ -107,6 +107,30 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(worker.flush_closed_candles(), 0)
             self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 0)
 
+    def test_stop_flushes_verified_closed_candles_before_shutdown(self):
+        import time
+        from candle_archive import record_closed_candles
+        with tempfile.TemporaryDirectory() as directory:
+            archive = str(Path(directory) / "candles.sqlite3")
+            worker = ReadOnlyMarketDataWorker("BTC_USDT", archive)
+            last_open = (int(time.time() * 1000) // 60_000 - 2) * 60_000
+            rows = [[last_open - (22 - i) * 60_000, 100, 102, 99, 101, 4]
+                    for i in range(23)]
+            worker.builder.restore_closed_candles(rows)
+            self.assertTrue(worker.stop())
+            self.assertTrue(worker.stop_event.is_set())
+            self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 23)
+
+    def test_stop_does_not_discard_worker_when_flush_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            with patch.object(worker, "flush_closed_candles", side_effect=OSError("disk")):
+                self.assertFalse(worker.stop())
+            self.assertFalse(worker.stop_event.is_set())
+            self.assertEqual(worker.status()["last_error"], "stop_flush_failed: OSError")
+
     def test_successful_handshake_cancels_timeout_close(self):
         with tempfile.TemporaryDirectory() as directory:
             closed = threading.Event()
