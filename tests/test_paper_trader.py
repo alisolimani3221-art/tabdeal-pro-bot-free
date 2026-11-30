@@ -53,6 +53,27 @@ class PaperTradeSummaryTests(unittest.TestCase):
         self.assertEqual(result["sides"]["BULLISH"]["count"], 5)
         self.assertEqual(result["sides"]["BEARISH"]["count"], 5)
 
+    def test_summary_reports_holding_time_overall_and_by_exit_reason(self):
+        result = summarize_closed_trades([
+            {"net_pnl": -1.0, "reason": "STOP_TICK", "duration_seconds": 30},
+            {"net_pnl": -2.0, "reason": "STOP_TICK", "duration_seconds": 90},
+            {"net_pnl": -3.0, "reason": "DATA_GAP", "duration_seconds": 120},
+            {"net_pnl": 1.0, "reason": "TARGET_TICK", "duration_seconds": None},
+            {"net_pnl": 0.5, "reason": "OLD", "duration_seconds": "bad"},
+            {"net_pnl": 0.2, "reason": "NEGATIVE", "duration_seconds": -1},
+        ])
+        self.assertEqual(result["holding_time"]["count"], 3)
+        self.assertAlmostEqual(result["holding_time"]["average_seconds"], 80.0)
+        self.assertAlmostEqual(result["holding_time"]["median_seconds"], 90.0)
+        self.assertEqual(result["holding_time"]["min_seconds"], 30.0)
+        self.assertEqual(result["holding_time"]["max_seconds"], 120.0)
+        self.assertEqual(result["holding_time_by_reason"]["STOP_TICK"]["count"], 2)
+        self.assertAlmostEqual(
+            result["holding_time_by_reason"]["STOP_TICK"]["average_seconds"], 60.0
+        )
+        self.assertEqual(result["holding_time_by_reason"]["DATA_GAP"]["count"], 1)
+        self.assertNotIn("TARGET_TICK", result["holding_time_by_reason"])
+
     def test_summary_skips_invalid_pnl_without_crashing(self):
         result = summarize_closed_trades([
             {"net_pnl": 1.0, "side": "BULLISH"},
