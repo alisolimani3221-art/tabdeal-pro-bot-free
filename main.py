@@ -2156,11 +2156,15 @@ class FuturesAnalyzerApp(App):
             phase = snapshot.get("worker_phase", "running")
             count = snapshot.get("closed_candles", 0)
             durable = snapshot.get("durable_candle_count", 0)
+            restored = snapshot.get("startup_restored_closed_candles")
+            restored_label = "--" if restored is None else str(restored)
+            session_started = snapshot.get("worker_started_at_ms", 0)
             message = (
                 "پایش فقط داده فعال است: {} | وضعیت اتصال: {} | "
-                "کندل بسته: {} | ذخیره دائمی: {}. "
+                "کندل پیوسته فعلی: {} | بازیابی شروع نشست: {} | "
+                "آرشیو دائمی: {} | شناسه شروع نشست: {}. "
                 "اجرای معامله آزمایشی و ارسال سفارش واقعی غیرفعال است."
-            ).format(symbol, phase, count, durable)
+            ).format(symbol, phase, count, restored_label, durable, session_started)
             Clock.schedule_once(
                 lambda _dt, value=message: self.update_auto_status(value), 0
             )
