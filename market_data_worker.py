@@ -52,7 +52,15 @@ class ReadOnlyMarketDataWorker:
         self.builder = TradeCandleBuilder(self.symbol, max_candles=2000)
         self._lock = threading.RLock()
         self._ws = None
+        # Session-local counters reset when Android recreates this worker. Keep
+        # an explicit session marker and startup restore snapshot so a fresh
+        # worker cannot be mistaken for an in-session candle-history reset.
+        self.worker_started_at_ms = int(time.time() * 1000)
         self._health = {
+            "worker_started_at_ms": self.worker_started_at_ms,
+            "startup_restored_closed_candles": None,
+            "startup_latest_closed_open_time_ms": None,
+            "latest_closed_open_time_ms": None,
             "mode": "read_only_market_data",
             "worker_phase": "idle",
             "symbol": self.symbol,
@@ -99,6 +107,9 @@ class ReadOnlyMarketDataWorker:
             "builder_reconnect_warmup_pending": snapshot["reconnect_warmup_pending"],
             "builder_has_forming_candle": snapshot["has_forming_candle"],
             "builder_forming_open_time_ms": current["open_time"] if current else None,
+            "latest_closed_open_time_ms": (
+                self.builder.closed[-1][0] if self.builder.closed else None
+            ),
             "builder_last_trade_timestamp_ms": self.builder.last_timestamp_ms,
         }
         if finalize_reason is not None:
@@ -113,10 +124,16 @@ class ReadOnlyMarketDataWorker:
         durable_count = count_closed_candles(
             self.archive_path, self.symbol, self.builder.interval_ms
         )
+        latest_closed = (
+            self.builder.closed[-1][0] if self.builder.closed else None
+        )
         return self._publish(
             closed_candles=closed_count,
             durable_candle_count=durable_count,
             builder_ready=builder_ready,
+            startup_restored_closed_candles=closed_count,
+            startup_latest_closed_open_time_ms=latest_closed,
+            latest_closed_open_time_ms=latest_closed,
         )
 
     def stop(self):
