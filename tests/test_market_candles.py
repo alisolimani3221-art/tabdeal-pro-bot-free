@@ -279,6 +279,8 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(len(builder.closed), 0)
         self.assertFalse(builder.is_ready)
         self.assertEqual(builder.status()["history_clear_count"], 1)
+        self.assertEqual(builder.status()["last_history_clear_reason"], "confirmed_reconnect_gap")
+        self.assertEqual(builder.status()["last_gap_missing_minutes"], 3)
 
     def test_hard_gap_reset_discards_all_warmup_data(self):
         builder = TradeCandleBuilder("BTC_USDT")
