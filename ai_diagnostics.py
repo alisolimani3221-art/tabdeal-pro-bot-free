@@ -351,10 +351,20 @@ def build_engine_health_report_lines(app):
         "رد به‌علت sequence تکراری: " + value("duplicate_sequence_rejections", "0"),
         "رد به‌علت sequence قدیمی: " + value("older_sequence_rejections", "0"),
         "رد به‌علت ترتیب زمانی: " + value("out_of_order_rejections", "0"),
-        "کندل‌های باقی‌مانده تا تحلیل: " + str(max(
-            0, int(health.get("analysis_required_candles", 23) or 23)
-            - int(health.get("candle_count", 0) or 0)
-        )),
+        (
+            "کندل‌های باقی‌مانده تا تحلیل: " + str(max(
+                0, int(health.get("analysis_required_candles", 23) or 23)
+                - int(health.get("candle_count", 0) or 0)
+            ))
+            if health.get("thread_alive")
+            and health.get("health_state") not in ("BLOCKED_BY_SAFETY", "WORKER_STOPPED")
+            else (
+                "کندل‌های باقی‌مانده تا تحلیل: در دسترس نیست؛ موتور اصلی زنده نیست "
+                "(آخرین شمارش ثبت‌شده: {} کندل بسته).".format(
+                    int(health.get("candle_count", 0) or 0)
+                )
+            )
+        ),
         "بازه هر کندل (ثانیه): " + value("candle_interval_seconds", "60"),
         "تاریخچه سه تایم‌فریم آماده: " + value("multi_timeframe_ready", "false"),
         "هم‌جهتی روند ۵/۱۵ دقیقه: " + value("multi_timeframe_agreement", "false"),
