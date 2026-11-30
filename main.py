@@ -2954,12 +2954,15 @@ class FuturesAnalyzerApp(App):
                     now = time.monotonic()
                     if now - last_status_update >= 10:
                         last_status_update = now
+                        top_level_keys = parsed.get("top_level_keys", [])
+                        key_summary = ",".join(str(key) for key in top_level_keys)[:100]
                         status = (
-                            "اتصال برقرار است، اما قالب پیام بازار معتبر نیست. "
-                            "دریافتی: {} | معتبر: {} | علت آخر: {}. "
-                            "ساخت کندل تا دریافت داده معتبر متوقف می‌ماند."
+                            "یک پیام بازار قابل‌استفاده نبود و فقط همان پیام نادیده گرفته شد؛ "
+                            "پردازش پیام‌های بعدی ادامه دارد. دریافتی: {} | معتبر: {} | "
+                            "علت: {} | کلیدهای پیام: {}"
                         ).format(received_messages, valid_messages,
-                                 str(parsed.get("reason", "unknown"))[:48])
+                                 str(parsed.get("reason", "unknown"))[:48],
+                                 key_summary or "نامشخص")
                         Clock.schedule_once(
                             lambda dt, value=status: self.update_auto_status(value), 0
                         )
