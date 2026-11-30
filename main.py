@@ -2159,12 +2159,29 @@ class FuturesAnalyzerApp(App):
             restored = snapshot.get("startup_restored_closed_candles")
             restored_label = "--" if restored is None else str(restored)
             session_started = snapshot.get("worker_started_at_ms", 0)
+            reconnects = snapshot.get("builder_reconnect_count", 0)
+            gaps = snapshot.get("builder_gaps", 0)
+            clears = snapshot.get("builder_history_clear_count", 0)
+            reset_reason = str(snapshot.get("builder_last_reset_reason") or "--")[:52]
+            clear_reason = str(snapshot.get("builder_last_history_clear_reason") or "--")[:52]
+            missing = snapshot.get("builder_last_gap_missing_minutes")
+            missing_label = "--" if missing is None else str(missing)
+            partials = snapshot.get("builder_partial_buckets_discarded", 0)
+            received = snapshot.get("received_messages", 0)
+            valid = snapshot.get("valid_market_trades", 0)
+            connected = bool(snapshot.get("websocket_connected", False))
             message = (
-                "پایش فقط داده فعال است: {} | وضعیت اتصال: {} | "
-                "کندل پیوسته فعلی: {} | بازیابی شروع نشست: {} | "
-                "آرشیو دائمی: {} | شناسه شروع نشست: {}. "
-                "اجرای معامله آزمایشی و ارسال سفارش واقعی غیرفعال است."
-            ).format(symbol, phase, count, restored_label, durable, session_started)
+                "پایش فقط داده: {} | اتصال WS: {} | کندل پیوسته: {} | "
+                "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
+                "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
+                "شکاف‌ها: {} | پاک‌سازی تاریخچه: {} | دقیقه ازدست‌رفته: {} | "
+                "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {}. "
+                "معامله و سفارش واقعی غیرفعال است."
+            ).format(
+                symbol, "متصل" if connected else phase, count, restored_label,
+                durable, session_started, valid, received, reconnects, gaps,
+                clears, missing_label, partials, reset_reason, clear_reason,
+            )
             Clock.schedule_once(
                 lambda _dt, value=message: self.update_auto_status(value), 0
             )
