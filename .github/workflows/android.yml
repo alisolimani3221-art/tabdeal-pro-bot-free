@@ -52,6 +52,8 @@ on:
       - feature/smart-mtf-trend-analysis-v157-20261128
       - fix/v1.60-paper-risk-diagnostics-20261128
       - fix/v1.61-orderbook-diagnostic-freshness-20261129
+      - fix/candle-reset-diagnostics-20261130
+      - fix/candle-reset-diagnostics-20261130
       # Isolated v1.53 staged-warmup regression verification branch.
     paths:
       - 'main.py'
