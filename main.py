@@ -3750,6 +3750,27 @@ class FuturesAnalyzerApp(App):
                     number(summary["fees_total"])
                 ), dp(132), (0.35, 0.82, 1, 1)
             )
+            holding = summary["holding_time"]
+            if holding["count"]:
+                add_row(
+                    "زمان نگهداری ({} رکورد دارای زمان): میانگین {} ثانیه | "
+                    "میانه {} | کمینه {} | بیشینه {}".format(
+                        holding["count"], number(holding["average_seconds"]),
+                        number(holding["median_seconds"]), number(holding["min_seconds"]),
+                        number(holding["max_seconds"])
+                    ), dp(72), (0.72, 0.80, 0.90, 1)
+                )
+            else:
+                add_row("زمان نگهداری معاملات اخیر: داده زمانی معتبر موجود نیست.",
+                        dp(52), (0.72, 0.80, 0.90, 1))
+            holding_reason_text = " | ".join(
+                "{}: {} رکورد، میانگین {} ثانیه".format(
+                    reason, stats["count"], number(stats["average_seconds"])
+                )
+                for reason, stats in summary["holding_time_by_reason"].items()
+            ) or "زمان معتبر برای گروه‌بندی موجود نیست"
+            add_row("زمان نگهداری بر اساس علت خروج: " + holding_reason_text,
+                    dp(78), (0.72, 0.80, 0.90, 1))
             reason_text = " | ".join(
                 "{}: {}".format(reason, count)
                 for reason, count in sorted(summary["reasons"].items())
