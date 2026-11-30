@@ -80,7 +80,7 @@ def _parse_utc_timestamp(value, name):
 
 
 def summarize_closed_trades(trades, limit=10):
-    """Return read-only performance statistics for the most recent valid trades."""
+    """Return read-only performance and holding-time statistics for recent trades."""
     if not isinstance(trades, (list, tuple)):
         raise ValueError("trade history must be a list")
     if type(limit) is not int or not 1 <= limit <= 100:
@@ -109,6 +109,8 @@ def summarize_closed_trades(trades, limit=10):
     reasons = {}
     sides = {"BULLISH": {"count": 0, "wins": 0, "net_pnl": 0.0},
              "BEARISH": {"count": 0, "wins": 0, "net_pnl": 0.0}}
+    duration_values = []
+    duration_by_reason = {}
     for trade, pnl in values:
         for key in ("fees_entry", "fees_exit"):
             value = trade.get(key, 0.0)
@@ -122,11 +124,37 @@ def summarize_closed_trades(trades, limit=10):
                 fees += parsed
         reason = str(trade.get("reason", "UNKNOWN"))[:40]
         reasons[reason] = reasons.get(reason, 0) + 1
+        duration = trade.get("duration_seconds")
+        if isinstance(duration, bool):
+            duration = None
+        else:
+            try:
+                duration = float(duration)
+            except (TypeError, ValueError, OverflowError):
+                duration = None
+        if duration is not None and math.isfinite(duration) and duration >= 0:
+            duration_values.append(duration)
+            duration_by_reason.setdefault(reason, []).append(duration)
         side = trade.get("side")
         if isinstance(side, str) and side in sides:
             sides[side]["count"] += 1
             sides[side]["wins"] += int(pnl > 0)
             sides[side]["net_pnl"] += pnl
+
+    def duration_stats(samples):
+        ordered = sorted(samples)
+        count = len(ordered)
+        if not count:
+            return {"count": 0, "average_seconds": None, "median_seconds": None,
+                    "min_seconds": None, "max_seconds": None}
+        middle = count // 2
+        median = ordered[middle] if count % 2 else (
+            ordered[middle - 1] + ordered[middle]
+        ) / 2.0
+        return {"count": count, "average_seconds": sum(ordered) / count,
+                "median_seconds": median, "min_seconds": ordered[0],
+                "max_seconds": ordered[-1]}
+
     return {
         "requested": sum(1 for trade in selected if isinstance(trade, dict)),
         "valid": len(values),
@@ -139,6 +167,11 @@ def summarize_closed_trades(trades, limit=10):
         "gross_profit": gross_profit, "gross_loss": gross_loss,
         "profit_factor": gross_profit / gross_loss if gross_loss else None,
         "fees_total": fees, "reasons": reasons, "sides": sides,
+        "holding_time": duration_stats(duration_values),
+        "holding_time_by_reason": {
+            reason: duration_stats(samples)
+            for reason, samples in sorted(duration_by_reason.items())
+        },
     }
 
 
