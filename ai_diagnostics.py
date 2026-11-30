@@ -234,7 +234,10 @@ def _read_only_market_data_health(app):
         "builder_forming_open_time_ms", "builder_last_trade_timestamp_ms",
         "last_finalize_reason",
     ):
-        result[key] = snapshot.get(key, "" if "reason" in key else 0)
+        result[key] = snapshot.get(
+            key, "" if "reason" in key else
+            None if key == "builder_last_gap_missing_minutes" else 0
+        )
     for key in ("received_messages", "valid_market_trades",
                 "closed_candles", "durable_candle_count",
                 "builder_gaps", "builder_reconnect_count",
