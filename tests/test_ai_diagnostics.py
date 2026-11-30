@@ -268,6 +268,27 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("بازه هر کندل (ثانیه): 60", rendered)
         self.assertIn("هنوز اجرا نشده؛ در انتظار تکمیل کندل‌های معتبر", rendered)
 
+    def test_stopped_engine_does_not_present_old_candle_count_as_live_remaining(self):
+        from ai_diagnostics import build_engine_health_report_lines
+        worker = Mock()
+        worker.is_alive.return_value = False
+        app = SimpleNamespace(
+            auto_trader_thread=worker,
+            auto_health={
+                "worker_phase": "blocked_by_persisted_state",
+                "candle_count": 6,
+                "analysis_required_candles": 23,
+                "builder_ready": False,
+            },
+        )
+        rendered = "\\n".join(build_engine_health_report_lines(app))
+        self.assertIn(
+            "کندل‌های باقی‌مانده تا تحلیل: در دسترس نیست؛ موتور اصلی زنده نیست "
+            "(آخرین شمارش ثبت‌شده: 6 کندل بسته).",
+            rendered,
+        )
+        self.assertNotIn("کندل‌های باقی‌مانده تا تحلیل: 17", rendered)
+
     def test_engine_report_includes_selected_symbol_timeframe_progress(self):
         from ai_diagnostics import build_engine_health_report_lines
         worker = Mock()
