@@ -91,6 +91,8 @@ class ReadOnlyMarketDataWorker:
             "builder_gaps": snapshot["gaps"],
             "builder_reconnect_count": snapshot["reconnect_count"],
             "builder_history_clear_count": snapshot["history_clear_count"],
+            "builder_last_history_clear_reason": snapshot["last_history_clear_reason"],
+            "builder_last_gap_missing_minutes": snapshot["last_gap_missing_minutes"],
             "builder_partial_buckets_discarded": snapshot["partial_buckets_discarded"],
             "builder_last_reset_reason": snapshot["last_reset_reason"],
             "builder_reconnect_check_pending": snapshot["reconnect_check_pending"],
