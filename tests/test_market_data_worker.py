@@ -96,6 +96,10 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             snapshot = worker.sync_builder_snapshot()
             self.assertEqual(snapshot["closed_candles"], 23)
             self.assertEqual(snapshot["durable_candle_count"], 23)
+            self.assertEqual(snapshot["startup_restored_closed_candles"], 23)
+            self.assertEqual(snapshot["startup_latest_closed_open_time_ms"], rows[-1][0])
+            self.assertEqual(snapshot["latest_closed_open_time_ms"], rows[-1][0])
+            self.assertGreater(snapshot["worker_started_at_ms"], 0)
             self.assertFalse(snapshot["builder_ready"])
 
     def test_builder_reset_diagnostics_explain_candle_count_drop(self):
