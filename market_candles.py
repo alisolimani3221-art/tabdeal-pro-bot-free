@@ -36,6 +36,8 @@ class TradeCandleBuilder:
         self.reconnect_count = 0
         self.partial_buckets_discarded = 0
         self.history_clear_count = 0
+        self.last_history_clear_reason = ""
+        self.last_gap_missing_minutes = None
         self.last_reset_reason = "startup_partial_bucket_pending"
         # The first bucket after subscription/reconnect may be only partially observed.
         self.discard_next_close = True
@@ -128,6 +130,8 @@ class TradeCandleBuilder:
                 else:
                     self.closed.clear()
                     self.history_clear_count += 1
+                    self.last_history_clear_reason = "confirmed_reconnect_gap"
+                    self.last_gap_missing_minutes = missing_minutes
                     self.last_reset_reason = "confirmed_reconnect_gap"
                     self._reconnect_warmup_pending = False
                     self._restored_partial_bucket = False
@@ -155,6 +159,8 @@ class TradeCandleBuilder:
                         self.closed.clear()
                         self.history_clear_count += 1
                         self.gaps += 1
+                        self.last_history_clear_reason = "timestamp_gap_after_finalization"
+                        self.last_gap_missing_minutes = max(0, (bucket - last_closed_bucket) // self.interval_ms - 1)
                         self.last_reset_reason = "timestamp_gap_after_finalization"
                         self.discard_next_close = True
                         self._reconnect_warmup_pending = False
@@ -200,6 +206,7 @@ class TradeCandleBuilder:
                         self.history_clear_count += 1
                         self.gaps += 1
                         gap_detected = True
+                        self.last_history_clear_reason = "history_cleared_after_restored_partial_bucket"
                         self.last_reset_reason = "history_cleared_after_restored_partial_bucket"
                     self._reconnect_warmup_pending = False
             elif not self.discard_next_close:
@@ -221,6 +228,7 @@ class TradeCandleBuilder:
                     self.history_clear_count += 1
                     self.gaps += 1
                     gap_detected = True
+                    self.last_history_clear_reason = "history_cleared_after_partial_bucket"
                     self.last_reset_reason = "history_cleared_after_partial_bucket"
                 self._reconnect_warmup_pending = False
             if bucket != previous_bucket + self.interval_ms:
@@ -230,6 +238,8 @@ class TradeCandleBuilder:
                 # Do not let indicators bridge an unknown interval.
                 self.closed.clear()
                 self.history_clear_count += 1
+                self.last_history_clear_reason = "timestamp_gap"
+                self.last_gap_missing_minutes = max(0, (bucket - previous_bucket) // self.interval_ms - 1)
                 self.last_reset_reason = "timestamp_gap"
                 self.discard_next_close = True
             self.current = self._new_candle(bucket, price, quantity, timestamp)
@@ -353,6 +363,7 @@ class TradeCandleBuilder:
         self._reconnect_warmup_pending = False
         self.gaps += 1
         self.history_clear_count += 1
+        self.last_history_clear_reason = "explicit_gap_reset"
         self.last_reset_reason = "explicit_gap_reset"
         self.discard_next_close = True
         self._restored_partial_bucket = False
@@ -424,4 +435,6 @@ class TradeCandleBuilder:
                 "reconnect_count": self.reconnect_count,
                 "partial_buckets_discarded": self.partial_buckets_discarded,
                 "history_clear_count": self.history_clear_count,
+                "last_history_clear_reason": self.last_history_clear_reason,
+                "last_gap_missing_minutes": self.last_gap_missing_minutes,
                 "last_reset_reason": self.last_reset_reason}

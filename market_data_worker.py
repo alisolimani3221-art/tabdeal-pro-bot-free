@@ -81,6 +81,30 @@ class ReadOnlyMarketDataWorker:
         with self._lock:
             return dict(self._health)
 
+    def _publish_builder_diagnostics(self, finalize_reason=None):
+        """Expose why the read-only candle window grows, pauses, or resets."""
+        snapshot = self.builder.status()
+        current = self.builder.current
+        values = {
+            "closed_candles": snapshot["closed_candles"],
+            "builder_ready": snapshot["ready"],
+            "builder_gaps": snapshot["gaps"],
+            "builder_reconnect_count": snapshot["reconnect_count"],
+            "builder_history_clear_count": snapshot["history_clear_count"],
+            "builder_last_history_clear_reason": snapshot["last_history_clear_reason"],
+            "builder_last_gap_missing_minutes": snapshot["last_gap_missing_minutes"],
+            "builder_partial_buckets_discarded": snapshot["partial_buckets_discarded"],
+            "builder_last_reset_reason": snapshot["last_reset_reason"],
+            "builder_reconnect_check_pending": snapshot["reconnect_check_pending"],
+            "builder_reconnect_warmup_pending": snapshot["reconnect_warmup_pending"],
+            "builder_has_forming_candle": snapshot["has_forming_candle"],
+            "builder_forming_open_time_ms": current["open_time"] if current else None,
+            "builder_last_trade_timestamp_ms": self.builder.last_timestamp_ms,
+        }
+        if finalize_reason is not None:
+            values["last_finalize_reason"] = str(finalize_reason)
+        return self._publish(**values)
+
     def sync_builder_snapshot(self):
         """Publish restored candle history before the first live trade arrives."""
         with self._lock:
@@ -140,7 +164,7 @@ class ReadOnlyMarketDataWorker:
                 self._persist_closed_candles()
             closed_count = len(self.builder.closed)
             ready = bool(self.builder.is_ready)
-        self._publish(closed_candles=closed_count, builder_ready=ready)
+        self._publish_builder_diagnostics(finalized.get("reason"))
         return {"accepted": True, "builder": result, "finalized": finalized}
 
     def flush_closed_candles(self):
@@ -193,11 +217,13 @@ class ReadOnlyMarketDataWorker:
                 handshake_complete.set()
                 watchdog.connected()
                 self._ws = ws
+                self._publish_builder_diagnostics("websocket_connected")
                 try:
                     # Verified Tabdeal public-feed protocol: plain-text symbol.
                     ws.send(self.symbol)
                     self._publish(worker_phase="connected_waiting_for_trade",
-                                  websocket_connected=True, retry_attempt=attempt)
+                                  websocket_connected=True, retry_attempt=attempt,
+                                  last_error="")
                 except Exception as exc:
                     socket_state["error"] = "subscribe: {}".format(type(exc).__name__)
                     ws.close()

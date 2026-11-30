@@ -7,7 +7,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.60"
+APP_VERSION = "1.61"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -186,6 +186,18 @@ def _read_only_market_data_health(app):
             "closed_candles": 0,
             "durable_candle_count": 0,
             "last_error": "",
+            "builder_gaps": 0, "builder_reconnect_count": 0,
+            "builder_history_clear_count": 0,
+            "builder_last_history_clear_reason": "",
+            "builder_last_gap_missing_minutes": None,
+            "builder_partial_buckets_discarded": 0,
+            "builder_last_reset_reason": "",
+            "builder_reconnect_check_pending": False,
+            "builder_reconnect_warmup_pending": False,
+            "builder_has_forming_candle": False,
+            "builder_forming_open_time_ms": None,
+            "builder_last_trade_timestamp_ms": None,
+            "last_finalize_reason": "",
         }
     try:
         snapshot = worker.status()
@@ -213,8 +225,23 @@ def _read_only_market_data_health(app):
         "durable_candle_count": snapshot.get("durable_candle_count", 0),
         "last_error": _safe_status(snapshot.get("last_error", ""), 240),
     }
+    for key in (
+        "builder_gaps", "builder_reconnect_count",
+        "builder_history_clear_count", "builder_last_history_clear_reason",
+        "builder_last_gap_missing_minutes", "builder_partial_buckets_discarded",
+        "builder_last_reset_reason", "builder_reconnect_check_pending",
+        "builder_reconnect_warmup_pending", "builder_has_forming_candle",
+        "builder_forming_open_time_ms", "builder_last_trade_timestamp_ms",
+        "last_finalize_reason",
+    ):
+        result[key] = snapshot.get(
+            key, "" if "reason" in key else
+            None if key == "builder_last_gap_missing_minutes" else 0
+        )
     for key in ("received_messages", "valid_market_trades",
-                "closed_candles", "durable_candle_count"):
+                "closed_candles", "durable_candle_count",
+                "builder_gaps", "builder_reconnect_count",
+                "builder_history_clear_count", "builder_partial_buckets_discarded"):
         value = result[key]
         result[key] = value if type(value) is int and value >= 0 else 0
     return result
@@ -330,10 +357,20 @@ def build_engine_health_report_lines(app):
         "رد به‌علت sequence تکراری: " + value("duplicate_sequence_rejections", "0"),
         "رد به‌علت sequence قدیمی: " + value("older_sequence_rejections", "0"),
         "رد به‌علت ترتیب زمانی: " + value("out_of_order_rejections", "0"),
-        "کندل‌های باقی‌مانده تا تحلیل: " + str(max(
-            0, int(health.get("analysis_required_candles", 23) or 23)
-            - int(health.get("candle_count", 0) or 0)
-        )),
+        (
+            "کندل‌های باقی‌مانده تا تحلیل: " + str(max(
+                0, int(health.get("analysis_required_candles", 23) or 23)
+                - int(health.get("candle_count", 0) or 0)
+            ))
+            if health.get("thread_alive")
+            and health.get("health_state") not in ("BLOCKED_BY_SAFETY", "WORKER_STOPPED")
+            else (
+                "کندل‌های باقی‌مانده تا تحلیل: در دسترس نیست؛ موتور اصلی زنده نیست "
+                "(آخرین شمارش ثبت‌شده: {} کندل بسته).".format(
+                    int(health.get("candle_count", 0) or 0)
+                )
+            )
+        ),
         "بازه هر کندل (ثانیه): " + value("candle_interval_seconds", "60"),
         "تاریخچه سه تایم‌فریم آماده: " + value("multi_timeframe_ready", "false"),
         "هم‌جهتی روند ۵/۱۵ دقیقه: " + value("multi_timeframe_agreement", "false"),
@@ -367,6 +404,65 @@ def build_engine_health_report_lines(app):
         "معاملات معتبر کارگر فقط داده: " + str(data["valid_market_trades"]),
         "کندل‌های بسته کارگر فقط داده: " + str(data["closed_candles"]),
         "کندل‌های ذخیره‌شده کارگر فقط داده: " + str(data["durable_candle_count"]),
+        "شکاف‌های کندل‌ساز کارگر: " + str(data["builder_gaps"]),
+        "اتصال مجدد کارگر: " + str(data["builder_reconnect_count"]),
+        "دفعات پاک‌سازی تاریخچه کارگر: " + str(data["builder_history_clear_count"]),
+        "آخرین علت واقعی پاک‌سازی تاریخچه کارگر: " + str(data["builder_last_history_clear_reason"] or "هنوز ثبت نشده"),
+        "دقایق ازدست‌رفته در آخرین شکاف: " + str(data["builder_last_gap_missing_minutes"] if data["builder_last_gap_missing_minutes"] is not None else "ثبت نشده"),
+        "کندل ناقص حذف‌شده کارگر: " + str(data["builder_partial_buckets_discarded"]),
+        "آخرین علت بازنشانی کندل‌ساز کارگر: " + str(data["builder_last_reset_reason"] or "ثبت نشده"),
+        "بررسی پیوستگی پس از اتصال مجدد: " + str(data["builder_reconnect_check_pending"]),
+        "انتظار کندل کامل پس از اتصال مجدد: " + str(data["builder_reconnect_warmup_pending"]),
+        "وضعیت کندل در حال تشکیل کارگر: " + str(data["builder_has_forming_candle"]),
+        "آخرین علت نهایی‌سازی کندل: " + str(data["last_finalize_reason"] or "ثبت نشده"),
         "آخرین خطای کارگر فقط داده: " + (data["last_error"] or "ندارد"),
     ])
     return lines
+
+
+
+def build_orderbook_health_report_lines(app):
+    """Report the latest order-book poll outcome, not merely an older valid snapshot."""
+    diagnostics = getattr(app, "last_diagnostic_results", {})
+    diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+    snapshot = getattr(app, "last_market_snapshot", {})
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    bids = snapshot.get("bids", diagnostics.get("bids", []))
+    asks = snapshot.get("asks", diagnostics.get("asks", []))
+    bids = bids if isinstance(bids, (list, tuple)) else []
+    asks = asks if isinstance(asks, (list, tuple)) else []
+    last_error = _safe_status(getattr(app, "orderbook_last_error", ""), 220)
+    last_success = _safe_status(
+        getattr(app, "orderbook_last_success_at", "")
+        or diagnostics.get("orderbook_poll_last_success", ""), 80
+    )
+    updates = getattr(app, "orderbook_update_count", diagnostics.get("orderbook_poll_updates", 0))
+    if type(updates) is not int or updates < 0:
+        updates = 0
+    if last_error:
+        # An initial connection-check book is still a valid prior snapshot.
+        # If the first automatic poll fails, report it as stale rather than
+        # claiming that no valid order book has ever been received.
+        state = (
+            "POLL_FAILED_STALE"
+            if last_success or (bids and asks)
+            else "POLL_FAILED_NO_VALID_SNAPSHOT"
+        )
+    elif last_success:
+        state = "LATEST_POLL_SUCCESS"
+    elif bids and asks:
+        state = "INITIAL_CHECK_SUCCESS_ONLY"
+    else:
+        state = "NOT_VERIFIED"
+    symbol = _safe_status(
+        snapshot.get("symbol") or diagnostics.get("market_symbol")
+        or getattr(app, "current_symbol", "unknown"), 40
+    )
+    return [
+        "وضعیت آخرین دریافت دفتر سفارش: " + state,
+        "نماد آخرین تصویر دفتر سفارش: " + symbol,
+        "ردیف‌های معتبر تصویر ذخیره‌شده: خرید={} | فروش={}".format(len(bids), len(asks)),
+        "تعداد دریافت‌های خودکار موفق: " + str(updates),
+        "زمان آخرین دریافت خودکار موفق: " + (last_success or "ثبت نشده"),
+        "خطای آخرین دریافت خودکار: " + (last_error or "ندارد"),
+    ]

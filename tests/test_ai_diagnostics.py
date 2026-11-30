@@ -8,7 +8,7 @@ from ai_diagnostics import APP_VERSION, build_ai_diagnostic_context
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.60")
+        self.assertEqual(APP_VERSION, "1.61")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -268,6 +268,27 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("بازه هر کندل (ثانیه): 60", rendered)
         self.assertIn("هنوز اجرا نشده؛ در انتظار تکمیل کندل‌های معتبر", rendered)
 
+    def test_stopped_engine_does_not_present_old_candle_count_as_live_remaining(self):
+        from ai_diagnostics import build_engine_health_report_lines
+        worker = Mock()
+        worker.is_alive.return_value = False
+        app = SimpleNamespace(
+            auto_trader_thread=worker,
+            auto_health={
+                "worker_phase": "blocked_by_persisted_state",
+                "candle_count": 6,
+                "analysis_required_candles": 23,
+                "builder_ready": False,
+            },
+        )
+        rendered = "\\n".join(build_engine_health_report_lines(app))
+        self.assertIn(
+            "کندل‌های باقی‌مانده تا تحلیل: در دسترس نیست؛ موتور اصلی زنده نیست "
+            "(آخرین شمارش ثبت‌شده: 6 کندل بسته).",
+            rendered,
+        )
+        self.assertNotIn("کندل‌های باقی‌مانده تا تحلیل: 17", rendered)
+
     def test_engine_report_includes_selected_symbol_timeframe_progress(self):
         from ai_diagnostics import build_engine_health_report_lines
         worker = Mock()
@@ -326,6 +347,71 @@ class AIDiagnosticContextTests(unittest.TestCase):
             "کندل‌ساز آماده است؛ در انتظار نخستین تصویر تحلیلی و اسکن",
             rendered,
         )
+
+    def test_orderbook_report_does_not_call_old_snapshot_fresh_after_poll_error(self):
+        from ai_diagnostics import build_orderbook_health_report_lines
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            last_market_snapshot={
+                "symbol": "BTC_USDT",
+                "bids": [(100.0, 2.0)],
+                "asks": [(101.0, 3.0)],
+            },
+            last_diagnostic_results={"depth_status": 200},
+            orderbook_last_success_at="2026-11-29T10:00:00",
+            orderbook_last_error="Timeout: read timed out",
+            orderbook_update_count=4,
+        )
+        report = "\\n".join(build_orderbook_health_report_lines(app))
+        self.assertIn("وضعیت آخرین دریافت دفتر سفارش: POLL_FAILED_STALE", report)
+        self.assertIn("خرید=1 | فروش=1", report)
+        self.assertIn("Timeout: read timed out", report)
+
+    def test_orderbook_report_distinguishes_success_from_initial_check(self):
+        from ai_diagnostics import build_orderbook_health_report_lines
+        initial = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            last_diagnostic_results={"bids": [[100, 1]], "asks": [[101, 1]]},
+        )
+        self.assertIn(
+            "INITIAL_CHECK_SUCCESS_ONLY",
+            "\\n".join(build_orderbook_health_report_lines(initial)),
+        )
+        live = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            last_market_snapshot={
+                "symbol": "BTC_USDT",
+                "bids": [(100.0, 1.0)],
+                "asks": [(101.0, 1.0)],
+            },
+            orderbook_last_success_at="2026-11-29T10:00:00",
+            orderbook_update_count=2,
+        )
+        self.assertIn(
+            "LATEST_POLL_SUCCESS",
+            "\\n".join(build_orderbook_health_report_lines(live)),
+        )
+
+    def test_orderbook_report_marks_unverified_without_snapshot(self):
+        from ai_diagnostics import build_orderbook_health_report_lines
+        app = SimpleNamespace(current_symbol="BTC_USDT")
+        report = "\\n".join(build_orderbook_health_report_lines(app))
+        self.assertIn("وضعیت آخرین دریافت دفتر سفارش: NOT_VERIFIED", report)
+
+    def test_first_poll_failure_marks_initial_connection_snapshot_stale(self):
+        from ai_diagnostics import build_orderbook_health_report_lines
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            last_diagnostic_results={"bids": [[100, 1]], "asks": [[101, 1]],
+                                     "depth_status": 200},
+            orderbook_last_error="Timeout: first automatic poll failed",
+            orderbook_update_count=0,
+        )
+        report = "\\n".join(build_orderbook_health_report_lines(app))
+        self.assertIn("وضعیت آخرین دریافت دفتر سفارش: POLL_FAILED_STALE", report)
+        self.assertIn("خرید=1 | فروش=1", report)
+        self.assertIn("Timeout: first automatic poll failed", report)
+
 
 if __name__ == "__main__":
     unittest.main()
