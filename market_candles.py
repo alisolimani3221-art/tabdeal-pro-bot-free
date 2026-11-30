@@ -205,6 +205,7 @@ class TradeCandleBuilder:
                         self.closed.clear()
                         self.history_clear_count += 1
                         self.gaps += 1
+                        gap_detected = True
                         self.last_history_clear_reason = "history_cleared_after_restored_partial_bucket"
                         self.last_reset_reason = "history_cleared_after_restored_partial_bucket"
                     self._reconnect_warmup_pending = False
