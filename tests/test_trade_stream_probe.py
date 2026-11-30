@@ -83,6 +83,14 @@ class TradeStreamProbeTests(unittest.TestCase):
         result = parse_trade_message('{"trade":[]}', "BTC_USDT")
         self.assertEqual(result["reason"], "missing_trade_object")
 
+    def test_unrecognized_non_trade_frame_reports_its_keys(self):
+        result = parse_trade_message(
+            '{"channel":"market","payload":{"heartbeat":true}}', "BTC_USDT"
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "missing_trade_object")
+        self.assertEqual(result["top_level_keys"], ["channel", "payload"])
+
     def test_invalid_expected_symbol_is_rejected_safely(self):
         for expected in (True, 123, [], "", "BTC/USDT", "BTC__USDT", "BTC USDT"):
             with self.subTest(expected=expected):
