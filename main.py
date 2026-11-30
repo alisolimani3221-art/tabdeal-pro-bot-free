@@ -2379,7 +2379,13 @@ class FuturesAnalyzerApp(App):
                     if paper_engine.position is not None:
                         raise RuntimeError("open paper position must be closed before re-arming")
                     if paper_engine.halt_reason == "EMERGENCY_STOP":
+                        # Persist the cleared operator stop before scheduling the
+                        # runner; start_auto_paper_trader reloads this file and
+                        # would otherwise restore the old EMERGENCY_STOP forever.
                         paper_engine.rearm_after_operator_stop()
+                        self._persist_paper_engine_state(paper_engine)
+                        self.auto_engine = paper_engine
+                        paper_rearmed = True
                     elif paper_engine.halt_reason == "DAILY_MAX_LOSS":
                         paper_engine.rearm_after_daily_reset()
                         self._persist_paper_engine_state(paper_engine)
