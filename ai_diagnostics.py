@@ -188,6 +188,8 @@ def _read_only_market_data_health(app):
             "last_error": "",
             "builder_gaps": 0, "builder_reconnect_count": 0,
             "builder_history_clear_count": 0,
+            "builder_last_history_clear_reason": "",
+            "builder_last_gap_missing_minutes": None,
             "builder_partial_buckets_discarded": 0,
             "builder_last_reset_reason": "",
             "builder_reconnect_check_pending": False,
@@ -225,7 +227,8 @@ def _read_only_market_data_health(app):
     }
     for key in (
         "builder_gaps", "builder_reconnect_count",
-        "builder_history_clear_count", "builder_partial_buckets_discarded",
+        "builder_history_clear_count", "builder_last_history_clear_reason",
+        "builder_last_gap_missing_minutes", "builder_partial_buckets_discarded",
         "builder_last_reset_reason", "builder_reconnect_check_pending",
         "builder_reconnect_warmup_pending", "builder_has_forming_candle",
         "builder_forming_open_time_ms", "builder_last_trade_timestamp_ms",
@@ -401,6 +404,8 @@ def build_engine_health_report_lines(app):
         "شکاف‌های کندل‌ساز کارگر: " + str(data["builder_gaps"]),
         "اتصال مجدد کارگر: " + str(data["builder_reconnect_count"]),
         "دفعات پاک‌سازی تاریخچه کارگر: " + str(data["builder_history_clear_count"]),
+        "آخرین علت واقعی پاک‌سازی تاریخچه کارگر: " + str(data["builder_last_history_clear_reason"] or "هنوز ثبت نشده"),
+        "دقایق ازدست‌رفته در آخرین شکاف: " + str(data["builder_last_gap_missing_minutes"] if data["builder_last_gap_missing_minutes"] is not None else "ثبت نشده"),
         "کندل ناقص حذف‌شده کارگر: " + str(data["builder_partial_buckets_discarded"]),
         "آخرین علت بازنشانی کندل‌ساز کارگر: " + str(data["builder_last_reset_reason"] or "ثبت نشده"),
         "بررسی پیوستگی پس از اتصال مجدد: " + str(data["builder_reconnect_check_pending"]),
