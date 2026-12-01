@@ -1,8 +1,8 @@
-import math
 import unittest
 
 from paper_gap_policy import (
     MAX_CONTINUOUS_RECONNECT_SECONDS,
+    effective_position_risk_gap,
     position_recovery_requires_flatten,
     reconnect_age_requires_flatten,
 )
@@ -42,6 +42,29 @@ class PaperGapPolicyTests(unittest.TestCase):
             reconnect_age_seconds=1,
             risk_gap_detected=True,
         ))
+
+    def test_bounded_candle_gap_does_not_override_safe_short_reconnect(self):
+        update = {"gap_detected": True, "risk_gap_detected": False}
+        self.assertFalse(effective_position_risk_gap(update))
+        self.assertTrue(effective_position_risk_gap(
+            update, persisted_position_recovery=True
+        ))
+        self.assertTrue(effective_position_risk_gap(
+            update, reconnect_force_close=True
+        ))
+
+    def test_hard_candle_gap_and_legacy_gap_flag_remain_fail_closed(self):
+        self.assertTrue(effective_position_risk_gap({
+            "gap_detected": True, "risk_gap_detected": True,
+        }))
+        self.assertTrue(effective_position_risk_gap({"gap_detected": True}))
+        self.assertFalse(effective_position_risk_gap({"gap_detected": False}))
+
+    def test_malformed_gap_diagnostics_fail_closed(self):
+        self.assertTrue(effective_position_risk_gap(None))
+        self.assertTrue(effective_position_risk_gap({
+            "gap_detected": True, "risk_gap_detected": "false",
+        }))
 
     def test_recovery_flags_must_be_boolean(self):
         for value in (1, "yes", None):
