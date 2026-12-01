@@ -185,7 +185,7 @@ class PaperTraderTests(unittest.TestCase):
                     prepare_live_market_snapshot(setup(), value)
 
     def test_entry_diagnostics_explain_neutral_and_invalid_setups(self):
-        self.assertIn("خنثی", diagnose_signal(dict(setup(), signal="NEUTRAL")))
+        self.assertIn("جهت روشن ندارد", diagnose_signal(dict(setup(), signal="NEUTRAL")) )
         self.assertIn("RSI", diagnose_signal(dict(setup(), rsi14=75)))
         self.assertIn("نوسان", diagnose_signal(dict(setup(), atr14=3.0)))
         self.assertIn("تأیید شده", diagnose_signal(setup()))
