@@ -128,7 +128,10 @@ class _CachedBuilderAdapter:
     def add_trade(self, trade):
         if not isinstance(trade, dict) or trade.get("symbol") != self._symbol:
             return {"accepted": False, "reason": "symbol_mismatch"}
-        return self._cache.add_trade(trade)
+        event_time = trade.get("timestamp_ms")
+        if isinstance(event_time, bool) or not isinstance(event_time, int):
+            event_time = None
+        return self._cache.add_trade(trade, now_ms=event_time)
 
     def finalize_due(self, watermark_ms, grace_ms=30_000):
         result = self._cache.builders[self._symbol].finalize_due(
@@ -141,7 +144,7 @@ class _CachedBuilderAdapter:
                 try:
                     path = cache._path(self._symbol)
                     rows = validate_closed_candles(
-                        list(builder.closed), int(time.time() * 1000),
+                        list(builder.closed), watermark_ms,
                         interval_ms=builder.interval_ms,
                         limit=builder.closed.maxlen,
                     )
