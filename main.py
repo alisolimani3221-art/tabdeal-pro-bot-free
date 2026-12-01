@@ -3509,7 +3509,7 @@ class FuturesAnalyzerApp(App):
                             if event.get("event") == "OPENED":
                                 pos = event["position"]
                                 event_text = (
-                                    "معامله مجازی باز شد: {} {}؛ حد ضرر: {:.8g}؛ حد سود: {:.8g}؛ اهرم: {}x."
+                                    "معامله مجازی باز شد: {} {}؛ حد ضرر: {:.8g}؛ آستانه فعال‌سازی تریلینگ: {:.8g}؛ اهرم: {}x."
                                 ).format(pos["symbol"], "خرید" if pos["side"] == "BULLISH" else "فروش",
                                          pos["stop"], pos["target"], pos["leverage"])
                             elif event.get("event") == "CLOSED":
@@ -3832,7 +3832,8 @@ class FuturesAnalyzerApp(App):
                 details = (
                     "معامله بسته‌شده {} | {} {}\n"
                     "ورود: {} | خروج اجراشده: {} | مقدار: {}\n"
-                    "قیمت برخورد: {} | حد ضرر: {} | حد سود: {}\n"
+                    "زمان ورود UTC: {} | زمان خروج UTC: {}\n"
+                    "قیمت برخورد: {} | حد ضرر: {} | آستانه تریلینگ: {}\n"
                     "مدت نگهداری: {} | اهرم: {}x\n"
                     "ناخالص: {} | کارمزد ورود/خروج: {}/{}\n"
                     "سود/زیان خالص: {} USDT | علت خروج: {}"
@@ -3840,6 +3841,8 @@ class FuturesAnalyzerApp(App):
                     index, trade.get("symbol", "—"), side,
                     number(trade.get("entry")), number(trade.get("exit")),
                     number(trade.get("quantity")),
+                    trade.get("entry_time_utc") or "نامشخص (رکورد قدیمی)",
+                    trade.get("closed_at_utc") or "نامشخص (رکورد قدیمی)",
                     number(trade.get("exit_trigger_price")),
                     number(trade.get("stop")), number(trade.get("target")),
                     duration_text, number(trade.get("leverage")),
@@ -3862,8 +3865,9 @@ class FuturesAnalyzerApp(App):
                     dp(100), (1, 0.78, 0.35, 1)
                 )
             add_row(
-                "توجه: فایل فعلی برای معاملات آزمایشی زمان ورود و خروج را ذخیره نمی‌کند؛ "
-                "بنابراین زمان برای سوابق قدیمی نمایش داده نمی‌شود. این صفحه فقط‌خواندنی است.",
+                "توجه: هدف اولیه با لمس‌شدن، حدضرر متحرک را فعال می‌کند و الزاماً خروج فوری نیست؛ "
+                "سوابق جدید زمان ورود و خروج را ثبت می‌کنند و رکوردهای قدیمی ممکن است زمان نداشته باشند. "
+                "این صفحه فقط‌خواندنی است.",
                 dp(76), (0.72, 0.80, 0.90, 1)
             )
 
