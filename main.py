@@ -10,7 +10,7 @@ import certifi
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.61"
+APP_VERSION = "1.62"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VENDOR_DIR = os.path.join(BASE_DIR, "vendor")
 if os.path.isdir(VENDOR_DIR) and VENDOR_DIR not in sys.path:
@@ -2156,11 +2156,32 @@ class FuturesAnalyzerApp(App):
             phase = snapshot.get("worker_phase", "running")
             count = snapshot.get("closed_candles", 0)
             durable = snapshot.get("durable_candle_count", 0)
+            restored = snapshot.get("startup_restored_closed_candles")
+            restored_label = "--" if restored is None else str(restored)
+            session_started = snapshot.get("worker_started_at_ms", 0)
+            reconnects = snapshot.get("builder_reconnect_count", 0)
+            gaps = snapshot.get("builder_gaps", 0)
+            clears = snapshot.get("builder_history_clear_count", 0)
+            reset_reason = str(snapshot.get("builder_last_reset_reason") or "--")[:52]
+            clear_reason = str(snapshot.get("builder_last_history_clear_reason") or "--")[:52]
+            missing = snapshot.get("builder_last_gap_missing_minutes")
+            missing_label = "--" if missing is None else str(missing)
+            partials = snapshot.get("builder_partial_buckets_discarded", 0)
+            received = snapshot.get("received_messages", 0)
+            valid = snapshot.get("valid_market_trades", 0)
+            connected = bool(snapshot.get("websocket_connected", False))
             message = (
-                "پایش فقط داده فعال است: {} | وضعیت اتصال: {} | "
-                "کندل بسته: {} | ذخیره دائمی: {}. "
-                "اجرای معامله آزمایشی و ارسال سفارش واقعی غیرفعال است."
-            ).format(symbol, phase, count, durable)
+                "پایش فقط داده: {} | اتصال WS: {} | کندل پیوسته: {} | "
+                "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
+                "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
+                "شکاف‌ها: {} | پاک‌سازی تاریخچه: {} | دقیقه ازدست‌رفته: {} | "
+                "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {}. "
+                "معامله و سفارش واقعی غیرفعال است."
+            ).format(
+                symbol, "متصل" if connected else phase, count, restored_label,
+                durable, session_started, valid, received, reconnects, gaps,
+                clears, missing_label, partials, reset_reason, clear_reason,
+            )
             Clock.schedule_once(
                 lambda _dt, value=message: self.update_auto_status(value), 0
             )
@@ -2358,7 +2379,13 @@ class FuturesAnalyzerApp(App):
                     if paper_engine.position is not None:
                         raise RuntimeError("open paper position must be closed before re-arming")
                     if paper_engine.halt_reason == "EMERGENCY_STOP":
+                        # Persist the cleared operator stop before scheduling the
+                        # runner; start_auto_paper_trader reloads this file and
+                        # would otherwise restore the old EMERGENCY_STOP forever.
                         paper_engine.rearm_after_operator_stop()
+                        self._persist_paper_engine_state(paper_engine)
+                        self.auto_engine = paper_engine
+                        paper_rearmed = True
                     elif paper_engine.halt_reason == "DAILY_MAX_LOSS":
                         paper_engine.rearm_after_daily_reset()
                         self._persist_paper_engine_state(paper_engine)
@@ -2763,9 +2790,19 @@ class FuturesAnalyzerApp(App):
             )
             return
         try:
+            # Secondary markets use an isolated persistent candle cache.
+            # The selected market keeps its durable SQLite archive path above.
+            from multi_symbol_candle_cache import MultiSymbolCandleCache
+            secondary_candle_cache = MultiSymbolCandleCache(
+                os.path.join(self.user_data_dir, "multi-symbol-candle-cache"),
+                set(subscription_symbols) - {symbol},
+            )
             coordinator = MultiSymbolPaperCoordinator(
                 subscription_symbols, analyze_klines, prepare_live_market_snapshot,
-                builder_factory=lambda market: builder if market == symbol else TradeCandleBuilder(market, max_candles=2000),
+                builder_factory=lambda market: (
+                    builder if market == symbol
+                    else secondary_candle_cache.builder_for(market)
+                ),
                 max_snapshot_age=30.0,
                 analyze_with_context=lambda candles, now_ms: analyze_multi_timeframe(
                     candles, now_ms,
@@ -2927,12 +2964,15 @@ class FuturesAnalyzerApp(App):
                     now = time.monotonic()
                     if now - last_status_update >= 10:
                         last_status_update = now
+                        top_level_keys = parsed.get("top_level_keys", [])
+                        key_summary = ",".join(str(key) for key in top_level_keys)[:100]
                         status = (
-                            "اتصال برقرار است، اما قالب پیام بازار معتبر نیست. "
-                            "دریافتی: {} | معتبر: {} | علت آخر: {}. "
-                            "ساخت کندل تا دریافت داده معتبر متوقف می‌ماند."
+                            "یک پیام بازار قابل‌استفاده نبود و فقط همان پیام نادیده گرفته شد؛ "
+                            "پردازش پیام‌های بعدی ادامه دارد. دریافتی: {} | معتبر: {} | "
+                            "علت: {} | کلیدهای پیام: {}"
                         ).format(received_messages, valid_messages,
-                                 str(parsed.get("reason", "unknown"))[:48])
+                                 str(parsed.get("reason", "unknown"))[:48],
+                                 key_summary or "نامشخص")
                         Clock.schedule_once(
                             lambda dt, value=status: self.update_auto_status(value), 0
                         )
@@ -3720,6 +3760,27 @@ class FuturesAnalyzerApp(App):
                     number(summary["fees_total"])
                 ), dp(132), (0.35, 0.82, 1, 1)
             )
+            holding = summary["holding_time"]
+            if holding["count"]:
+                add_row(
+                    "زمان نگهداری ({} رکورد دارای زمان): میانگین {} ثانیه | "
+                    "میانه {} | کمینه {} | بیشینه {}".format(
+                        holding["count"], number(holding["average_seconds"]),
+                        number(holding["median_seconds"]), number(holding["min_seconds"]),
+                        number(holding["max_seconds"])
+                    ), dp(72), (0.72, 0.80, 0.90, 1)
+                )
+            else:
+                add_row("زمان نگهداری معاملات اخیر: داده زمانی معتبر موجود نیست.",
+                        dp(52), (0.72, 0.80, 0.90, 1))
+            holding_reason_text = " | ".join(
+                "{}: {} رکورد، میانگین {} ثانیه".format(
+                    reason, stats["count"], number(stats["average_seconds"])
+                )
+                for reason, stats in summary["holding_time_by_reason"].items()
+            ) or "زمان معتبر برای گروه‌بندی موجود نیست"
+            add_row("زمان نگهداری بر اساس علت خروج: " + holding_reason_text,
+                    dp(78), (0.72, 0.80, 0.90, 1))
             reason_text = " | ".join(
                 "{}: {}".format(reason, count)
                 for reason, count in sorted(summary["reasons"].items())

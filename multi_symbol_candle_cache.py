@@ -65,6 +65,18 @@ class MultiSymbolCandleCache:
         self.builders[symbol] = builder
         return builder
 
+    def builder_for(self, symbol, now_ms=None):
+        """Return a coordinator-compatible adapter for one cached symbol builder."""
+        if now_ms is None:
+            now_ms = int(time.time() * 1000)
+        if not isinstance(symbol, str) or symbol not in self.allowed_symbols:
+            raise ValueError("symbol is not in the active futures allowlist")
+        with self.lock:
+            builder = self._builder_for(symbol, now_ms)
+            if builder is None:
+                raise RuntimeError("multi-symbol candle builder limit reached")
+            return _CachedBuilderAdapter(self, symbol)
+
     def add_trade(self, trade, now_ms=None):
         if not isinstance(trade, dict):
             return {"accepted": False, "reason": "invalid_trade"}
@@ -105,3 +117,46 @@ class MultiSymbolCandleCache:
                     "closed_candles": len(builder.closed),
                     "gap_detected": bool(update.get("gap_detected")),
                     "reason": update.get("reason")}
+
+
+class _CachedBuilderAdapter:
+    """Expose the candle-builder API while routing trades through durable cache writes."""
+    def __init__(self, cache, symbol):
+        self._cache = cache
+        self._symbol = symbol
+
+    def add_trade(self, trade):
+        if not isinstance(trade, dict) or trade.get("symbol") != self._symbol:
+            return {"accepted": False, "reason": "symbol_mismatch"}
+        event_time = trade.get("timestamp_ms")
+        if isinstance(event_time, bool) or not isinstance(event_time, int):
+            event_time = None
+        return self._cache.add_trade(trade, now_ms=event_time)
+
+    def finalize_due(self, watermark_ms, grace_ms=30_000):
+        result = self._cache.builders[self._symbol].finalize_due(
+            watermark_ms, grace_ms
+        )
+        if result.get("finalized"):
+            cache = self._cache
+            with cache.lock:
+                builder = cache.builders[self._symbol]
+                try:
+                    path = cache._path(self._symbol)
+                    rows = validate_closed_candles(
+                        list(builder.closed), watermark_ms,
+                        interval_ms=builder.interval_ms,
+                        limit=builder.closed.maxlen,
+                    )
+                    if len(rows) >= 20 and rows[-1][0] != cache.last_saved.get(self._symbol):
+                        save_candle_cache(path, self._symbol, rows)
+                        cache.last_saved[self._symbol] = rows[-1][0]
+                except (OSError, ValueError, TypeError):
+                    pass
+        return result
+
+    def reset_after_reconnect(self):
+        return self._cache.builders[self._symbol].reset_after_reconnect()
+
+    def __getattr__(self, name):
+        return getattr(self._cache.builders[self._symbol], name)

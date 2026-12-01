@@ -50,6 +50,71 @@ class MultiSymbolCandleCacheTests(unittest.TestCase):
                     restored.builders[symbol].closed[-1][4], price
                 )
 
+    def test_builder_adapter_persists_and_restores_only_its_symbol(self):
+        symbols = {"BTC_USDT", "ETH_USDT"}
+        with tempfile.TemporaryDirectory() as directory:
+            cache = MultiSymbolCandleCache(directory, symbols)
+            btc = cache.builder_for("BTC_USDT")
+            eth = cache.builder_for("ETH_USDT")
+            for minute in range(100, 124):
+                self.assertTrue(btc.add_trade(
+                    self.trade("BTC_USDT", minute, price=100.0)
+                )["accepted"])
+                self.assertTrue(eth.add_trade(
+                    self.trade("ETH_USDT", minute, price=200.0)
+                )["accepted"])
+
+            btc_path = os.path.join(directory, "BTC_USDT.json")
+            eth_path = os.path.join(directory, "ETH_USDT.json")
+            self.assertTrue(os.path.isfile(btc_path))
+            self.assertTrue(os.path.isfile(eth_path))
+
+            restored = MultiSymbolCandleCache(directory, symbols)
+            btc_restored = restored.builder_for("BTC_USDT")
+            eth_restored = restored.builder_for("ETH_USDT")
+            self.assertGreaterEqual(len(btc_restored.closed), 20)
+            self.assertGreaterEqual(len(eth_restored.closed), 20)
+            self.assertEqual(btc_restored.closed[-1][4], 100.0)
+            self.assertEqual(eth_restored.closed[-1][4], 200.0)
+            self.assertEqual(
+                btc_restored.closed[-1][0], eth_restored.closed[-1][0]
+            )
+
+    def test_builder_adapter_persists_watermark_finalized_candle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = MultiSymbolCandleCache(directory, {"BTC_USDT"})
+            builder = cache.builder_for("BTC_USDT")
+            for minute in range(100, 123):
+                builder.add_trade(self.trade("BTC_USDT", minute))
+            result = builder.finalize_due(
+                watermark_ms=124 * 60_000, grace_ms=30_000
+            )
+            self.assertTrue(result["finalized"])
+            rows = load_candle_cache(
+                os.path.join(directory, "BTC_USDT.json"),
+                "BTC_USDT", now_ms=124 * 60_000,
+            )
+            self.assertEqual(rows[-1][0], 122 * 60_000)
+
+    def test_builder_adapter_invalidates_cached_history_on_confirmed_gap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = MultiSymbolCandleCache(directory, {"BTC_USDT"})
+            builder = cache.builder_for("BTC_USDT")
+            for minute in range(100, 123):
+                builder.add_trade(self.trade("BTC_USDT", minute))
+            active_path = os.path.join(directory, "BTC_USDT.json")
+            self.assertTrue(os.path.isfile(active_path))
+
+            # A missing-minute gap must archive, not reuse, the old cache.
+            result = builder.add_trade(self.trade("BTC_USDT", 125))
+            self.assertTrue(result["gap_detected"])
+            self.assertFalse(os.path.exists(active_path))
+            archives = [
+                name for name in os.listdir(directory)
+                if name.startswith("BTC_USDT.json.archive-")
+            ]
+            self.assertEqual(len(archives), 1)
+
     def test_ignores_unlisted_symbols(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = MultiSymbolCandleCache(directory, {"BTC_USDT"})

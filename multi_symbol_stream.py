@@ -4,6 +4,12 @@ import re
 
 _SYMBOL = re.compile(r"^[A-Z0-9]+_USDT$")
 MAX_VERIFIED_BROADCAST_SYMBOLS = 5
+# This exact set was observed receiving sustained, valid trades on one socket
+# after all five subscriptions had been sent. Prefer this measured set over
+# arbitrary alphabetically early contracts when filling secondary slots.
+VERIFIED_BROADCAST_PRIORITY = (
+    "BTC_USDT", "ETH_USDT", "XRP_USDT", "BNB_USDT", "SOL_USDT",
+)
 
 
 def select_broadcast_symbols(selected_symbol, verified_symbols,
@@ -28,8 +34,15 @@ def select_broadcast_symbols(selected_symbol, verified_symbols,
                 verified.add(candidate)
     # Never drop the operator-selected contract, even if discovery failed.
     verified.discard(selected)
-    secondary = sorted(verified)[:max_symbols - 1]
-    return tuple([selected] + secondary)
+    secondary = [
+        candidate for candidate in VERIFIED_BROADCAST_PRIORITY
+        if candidate in verified
+    ]
+    # Only use other active contracts when one of the measured priority
+    # markets is unavailable in exchangeInfo. The selected contract is never
+    # displaced, and the total remains within the verified five-socket cap.
+    secondary.extend(sorted(verified - set(VERIFIED_BROADCAST_PRIORITY)))
+    return tuple([selected] + secondary[:max_symbols - 1])
 
 
 

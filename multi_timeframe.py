@@ -178,16 +178,14 @@ def analyze_multi_timeframe(candles, now_ms, analyzer):
     )
     bias_directions = [signals.get("5"), signals.get("15")]
     fifteen_minute_confirmed = counts.get("15", 0) >= 3
-    # 5m provides the early directional bias after three closed bars. Until
-    # three complete 15m bars exist, 15m is warming up and must not impose a
-    # 45-minute startup delay. Once mature, 15m becomes a strict veto/confirm:
-    # an opposing or neutral 15m structure blocks the setup.
+    # Entry is blocked until three complete 15m bars establish a directional
+    # structure. One 15m bar is sufficient for history readiness only; it is
+    # not directional confirmation. This deliberately favors signal quality
+    # over a fast first entry after startup.
     bias_agreement = bool(
-        ready and bias_directions[0] in ("BULLISH", "BEARISH")
-        and (
-            not fifteen_minute_confirmed
-            or bias_directions[1] == bias_directions[0]
-        )
+        ready and fifteen_minute_confirmed
+        and bias_directions[0] in ("BULLISH", "BEARISH")
+        and bias_directions[1] == bias_directions[0]
     )
     bias = bias_directions[0] if bias_agreement else None
 

@@ -80,7 +80,7 @@ def _parse_utc_timestamp(value, name):
 
 
 def summarize_closed_trades(trades, limit=10):
-    """Return read-only performance statistics for the most recent valid trades."""
+    """Return read-only performance and holding-time statistics for recent trades."""
     if not isinstance(trades, (list, tuple)):
         raise ValueError("trade history must be a list")
     if type(limit) is not int or not 1 <= limit <= 100:
@@ -109,6 +109,8 @@ def summarize_closed_trades(trades, limit=10):
     reasons = {}
     sides = {"BULLISH": {"count": 0, "wins": 0, "net_pnl": 0.0},
              "BEARISH": {"count": 0, "wins": 0, "net_pnl": 0.0}}
+    duration_values = []
+    duration_by_reason = {}
     for trade, pnl in values:
         for key in ("fees_entry", "fees_exit"):
             value = trade.get(key, 0.0)
@@ -122,11 +124,37 @@ def summarize_closed_trades(trades, limit=10):
                 fees += parsed
         reason = str(trade.get("reason", "UNKNOWN"))[:40]
         reasons[reason] = reasons.get(reason, 0) + 1
+        duration = trade.get("duration_seconds")
+        if isinstance(duration, bool):
+            duration = None
+        else:
+            try:
+                duration = float(duration)
+            except (TypeError, ValueError, OverflowError):
+                duration = None
+        if duration is not None and math.isfinite(duration) and duration >= 0:
+            duration_values.append(duration)
+            duration_by_reason.setdefault(reason, []).append(duration)
         side = trade.get("side")
         if isinstance(side, str) and side in sides:
             sides[side]["count"] += 1
             sides[side]["wins"] += int(pnl > 0)
             sides[side]["net_pnl"] += pnl
+
+    def duration_stats(samples):
+        ordered = sorted(samples)
+        count = len(ordered)
+        if not count:
+            return {"count": 0, "average_seconds": None, "median_seconds": None,
+                    "min_seconds": None, "max_seconds": None}
+        middle = count // 2
+        median = ordered[middle] if count % 2 else (
+            ordered[middle - 1] + ordered[middle]
+        ) / 2.0
+        return {"count": count, "average_seconds": sum(ordered) / count,
+                "median_seconds": median, "min_seconds": ordered[0],
+                "max_seconds": ordered[-1]}
+
     return {
         "requested": sum(1 for trade in selected if isinstance(trade, dict)),
         "valid": len(values),
@@ -139,6 +167,11 @@ def summarize_closed_trades(trades, limit=10):
         "gross_profit": gross_profit, "gross_loss": gross_loss,
         "profit_factor": gross_profit / gross_loss if gross_loss else None,
         "fees_total": fees, "reasons": reasons, "sides": sides,
+        "holding_time": duration_stats(duration_values),
+        "holding_time_by_reason": {
+            reason: duration_stats(samples)
+            for reason, samples in sorted(duration_by_reason.items())
+        },
     }
 
 
@@ -185,7 +218,7 @@ def rank_signal(technical):
             or timeframe.get("required_minutes") != list(TRADE_TIMEFRAMES_MINUTES)):
         return None
     timeframe_counts = timeframe.get("closed_candles")
-    minimum_counts = {"1": 23, "5": 3, "15": 1}
+    minimum_counts = {"1": 23, "5": 3, "15": 3}
     if (not isinstance(timeframe_counts, dict)
             or any(type(timeframe_counts.get(key)) is not int
                    or timeframe_counts.get(key) < minimum
@@ -194,9 +227,9 @@ def rank_signal(technical):
     timeframe_signals = timeframe.get("signals")
     fifteen_mature = timeframe.get("15m_confirmation_ready") is True
     if (not isinstance(timeframe_signals, dict)
+            or not fifteen_mature
             or timeframe_signals.get("5") != signal
-            or (fifteen_mature and timeframe_signals.get("15") != signal)
-            or (not fifteen_mature and timeframe_signals.get("15") != "NEUTRAL")
+            or timeframe_signals.get("15") != signal
             or timeframe.get("entry_trigger") is not True
             or timeframe.get("entry_trigger_direction") != signal
             or timeframe_signals.get("1") not in ("BULLISH", "BEARISH", "NEUTRAL")):
@@ -256,6 +289,12 @@ def diagnose_signal(technical):
         timeframe = technical.get("timeframe_analysis")
         if not isinstance(timeframe, dict) or timeframe.get("ready") is not True:
             return "تاریخچهٔ کامل ۱، ۵ و ۱۵ دقیقه آماده نیست؛ ورود مسدود است"
+        timeframe_counts = timeframe.get("closed_candles")
+        fifteen_count = (
+            timeframe_counts.get("15") if isinstance(timeframe_counts, dict) else None
+        )
+        if type(fifteen_count) is not int or fifteen_count < 3:
+            return "در انتظار سه کندل بستهٔ ۱۵ دقیقه‌ای برای تأیید روند؛ ورود مسدود است"
         if timeframe.get("agreement") is not True:
             return "جهت روند ۵ و ۱۵ دقیقه هم‌سو نیست؛ ورود مسدود است"
         if timeframe.get("entry_trigger") is not True:
@@ -277,18 +316,18 @@ def diagnose_signal(technical):
     if (not isinstance(timeframe_counts, dict)
             or any(type(timeframe_counts.get(key)) is not int
                    or timeframe_counts.get(key) < minimum
-                   for key, minimum in {"1": 23, "5": 3, "15": 1}.items())):
-        return "حداقل کندل بستهٔ لازم: یک‌دقیقه ۲۳، پنج‌دقیقه ۳ و پانزده‌دقیقه ۱؛ ورود مسدود است"
+                   for key, minimum in {"1": 23, "5": 3, "15": 3}.items())):
+        return "حداقل کندل بستهٔ لازم: یک‌دقیقه ۲۳، پنج‌دقیقه ۳ و پانزده‌دقیقه ۳؛ ورود مسدود است"
     if (timeframe.get("agreement") is not True
             or timeframe.get("direction") != signal):
         return "جهت تایم‌فریم‌ها هم‌سو نیست؛ ورود مسدود است"
     timeframe_signals = timeframe.get("signals")
     fifteen_mature = timeframe.get("15m_confirmation_ready") is True
     if (not isinstance(timeframe_signals, dict)
+            or not fifteen_mature
             or timeframe_signals.get("5") != signal
-            or (fifteen_mature and timeframe_signals.get("15") != signal)
-            or (not fifteen_mature and timeframe_signals.get("15") != "NEUTRAL")):
-        return "جهت روند ۵ و ۱۵ دقیقه هم‌سو نیست؛ ورود مسدود است"
+            or timeframe_signals.get("15") != signal):
+        return "تأیید جهت‌دار سه کندل بستهٔ ۱۵ دقیقه‌ای هنوز کامل نیست؛ ورود مسدود است"
     if (timeframe.get("entry_trigger") is not True
             or timeframe.get("entry_trigger_direction") != signal):
         return "روند ۵ و ۱۵ دقیقه تأیید شده، اما ماشهٔ ورود یک‌دقیقه‌ای هنوز فعال نیست"
