@@ -289,6 +289,8 @@ def diagnose_signal(technical):
         timeframe = technical.get("timeframe_analysis")
         if not isinstance(timeframe, dict) or timeframe.get("ready") is not True:
             return "تاریخچهٔ کامل ۱، ۵ و ۱۵ دقیقه آماده نیست؛ ورود مسدود است"
+        if timeframe.get("15m_confirmation_ready") is not True:
+            return "در انتظار سه کندل بستهٔ ۱۵ دقیقه‌ای برای تأیید روند؛ ورود مسدود است"
         if timeframe.get("agreement") is not True:
             return "جهت روند ۵ و ۱۵ دقیقه هم‌سو نیست؛ ورود مسدود است"
         if timeframe.get("entry_trigger") is not True:
