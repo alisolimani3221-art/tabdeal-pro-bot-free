@@ -371,7 +371,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_does_not_reopen_on_same_candle_after_stop_across_scans(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
-        result = engine.process_scan([setup(price=98.0)])
+        result = engine.process_scan([setup(price=97.5)])
         self.assertTrue(any(e["event"] == "CLOSED" for e in result["events"]))
         self.assertFalse(any(e["event"] == "OPENED" for e in result["events"]))
         self.assertIsNone(result["open_position"])
@@ -382,7 +382,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_allows_entry_on_a_new_candle_after_previous_candle_entry(self):
         engine = PaperTradingEngine(capital=8)
         engine.process_scan([setup()])
-        engine.process_scan([setup(price=98.0)])
+        engine.process_scan([setup(price=97.5)])
         result = engine.process_scan([dict(setup(), candle_open_time=120_000)])
         self.assertTrue(any(e["event"] == "OPENED" for e in result["events"]))
 
@@ -613,7 +613,7 @@ class PaperTraderTests(unittest.TestCase):
         )
         engine.process_scan([setup()])
         result = engine.process_scan([
-            dict(setup(price=98.0), signal="NEUTRAL")
+            dict(setup(price=97.5), signal="NEUTRAL")
         ])
         self.assertTrue(result["halted"])
         self.assertEqual(result["halt_reason"], "MAX_LOSS")
@@ -633,7 +633,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertAlmostEqual(restored.cash, engine.cash)
 
         closed = restored.process_scan([
-            dict(setup(price=98.0), signal="NEUTRAL")
+            dict(setup(price=97.5), signal="NEUTRAL")
         ])
         self.assertEqual(closed["events"][0]["trade"]["reason"], "STOP")
         self.assertLess(closed["events"][0]["trade"]["net_pnl"], 0)
