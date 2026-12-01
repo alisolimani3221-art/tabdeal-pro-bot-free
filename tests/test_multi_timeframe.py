@@ -220,5 +220,29 @@ class ClosedTimeframeAggregationTests(unittest.TestCase):
         self.assertEqual(result["signal"], "NEUTRAL")
 
 
+    def test_five_minute_risk_range_includes_gap_from_previous_close(self):
+        rows = minute_rows(15)
+        # First 5m bar closes at 100; the next completed bar gaps down to 95.
+        for index in range(5):
+            rows[index] = [index * 60_000, 100.0, 100.5, 99.5, 100.0, 1.0]
+        for index in range(5, 10):
+            rows[index] = [index * 60_000, 95.5, 96.0, 95.0, 95.5, 1.0]
+        for index in range(10, 15):
+            rows[index] = [index * 60_000, 96.0, 96.5, 95.5, 96.0, 1.0]
+
+        def stub_analyzer(candles, interval_ms=60_000):
+            return {
+                "signal": "NEUTRAL", "price": 96.0,
+                "closed_candles": 23, "sma10": 96.0,
+                "sma20": 96.0, "rsi14": 50.0, "atr14": 0.5,
+            }
+
+        result = analyze_multi_timeframe(
+            rows, now_ms=15 * 60_000, analyzer=stub_analyzer
+        )
+        self.assertEqual(
+            result["timeframe_analysis"]["risk_range_by_timeframe"]["5"], 5.0
+        )
+
 if __name__ == "__main__":
     unittest.main()
