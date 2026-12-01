@@ -17,6 +17,8 @@ def snapshot(cash=7.92, daily_start=8.0, capital=8.0,
         "halted": True,
         "halt_reason": "EMERGENCY_STOP",
         "halt_detail": "operator requested emergency stop",
+        "fee_rate": 0.0005,
+        "slippage_rate": 0.0002,
     }
 
 
@@ -61,6 +63,39 @@ class PaperRiskDiagnosticTests(unittest.TestCase):
         self.assertIn(
             "بازنشانی بعدی روز UTC: 2026-11-29 00:00:00 UTC", "\n".join(lines)
         )
+
+    def test_open_position_unrealized_loss_is_included_in_daily_and_cumulative_limits(self):
+        state = snapshot(cash=7.98, daily_start=8.0, capital=8.0)
+        state["position"] = {
+            "side": "BULLISH",
+            "entry": 100.0,
+            "last_price": 98.0,
+            "quantity": 1.0,
+        }
+        lines = build_paper_risk_diagnostic_lines(
+            state, now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
+        )
+        joined = "\n".join(lines)
+        # Cash alone is above both floors; marked equity after adverse exit
+        # slippage and fee is below both, matching PaperTradingEngine.equity.
+        self.assertIn("وضعیت عددی سقف زیان روزانه: ACTIVE", joined)
+        self.assertIn("وضعیت عددی سقف زیان تجمعی: ACTIVE", joined)
+        self.assertIn("ارزش تخمینی حساب مجازی با هزینه خروج (USDT):", joined)
+        self.assertIn("سود/زیان تحقق‌نیافته پس از هزینه خروج (USDT):", joined)
+
+    def test_open_short_position_marks_adverse_exit_costs_conservatively(self):
+        state = snapshot(cash=8.0, daily_start=8.0, capital=8.0)
+        state["position"] = {
+            "side": "BEARISH",
+            "entry": 100.0,
+            "last_price": 101.0,
+            "quantity": 1.0,
+        }
+        lines = build_paper_risk_diagnostic_lines(
+            state, now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
+        )
+        joined = "\n".join(lines)
+        self.assertIn("سود/زیان تحقق‌نیافته پس از هزینه خروج (USDT): -", joined)
 
     def test_diagnostic_does_not_mutate_input_state(self):
         state = snapshot()
