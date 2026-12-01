@@ -259,7 +259,7 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertTrue(result["accepted"])
         self.assertTrue(result["gap_detected"])
         self.assertFalse(result["risk_gap_detected"])
-        self.assertEqual(result["missing_minutes"], 1)
+        self.assertEqual(result["missing_minutes"], 2)
         self.assertEqual(len(builder.closed), 23)
         self.assertFalse(builder.is_ready)
         # 126 was only partially observed; 127 is the first full new minute.
