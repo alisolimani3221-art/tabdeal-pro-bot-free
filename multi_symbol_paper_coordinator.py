@@ -132,9 +132,12 @@ class MultiSymbolPaperCoordinator:
                 # may remain eligible after a continuity break.
                 state["latest_technical"] = None
                 state["last_analysis_signature"] = None
+            risk_gap = bool(update.get("risk_gap_detected", update.get("gap_detected")))
             if not state["builder"].is_ready:
                 return {"accepted": True, "symbol": symbol,
-                        "ready": False, "gap_detected": bool(update.get("gap_detected"))}
+                        "ready": False, "gap_detected": bool(update.get("gap_detected")),
+                        "risk_gap_detected": risk_gap,
+                        "missing_minutes": int(update.get("missing_minutes", 0) or 0)}
             try:
                 candles = state["builder"].candles_for_analysis()
                 closed = state["builder"].closed
@@ -179,11 +182,16 @@ class MultiSymbolPaperCoordinator:
                     type(exc).__name__, str(exc).replace("\n", " ")[:160]
                 )
                 return {"accepted": True, "symbol": symbol, "ready": True,
+                        "gap_detected": bool(update.get("gap_detected")),
+                        "risk_gap_detected": risk_gap,
+                        "missing_minutes": int(update.get("missing_minutes", 0) or 0),
                         "analysis_error": state["last_analysis_error"]}
             return {"accepted": True, "symbol": symbol, "ready": True,
-                    "gap_detected": bool(update.get("gap_detected"))}
+                    "gap_detected": bool(update.get("gap_detected")),
+                    "risk_gap_detected": risk_gap,
+                    "missing_minutes": int(update.get("missing_minutes", 0) or 0)}
 
-    def reconcile_tick(self, engine, trade, gap_detected=False):
+    def reconcile_tick(self, engine, trade, gap_detected=False, risk_gap_detected=None):
         """Reconcile a position only from a complete, validated market event."""
         if not isinstance(trade, dict) or trade.get("ok") is not True:
             return None
@@ -191,7 +199,8 @@ class MultiSymbolPaperCoordinator:
         if not isinstance(symbol, str):
             return None
         symbol = symbol.upper()
-        if symbol not in self.states or not isinstance(gap_detected, bool):
+        if (symbol not in self.states or not isinstance(gap_detected, bool)
+                or (risk_gap_detected is not None and not isinstance(risk_gap_detected, bool))):
             return None
 
         # This method can close a position or permanently halt the paper
@@ -236,7 +245,12 @@ class MultiSymbolPaperCoordinator:
             # even after an exception, cannot replay this tick.
             state["pending_tick"] = None
 
-        if gap_detected:
+        # Candle continuity gaps always block new entries via snapshot invalidation.
+        # Only a hard/unknown-duration gap flattens the open paper position. A
+        # bounded reconnect gap instead checks this fresh tick against the normal
+        # stop/target and loss limits, avoiding a forced exit solely for warm-up.
+        fatal_gap = gap_detected if risk_gap_detected is None else risk_gap_detected
+        if fatal_gap:
             return engine.halt_for_data_gap(symbol, price)
         return engine.process_tick(symbol, price)
 
