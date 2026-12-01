@@ -8,6 +8,11 @@ from datetime import date, datetime, timezone
 
 PAPER_SCAN_INTERVAL_SECONDS = 5.0
 
+# Wider one-minute ATR brackets reduce noise-driven exits while preserving
+# the configured cash-risk budget through position sizing.
+PAPER_STOP_ATR_MULTIPLIER = 3.0
+PAPER_TARGET_ATR_MULTIPLIER = 6.0
+
 
 def paper_scan_due(now, last_scan):
     """Return whether a fresh paper scan is due on the monotonic clock."""
@@ -1082,7 +1087,7 @@ class PaperTradingEngine:
                         "halted": self.halted, "halt_reason": self.halt_reason}
             entry = choice["price"] * (1 + self.slippage_rate if choice["side"] == "BULLISH"
                                        else 1 - self.slippage_rate)
-            stop_distance = 1.5 * choice["risk_range"]
+            stop_distance = PAPER_STOP_ATR_MULTIPLIER * choice["risk_range"]
             risk_cash = self.cash * self.risk_percent / 100.0
             # Size for the full estimated stop loss, including entry/exit
             # slippage and both-side fees, rather than price distance alone.
@@ -1105,7 +1110,8 @@ class PaperTradingEngine:
                 notional = quantity * entry
             if quantity > 0 and notional > 0 and notional / leverage <= self.cash:
                 stop = entry - stop_distance if choice["side"] == "BULLISH" else entry + stop_distance
-                target = entry + 3 * choice["risk_range"] if choice["side"] == "BULLISH" else entry - 3 * choice["risk_range"]
+                target_distance = PAPER_TARGET_ATR_MULTIPLIER * choice["risk_range"]
+                target = entry + target_distance if choice["side"] == "BULLISH" else entry - target_distance
                 fee = notional * self.fee_rate
                 if fee < self.cash and notional / leverage <= self.cash - fee:
                     self.cash -= fee
