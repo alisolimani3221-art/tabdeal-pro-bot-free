@@ -76,7 +76,7 @@ class MultiSymbolCandleCacheTests(unittest.TestCase):
             self.assertGreaterEqual(len(eth_restored.closed), 20)
             self.assertEqual(btc_restored.closed[-1][4], 100.0)
             self.assertEqual(eth_restored.closed[-1][4], 200.0)
-            self.assertNotEqual(
+            self.assertEqual(
                 btc_restored.closed[-1][0], eth_restored.closed[-1][0]
             )
 
