@@ -181,6 +181,13 @@ class PaperTraderTests(unittest.TestCase):
         timeframe["agreement"] = False
         self.assertIn("دو کندل بستهٔ ۱۵ دقیقه‌ای", diagnose_signal(candidate))
 
+    def test_diagnostics_report_two_bar_minimum_for_fifteen_minute_data(self):
+        candidate = setup()
+        candidate["timeframe_analysis"]["closed_candles"]["15"] = 1
+        message = diagnose_signal(candidate)
+        self.assertIn("پانزده‌دقیقه ۲", message)
+        self.assertNotIn("پانزده‌دقیقه ۳", message)
+
     def test_live_snapshot_rejects_invalid_current_trade_price(self):
         for value in (None, True, 0, -1, float("nan"), float("inf"), "bad"):
             with self.subTest(live_price=value):
