@@ -80,13 +80,12 @@ def aggregate_closed_timeframes(candles, now_ms):
 
 
 def _trend_direction(rows):
-    """Infer trend from three closed-bar closes, not the latest candle color.
+    """Infer trend from closed-bar closes, never from candle body color.
 
-    A latest red body can still belong to a rising sequence, and vice versa.
-    A net move plus a confirming latest close avoids treating one
-    counter-trend candle body as a full reversal.
+    Two bars provide an early directional comparison. With three or more,
+    retain the stricter net-move plus latest-close confirmation.
     """
-    if not isinstance(rows, (list, tuple)) or len(rows) < 3:
+    if not isinstance(rows, (list, tuple)) or len(rows) < 2:
         return "NEUTRAL"
     closes = []
     for row in rows[-3:]:
@@ -97,6 +96,12 @@ def _trend_direction(rows):
         if not math.isfinite(value) or value <= 0:
             return "NEUTRAL"
         closes.append(value)
+    if len(closes) == 2:
+        if closes[1] > closes[0]:
+            return "BULLISH"
+        if closes[1] < closes[0]:
+            return "BEARISH"
+        return "NEUTRAL"
     first, middle, last = closes
     if last > first and last >= middle:
         return "BULLISH"
@@ -137,13 +142,13 @@ def analyze_multi_timeframe(candles, now_ms, analyzer):
         required = required_counts[str(minutes)]
         if len(rows) < required:
             continue
-        # Readiness and trend confirmation have different thresholds:
-        # 15m may satisfy warm-up with one closed bar, but its direction
-        # remains NEUTRAL until three closed bars form a usable structure.
-        if len(rows) < 3:
+        # Two closed 15m bars permit an early close-to-close direction;
+        # 5m retains the stricter three-bar structure.
+        minimum_directional_rows = 2 if minutes == 15 else 3
+        if len(rows) < minimum_directional_rows:
             signals[str(minutes)] = "NEUTRAL"
             continue
-        selected = rows[-3:]
+        selected = rows[-3:] if len(rows) >= 3 else rows[-2:]
         # Trend follows the sequence of closed prices, not candle body color.
         # A red 15m body may still sit inside a rising 15m price structure.
         signals[str(minutes)] = _trend_direction(selected)
@@ -177,11 +182,10 @@ def analyze_multi_timeframe(candles, now_ms, analyzer):
                 for minutes in AGGREGATED_TIMEFRAMES_MINUTES)
     )
     bias_directions = [signals.get("5"), signals.get("15")]
-    fifteen_minute_confirmed = counts.get("15", 0) >= 3
-    # Entry is blocked until three complete 15m bars establish a directional
-    # structure. One 15m bar is sufficient for history readiness only; it is
-    # not directional confirmation. This deliberately favors signal quality
-    # over a fast first entry after startup.
+    fifteen_minute_confirmed = counts.get("15", 0) >= 2
+    # Two complete 15m bars establish an early close-to-close direction.
+    # This avoids imposing a 45-minute three-bar warm-up while keeping the
+    # 5m structure stricter and requiring a completed higher-timeframe comparison.
     bias_agreement = bool(
         ready and fifteen_minute_confirmed
         and bias_directions[0] in ("BULLISH", "BEARISH")

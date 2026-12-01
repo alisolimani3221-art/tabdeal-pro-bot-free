@@ -165,7 +165,7 @@ class ClosedTimeframeAggregationTests(unittest.TestCase):
         self.assertEqual(status["signals"]["5"], "BULLISH")
         self.assertEqual(status["signals"]["15"], "BULLISH")
 
-    def test_one_closed_fifteen_minute_bar_blocks_entry_until_three_bar_confirmation(self):
+    def test_one_closed_fifteen_minute_bar_blocks_entry_until_two_bar_confirmation(self):
         rows = minute_rows(24)
         def stub_analyzer(candles, interval_ms=60_000):
             return {"signal": "BULLISH", "price": 100.5,
@@ -184,6 +184,22 @@ class ClosedTimeframeAggregationTests(unittest.TestCase):
         self.assertEqual(status["signals"]["5"], "BULLISH")
         self.assertEqual(status["signals"]["15"], "NEUTRAL")
         self.assertEqual(result["signal"], "NEUTRAL")
+
+    def test_two_closed_fifteen_minute_bars_confirm_direction_without_three_bar_wait(self):
+        rows = minute_rows(30)
+        def stub_analyzer(candles, interval_ms=60_000):
+            return {"signal": "BULLISH", "price": 100.5,
+                    "closed_candles": len(candles) - 1,
+                    "sma10": 100.0, "rsi14": 56.0, "atr14": 0.5}
+        result = analyze_multi_timeframe(
+            rows, now_ms=30 * 60_000, analyzer=stub_analyzer
+        )
+        status = result["timeframe_analysis"]
+        self.assertTrue(status["ready"])
+        self.assertTrue(status["agreement"])
+        self.assertTrue(status["15m_confirmation_ready"])
+        self.assertEqual(status["closed_candles"]["15"], 2)
+        self.assertEqual(status["signals"]["15"], "BULLISH")
 
     def test_red_higher_timeframe_bodies_do_not_override_rising_close_structure(self):
         rows = minute_rows(23 * 60)
