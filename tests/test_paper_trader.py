@@ -271,6 +271,12 @@ class PaperTraderTests(unittest.TestCase):
         self.assertAlmostEqual(
             trade["entry"] - trade["stop"], 1.5 * trade["atr"]
         )
+        self.assertAlmostEqual(
+            trade["initial_stop_distance"], trade["entry"] - trade["stop"]
+        )
+        self.assertGreaterEqual(trade["mae_percent"], 0.0)
+        self.assertGreaterEqual(trade["mfe_percent"], 0.0)
+        self.assertEqual(trade["max_adverse_price"], trigger_price)
 
     def test_legacy_open_position_without_entry_timestamp_still_restores(self):
         engine = PaperTradingEngine(capital=8)
@@ -886,6 +892,37 @@ class PaperTraderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             engine.halt_for_data_gap("AAA_USDT", float("nan"))
         self.assertIsNotNone(engine.position)
+
+    def test_trade_excursion_metrics_track_long_and_short_price_paths(self):
+        long_engine = PaperTradingEngine(capital=8, fee_rate=0, slippage_rate=0)
+        long_engine.process_scan([setup()])
+        long_entry = long_engine.position["entry"]
+        long_engine.process_tick("AAA_USDT", long_entry + 0.5)
+        long_engine.process_tick("AAA_USDT", long_entry - 0.25)
+        long_trade = long_engine.process_tick(
+            "AAA_USDT", long_engine.position["stop"] - 0.01
+        )["trade"]
+        self.assertGreater(long_trade["mfe_percent"], 0)
+        self.assertGreater(long_trade["mae_percent"], 0)
+        self.assertGreater(long_trade["max_favorable_price"],
+                           long_trade["entry"])
+        self.assertLess(long_trade["max_adverse_price"],
+                        long_trade["entry"])
+
+        short_engine = PaperTradingEngine(capital=8, fee_rate=0, slippage_rate=0)
+        short_engine.process_scan([setup(signal="BEARISH")])
+        short_entry = short_engine.position["entry"]
+        short_engine.process_tick("AAA_USDT", short_entry - 0.5)
+        short_engine.process_tick("AAA_USDT", short_entry + 0.25)
+        short_trade = short_engine.process_tick(
+            "AAA_USDT", short_engine.position["stop"] + 0.01
+        )["trade"]
+        self.assertGreater(short_trade["mfe_percent"], 0)
+        self.assertGreater(short_trade["mae_percent"], 0)
+        self.assertLess(short_trade["max_favorable_price"],
+                        short_trade["entry"])
+        self.assertGreater(short_trade["max_adverse_price"],
+                           short_trade["entry"])
 
     def test_tick_level_stop_closes_long_and_short_positions(self):
         long_engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
