@@ -98,6 +98,7 @@ class TradeCandleBuilder:
 
         bucket = timestamp - (timestamp % self.interval_ms)
         gap_detected = False
+        risk_gap_detected = False
         resume_gap_handled = False
         if self._resume_bucket is not None:
             # A reconnect may replay an older event from the same minute.
@@ -120,9 +121,15 @@ class TradeCandleBuilder:
             )
             if missing_minutes > 0:
                 gap_detected = True
+                risk_gap_detected = True
                 self.gaps += 1
                 if missing_minutes <= MAX_RETAINED_RECONNECT_MISSING_MINUTES and self.closed:
                     self.last_reset_reason = "short_reconnect_gap_retained"
+                    # A short, bounded reconnect gap invalidates fresh entries
+                    # until warm-up completes, but it does not force-close an
+                    # existing paper position at an arbitrary reconnect mark.
+                    # Its next fresh tick still runs the normal stop/target checks.
+                    risk_gap_detected = False
                     self._preserve_history_after_partial = True
                     self._restored_partial_bucket = True
                     self.discard_next_close = False
@@ -162,6 +169,7 @@ class TradeCandleBuilder:
                         self.last_history_clear_reason = "timestamp_gap_after_finalization"
                         self.last_gap_missing_minutes = max(0, (bucket - last_closed_bucket) // self.interval_ms - 1)
                         self.last_reset_reason = "timestamp_gap_after_finalization"
+                        risk_gap_detected = True
                         self.discard_next_close = True
                         self._reconnect_warmup_pending = False
                         self._restored_partial_bucket = False
@@ -206,6 +214,7 @@ class TradeCandleBuilder:
                         self.history_clear_count += 1
                         self.gaps += 1
                         gap_detected = True
+                        risk_gap_detected = True
                         self.last_history_clear_reason = "history_cleared_after_restored_partial_bucket"
                         self.last_reset_reason = "history_cleared_after_restored_partial_bucket"
                     self._reconnect_warmup_pending = False
@@ -228,6 +237,7 @@ class TradeCandleBuilder:
                     self.history_clear_count += 1
                     self.gaps += 1
                     gap_detected = True
+                    risk_gap_detected = True
                     self.last_history_clear_reason = "history_cleared_after_partial_bucket"
                     self.last_reset_reason = "history_cleared_after_partial_bucket"
                 self._reconnect_warmup_pending = False
@@ -235,6 +245,7 @@ class TradeCandleBuilder:
                 if not gap_detected:
                     self.gaps += 1
                 gap_detected = True
+                risk_gap_detected = True
                 # Do not let indicators bridge an unknown interval.
                 self.closed.clear()
                 self.history_clear_count += 1
@@ -248,6 +259,8 @@ class TradeCandleBuilder:
         if sequence is not None:
             self.last_sequence = sequence
         return {"accepted": True, "gap_detected": gap_detected,
+                "risk_gap_detected": risk_gap_detected,
+                "missing_minutes": (self.last_gap_missing_minutes if gap_detected else 0),
                 "closed_candles": len(self.closed), "ready": self.is_ready}
 
     def finalize_due(self, watermark_ms, grace_ms=30_000):
