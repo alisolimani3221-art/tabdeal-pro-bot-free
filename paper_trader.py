@@ -317,7 +317,7 @@ def diagnose_signal(technical):
             or any(type(timeframe_counts.get(key)) is not int
                    or timeframe_counts.get(key) < minimum
                    for key, minimum in {"1": 23, "5": 3, "15": 2}.items())):
-        return "حداقل کندل بستهٔ لازم: یک‌دقیقه ۲۳، پنج‌دقیقه ۳ و پانزده‌دقیقه ۳؛ ورود مسدود است"
+        return "حداقل کندل بستهٔ لازم: یک‌دقیقه ۲۳، پنج‌دقیقه ۳ و پانزده‌دقیقه ۲؛ ورود مسدود است"
     if (timeframe.get("agreement") is not True
             or timeframe.get("direction") != signal):
         return "جهت تایم‌فریم‌ها هم‌سو نیست؛ ورود مسدود است"
