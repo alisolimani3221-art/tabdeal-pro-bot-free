@@ -622,6 +622,10 @@ class PaperTradingEngine:
                 finite(position[name], "position " + name,
                        allow_zero=(name in ("risk_budget", "risk_limit", "fees_entry")))
             finite(position["score"], "position score", allow_negative=True)
+            # Legacy trailing stops can sit exactly at entry, so the inferred
+            # historical stop width may legitimately be zero.
+            finite(position["initial_stop_distance"],
+                   "position initial_stop_distance", allow_zero=True)
             leverage = position["leverage"]
             if type(leverage) is not int or not 1 <= leverage <= engine.max_leverage:
                 raise ValueError("paper-engine position leverage is invalid")
