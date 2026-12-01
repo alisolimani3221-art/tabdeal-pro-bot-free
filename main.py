@@ -3033,8 +3033,10 @@ class FuturesAnalyzerApp(App):
                     try:
                         tick_event = coordinator.reconcile_tick(
                             engine, parsed,
-                            gap_detected=(bool(secondary_update.get("gap_detected"))
-                                          or recovered_gap),
+                            gap_detected=bool(secondary_update.get("gap_detected")),
+                            risk_gap_detected=(bool(secondary_update.get("risk_gap_detected",
+                                                                         secondary_update.get("gap_detected")))
+                                               or recovered_gap),
                         )
                         if tick_event:
                             self._persist_paper_engine_state(engine)
@@ -3254,7 +3256,10 @@ class FuturesAnalyzerApp(App):
                     recovered_gap = recovered_open_symbol == symbol
                     tick_event = coordinator.reconcile_tick(
                         engine, parsed,
-                        gap_detected=(bool(update.get("gap_detected")) or recovered_gap),
+                        gap_detected=bool(update.get("gap_detected")),
+                        risk_gap_detected=(bool(update.get("risk_gap_detected",
+                                                           update.get("gap_detected")))
+                                           or recovered_gap),
                     )
                     if recovered_gap:
                         # Only this position's first accepted fresh tick can
