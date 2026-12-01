@@ -432,7 +432,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
             read_only_market_data_thread=thread,
         )
         rendered = "\\n".join(build_engine_health_report_lines(app))
-        self.assertIn("شمارش آرشیو ثبت‌شده در وضعیت موتور معاملاتی: 0", rendered)
+        self.assertIn("شمارش آرشیو موتور معاملاتی: در وضعیت فعلی قابل تأیید نیست (آخرین snapshot: 0)", rendered)
         self.assertIn("آرشیو دائمی پایش مستقل: 572", rendered)
         self.assertIn("موتور معاملاتی و پایش فقط‌داده مستقل‌اند", rendered)
 
