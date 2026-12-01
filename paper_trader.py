@@ -879,7 +879,27 @@ class PaperTradingEngine:
             if not isinstance(symbol, str) or symbol.upper() != self.position["symbol"]:
                 return None
             latest = _positive(price, "reconnect tick price")
-            self.position["last_price"] = latest
+            p = self.position
+            p["last_price"] = latest
+            # Include the first fresh reconnect mark in excursion diagnostics.
+            if p["side"] == "BULLISH":
+                p["max_favorable_price"] = max(
+                    _positive(p.get("max_favorable_price", p["entry"]), "max favorable price"),
+                    latest,
+                )
+                p["max_adverse_price"] = min(
+                    _positive(p.get("max_adverse_price", p["entry"]), "max adverse price"),
+                    latest,
+                )
+            else:
+                p["max_favorable_price"] = min(
+                    _positive(p.get("max_favorable_price", p["entry"]), "max favorable price"),
+                    latest,
+                )
+                p["max_adverse_price"] = max(
+                    _positive(p.get("max_adverse_price", p["entry"]), "max adverse price"),
+                    latest,
+                )
             self.halted = True
             self.halt_reason = "DATA_GAP"
             self.halt_detail = (
