@@ -725,7 +725,29 @@ class PaperTradingEngine:
         if duration is not None and duration < 0:
             duration = None
         trade = dict(p)
+        max_favorable = _positive(
+            p.get("max_favorable_price", p["entry"]), "maximum favorable price"
+        )
+        max_adverse = _positive(
+            p.get("max_adverse_price", p["entry"]), "maximum adverse price"
+        )
+        if p["side"] == "BULLISH":
+            mfe_percent = max(0.0, (max_favorable - p["entry"]) / p["entry"] * 100.0)
+            mae_percent = max(0.0, (p["entry"] - max_adverse) / p["entry"] * 100.0)
+        else:
+            mfe_percent = max(0.0, (p["entry"] - max_favorable) / p["entry"] * 100.0)
+            mae_percent = max(0.0, (max_adverse - p["entry"]) / p["entry"] * 100.0)
         trade.update({
+            "max_favorable_price": max_favorable,
+            "max_adverse_price": max_adverse,
+            "mfe_percent": mfe_percent,
+            "mae_percent": mae_percent,
+            "initial_stop_distance": float(p.get("initial_stop_distance",
+                                                  abs(p["entry"] - p["stop"]))),
+            "initial_stop_distance_percent": (
+                float(p.get("initial_stop_distance", abs(p["entry"] - p["stop"])))
+                / p["entry"] * 100.0
+            ),
             "exit": exit_price,
             "exit_trigger_price": exit_trigger_price,
             "closed_at_utc": closed_at,
@@ -922,6 +944,26 @@ class PaperTradingEngine:
             latest = _positive(price, "tick price")
             p = self.position
             p["last_price"] = latest
+            # Preserve the full price excursion from entry for post-trade
+            # diagnosis. These are observational only; they never alter exits.
+            if p["side"] == "BULLISH":
+                p["max_favorable_price"] = max(
+                    _positive(p.get("max_favorable_price", p["entry"]), "max favorable price"),
+                    latest,
+                )
+                p["max_adverse_price"] = min(
+                    _positive(p.get("max_adverse_price", p["entry"]), "max adverse price"),
+                    latest,
+                )
+            else:
+                p["max_favorable_price"] = min(
+                    _positive(p.get("max_favorable_price", p["entry"]), "max favorable price"),
+                    latest,
+                )
+                p["max_adverse_price"] = max(
+                    _positive(p.get("max_adverse_price", p["entry"]), "max adverse price"),
+                    latest,
+                )
             event = None
             if p["side"] == "BULLISH":
                 if latest <= p["stop"]:
@@ -1114,6 +1156,9 @@ class PaperTradingEngine:
                         "score": choice["score"],
                         "atr": choice["risk_range"], "trailing_active": False,
                         "best_price": choice["price"],
+                        "max_favorable_price": entry,
+                        "max_adverse_price": entry,
+                        "initial_stop_distance": stop_distance,
                         "entry_time_utc": _utc_timestamp(),
                     }
                     self.last_entry_candle = {
