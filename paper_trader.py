@@ -574,11 +574,19 @@ class PaperTradingEngine:
             }
             trailing_fields = {"atr", "trailing_active", "best_price"}
             audit_fields = {"entry_time_utc"}
+            excursion_fields = {
+                "max_favorable_price", "max_adverse_price",
+                "initial_stop_distance",
+            }
             accepted_shapes = (
                 required,
                 required | trailing_fields,
                 required | audit_fields,
                 required | trailing_fields | audit_fields,
+                required | excursion_fields,
+                required | trailing_fields | excursion_fields,
+                required | audit_fields | excursion_fields,
+                required | trailing_fields | audit_fields | excursion_fields,
             )
             if not isinstance(position, dict) or set(position) not in accepted_shapes:
                 raise ValueError("paper-engine position is malformed")
@@ -590,6 +598,14 @@ class PaperTradingEngine:
                     "best_price": position["last_price"],
                 })
             position.setdefault("entry_time_utc", None)
+            # Older persisted positions have no excursion history; start their
+            # diagnostic extrema at entry and preserve the original stop width.
+            position.setdefault("max_favorable_price", position["entry"])
+            position.setdefault("max_adverse_price", position["entry"])
+            position.setdefault(
+                "initial_stop_distance",
+                abs(position["entry"] - position["stop"]),
+            )
             _parse_utc_timestamp(
                 position["entry_time_utc"], "position entry timestamp"
             )
@@ -601,7 +617,8 @@ class PaperTradingEngine:
                 raise ValueError("paper-engine position identity is invalid")
             for name in ("entry", "last_price", "stop", "target", "quantity",
                          "notional", "risk_budget", "risk_limit", "fees_entry",
-                         "atr", "best_price"):
+                         "atr", "best_price", "max_favorable_price",
+                         "max_adverse_price", "initial_stop_distance"):
                 finite(position[name], "position " + name,
                        allow_zero=(name in ("risk_budget", "risk_limit", "fees_entry")))
             finite(position["score"], "position score", allow_negative=True)
