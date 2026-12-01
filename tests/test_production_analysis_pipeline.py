@@ -66,8 +66,9 @@ class ProductionAnalysisPipelineTests(unittest.TestCase):
                 index * 60_000, price, price + 0.1,
                 price - 0.1, price, 1.0,
             ])
-        # Remove one completed minute without changing the later timestamps.
-        del rows[35]
+        # Remove four completed minutes without changing later timestamps;
+        # production explicitly allows at most three missing intervals.
+        del rows[35:39]
         with self.assertRaisesRegex(ValueError, "bounded gap"):
             analyze_klines(rows, max_missing_intervals=3)
 
