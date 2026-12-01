@@ -875,6 +875,12 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(result["halt_reason"], "DATA_GAP")
                 self.assertEqual(result["trade"]["reason"], "DATA_GAP")
                 self.assertEqual(result["trade"]["exit"], reconnect_price)
+                if signal == "BULLISH":
+                    self.assertEqual(result["trade"]["max_adverse_price"], reconnect_price)
+                    self.assertGreater(result["trade"]["mae_percent"], 0)
+                else:
+                    self.assertEqual(result["trade"]["max_favorable_price"], reconnect_price)
+                    self.assertGreater(result["trade"]["mfe_percent"], 0)
                 self.assertIsNone(engine.position)
                 restored = PaperTradingEngine.restore_state(engine.export_state())
                 self.assertTrue(restored.halted)
