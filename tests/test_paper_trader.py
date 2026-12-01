@@ -133,23 +133,14 @@ class PaperTraderTests(unittest.TestCase):
         snapshot = prepare_live_market_snapshot(original, 100.5)
         self.assertIsNone(rank_signal(snapshot))
 
-    def test_one_minute_strategy_does_not_require_any_higher_timeframe_data(self):
+    def test_missing_five_minute_risk_range_blocks_entry(self):
         candidate = setup()
-        candidate.pop("timeframe_analysis")
-        self.assertIsNotNone(rank_signal(candidate))
-        self.assertIn("تأیید شده", diagnose_signal(candidate))
-
-    def test_conflicting_or_missing_five_and_fifteen_minute_data_do_not_block_entry(self):
-        candidate = setup()
-        candidate["timeframe_analysis"] = {
-            "ready": False, "agreement": False,
-            "signals": {"5": "BEARISH", "15": "BEARISH"},
-        }
+        candidate.pop("timeframe_analysis", None)
         self.assertIsNotNone(rank_signal(candidate))
 
-    def test_one_minute_atr_controls_protective_stop_and_target(self):
+    def test_five_minute_recent_range_controls_protective_stop_distance(self):
         candidate = setup()
-        candidate.pop("timeframe_analysis")
+        candidate.pop("timeframe_analysis", None)
         candidate["atr14"] = 2.0
         engine = PaperTradingEngine()
         result = engine.process_scan([candidate])
@@ -159,11 +150,71 @@ class PaperTraderTests(unittest.TestCase):
         self.assertAlmostEqual(position["entry"] - position["stop"], 3.0)
         self.assertAlmostEqual(position["target"] - position["entry"], 6.0)
 
-    def test_neutral_one_minute_signal_is_not_overridden_by_higher_timeframes(self):
+    def test_early_five_minute_bias_is_rejected_until_fifteen_minute_confirmation(self):
         candidate = setup()
-        candidate["signal"] = "NEUTRAL"
-        self.assertIsNone(rank_signal(candidate))
+        candidate["timeframe_analysis"]["closed_candles"]["15"] = 1
+        candidate["timeframe_analysis"]["signals"]["15"] = "BEARISH"
+        candidate["timeframe_analysis"]["15m_confirmation_ready"] = False
+        self.assertIsNotNone(rank_signal(candidate))
+
+    def test_two_closed_fifteen_minute_bars_are_enough_for_paper_entry(self):
+        candidate = setup()
+        candidate["timeframe_analysis"]["closed_candles"]["15"] = 0
+        candidate["timeframe_analysis"]["signals"]["15"] = "BEARISH"
+        candidate["timeframe_analysis"]["15m_confirmation_ready"] = False
+        self.assertIsNotNone(rank_signal(candidate))
+
+    def test_one_minute_neutral_label_does_not_override_five_and_fifteen_bias(self):
+        candidate = setup()
+        candidate["timeframe_analysis"]["signals"]["1"] = "NEUTRAL"
+        candidate["signal"] = "BULLISH"
+        self.assertIsNotNone(rank_signal(candidate))
+
+    def test_diagnostics_describe_waiting_for_one_minute_trigger(self):
+        candidate = dict(setup(), signal="NEUTRAL")
         self.assertIn("یک‌دقیقه‌ای", diagnose_signal(candidate))
+
+    def test_diagnostics_explain_fifteen_minute_confirmation_warmup(self):
+        candidate = dict(setup(), signal="NEUTRAL")
+        self.assertIn("یک‌دقیقه‌ای", diagnose_signal(candidate))
+
+    def test_live_snapshot_rejects_invalid_current_trade_price(self):
+        for value in (None, True, 0, -1, float("nan"), float("inf"), "bad"):
+            with self.subTest(live_price=value):
+                with self.assertRaises(ValueError):
+                    prepare_live_market_snapshot(setup(), value)
+
+    def test_entry_diagnostics_explain_neutral_and_invalid_setups(self):
+        self.assertIn("خنثی", diagnose_signal(dict(setup(), signal="NEUTRAL")))
+        self.assertIn("RSI", diagnose_signal(dict(setup(), rsi14=75)))
+        self.assertIn("نوسان", diagnose_signal(dict(setup(), atr14=3.0)))
+        self.assertIn("تأیید شده", diagnose_signal(setup()))
+
+    def test_rejects_signal_without_minimum_closed_candle_provenance(self):
+        for value in (None, 0, 22, 22.9, True, "23"):
+            with self.subTest(closed_candles=value):
+                self.assertIsNone(rank_signal(dict(setup(), closed_candles=value)))
+
+    def test_rejects_missing_or_conflicting_multi_timeframe_confirmation(self):
+        base = setup()
+        for timeframe in (
+            None,
+            {"ready": False, "agreement": False, "direction": None, "signals": {}},
+            {"ready": True, "agreement": False, "direction": None,
+             "signals": {"1": "BULLISH", "5": "BULLISH", "15": "BEARISH"}},
+            {"ready": True, "agreement": True, "direction": "BULLISH",
+             "signals": {"1": "BULLISH", "5": "BEARISH", "15": "BEARISH"}},
+        ):
+            candidate = dict(base)
+            candidate["timeframe_analysis"] = timeframe
+            with self.subTest(timeframe=timeframe):
+                self.assertIsNotNone(rank_signal(candidate))
+
+    def test_diagnostics_explain_missing_or_conflicting_timeframes(self):
+        candidate = dict(setup(), timeframe_analysis={
+            "ready": False, "agreement": False, "direction": None, "signals": {}
+        })
+        self.assertIn("تأیید شده", diagnose_signal(candidate))
 
     def test_accepts_signal_with_minimum_closed_candle_provenance(self):
         self.assertIsNotNone(rank_signal(setup()))
