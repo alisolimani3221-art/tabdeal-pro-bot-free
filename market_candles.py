@@ -122,6 +122,7 @@ class TradeCandleBuilder:
             if missing_minutes > 0:
                 gap_detected = True
                 risk_gap_detected = True
+                self.last_gap_missing_minutes = missing_minutes
                 self.gaps += 1
                 if missing_minutes <= MAX_RETAINED_RECONNECT_MISSING_MINUTES and self.closed:
                     self.last_reset_reason = "short_reconnect_gap_retained"
