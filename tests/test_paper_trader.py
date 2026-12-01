@@ -147,8 +147,8 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(result["events"][0]["event"], "OPENED")
         position = result["open_position"]
         self.assertAlmostEqual(position["atr"], 2.0)
-        self.assertAlmostEqual(position["entry"] - position["stop"], 3.0)
-        self.assertAlmostEqual(position["target"] - position["entry"], 6.0)
+        self.assertAlmostEqual(position["entry"] - position["stop"], 6.0)
+        self.assertAlmostEqual(position["target"] - position["entry"], 12.0)
 
     def test_early_five_minute_bias_is_rejected_until_fifteen_minute_confirmation(self):
         candidate = setup()
@@ -260,7 +260,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNotNone(trade["duration_seconds"])
         self.assertGreaterEqual(trade["duration_seconds"], 0)
         self.assertAlmostEqual(
-            trade["entry"] - trade["stop"], 1.5 * trade["atr"]
+            trade["entry"] - trade["stop"], 3.0 * trade["atr"]
         )
         self.assertAlmostEqual(
             trade["initial_stop_distance"], trade["entry"] - trade["stop"]
@@ -292,7 +292,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_stop_closes_position_and_records_net_result(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
-        result = engine.process_scan([dict(setup(price=98.0), signal="NEUTRAL")])
+        result = engine.process_scan([dict(setup(price=97.0), signal="NEUTRAL")])
         self.assertTrue(any(e["event"] == "CLOSED" for e in result["events"]))
         self.assertIsNone(result["open_position"])
         self.assertEqual(engine.closed_trades[-1]["reason"], "STOP")
@@ -304,7 +304,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_target_activates_long_trailing_protection_instead_of_closing(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
-        result = engine.process_scan([dict(setup(price=103.0), signal="NEUTRAL")])
+        result = engine.process_scan([dict(setup(price=106.0), signal="NEUTRAL")])
         self.assertEqual(result["events"], [])
         self.assertIsNotNone(engine.position)
         self.assertTrue(engine.position["trailing_active"])
@@ -315,7 +315,7 @@ class PaperTraderTests(unittest.TestCase):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
         candle = dict(setup(price=100.5), signal="NEUTRAL",
-                      candle_open=100.5, candle_high=101.0, candle_low=98.0)
+                      candle_open=100.5, candle_high=101.0, candle_low=97.0)
         result = engine.process_scan([candle])
         self.assertEqual(result["events"][0]["trade"]["reason"], "STOP")
         self.assertAlmostEqual(result["events"][0]["trade"]["exit"],
@@ -325,7 +325,7 @@ class PaperTraderTests(unittest.TestCase):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
         candle = dict(setup(price=100.5), signal="NEUTRAL",
-                      candle_open=100.5, candle_high=104.0, candle_low=98.0)
+                      candle_open=100.5, candle_high=106.0, candle_low=97.0)
         result = engine.process_scan([candle])
         self.assertEqual(result["events"][0]["trade"]["reason"], "STOP")
 
@@ -340,14 +340,14 @@ class PaperTraderTests(unittest.TestCase):
     def test_stop_closes_short_position(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup(signal="BEARISH")])
-        result = engine.process_scan([dict(setup(price=102.0, signal="BEARISH"),
+        result = engine.process_scan([dict(setup(price=103.0, signal="BEARISH"),
                                            signal="NEUTRAL")])
         self.assertEqual(result["events"][0]["trade"]["reason"], "STOP")
 
     def test_target_activates_short_trailing_protection_instead_of_closing(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup(signal="BEARISH")])
-        result = engine.process_scan([dict(setup(price=97.0, signal="BEARISH"),
+        result = engine.process_scan([dict(setup(price=94.0, signal="BEARISH"),
                                            signal="NEUTRAL")])
         self.assertEqual(result["events"], [])
         self.assertIsNotNone(engine.position)
