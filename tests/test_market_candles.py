@@ -258,6 +258,8 @@ class TradeCandleBuilderTests(unittest.TestCase):
         result = builder.add_trade(self.trade(126))
         self.assertTrue(result["accepted"])
         self.assertTrue(result["gap_detected"])
+        self.assertFalse(result["risk_gap_detected"])
+        self.assertEqual(result["missing_minutes"], 1)
         self.assertEqual(len(builder.closed), 23)
         self.assertFalse(builder.is_ready)
         # 126 was only partially observed; 127 is the first full new minute.
@@ -276,6 +278,8 @@ class TradeCandleBuilderTests(unittest.TestCase):
         builder.reset_after_reconnect()
         result = builder.add_trade(self.trade(128))
         self.assertTrue(result["gap_detected"])
+        self.assertTrue(result["risk_gap_detected"])
+        self.assertEqual(result["missing_minutes"], 4)
         self.assertEqual(len(builder.closed), 0)
         self.assertFalse(builder.is_ready)
         self.assertEqual(builder.status()["history_clear_count"], 1)
