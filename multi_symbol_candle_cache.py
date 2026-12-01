@@ -130,6 +130,28 @@ class _CachedBuilderAdapter:
             return {"accepted": False, "reason": "symbol_mismatch"}
         return self._cache.add_trade(trade)
 
+    def finalize_due(self, watermark_ms, grace_ms=30_000):
+        result = self._cache.builders[self._symbol].finalize_due(
+            watermark_ms, grace_ms
+        )
+        if result.get("finalized"):
+            cache = self._cache
+            with cache.lock:
+                builder = cache.builders[self._symbol]
+                try:
+                    path = cache._path(self._symbol)
+                    rows = validate_closed_candles(
+                        list(builder.closed), int(time.time() * 1000),
+                        interval_ms=builder.interval_ms,
+                        limit=builder.closed.maxlen,
+                    )
+                    if len(rows) >= 20 and rows[-1][0] != cache.last_saved.get(self._symbol):
+                        save_candle_cache(path, self._symbol, rows)
+                        cache.last_saved[self._symbol] = rows[-1][0]
+                except (OSError, ValueError, TypeError):
+                    pass
+        return result
+
     def reset_after_reconnect(self):
         return self._cache.builders[self._symbol].reset_after_reconnect()
 
