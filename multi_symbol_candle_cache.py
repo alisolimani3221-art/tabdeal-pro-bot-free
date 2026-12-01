@@ -65,6 +65,18 @@ class MultiSymbolCandleCache:
         self.builders[symbol] = builder
         return builder
 
+    def builder_for(self, symbol, now_ms=None):
+        """Return a coordinator-compatible adapter for one cached symbol builder."""
+        if now_ms is None:
+            now_ms = int(time.time() * 1000)
+        if not isinstance(symbol, str) or symbol not in self.allowed_symbols:
+            raise ValueError("symbol is not in the active futures allowlist")
+        with self.lock:
+            builder = self._builder_for(symbol, now_ms)
+            if builder is None:
+                raise RuntimeError("multi-symbol candle builder limit reached")
+            return _CachedBuilderAdapter(self, symbol)
+
     def add_trade(self, trade, now_ms=None):
         if not isinstance(trade, dict):
             return {"accepted": False, "reason": "invalid_trade"}
@@ -105,3 +117,21 @@ class MultiSymbolCandleCache:
                     "closed_candles": len(builder.closed),
                     "gap_detected": bool(update.get("gap_detected")),
                     "reason": update.get("reason")}
+
+
+class _CachedBuilderAdapter:
+    """Expose the candle-builder API while routing trades through durable cache writes."""
+    def __init__(self, cache, symbol):
+        self._cache = cache
+        self._symbol = symbol
+
+    def add_trade(self, trade):
+        if not isinstance(trade, dict) or trade.get("symbol") != self._symbol:
+            return {"accepted": False, "reason": "symbol_mismatch"}
+        return self._cache.add_trade(trade)
+
+    def reset_after_reconnect(self):
+        return self._cache.builders[self._symbol].reset_after_reconnect()
+
+    def __getattr__(self, name):
+        return getattr(self._cache.builders[self._symbol], name)
