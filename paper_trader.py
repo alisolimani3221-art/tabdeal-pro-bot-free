@@ -218,7 +218,7 @@ def rank_signal(technical):
             or timeframe.get("required_minutes") != list(TRADE_TIMEFRAMES_MINUTES)):
         return None
     timeframe_counts = timeframe.get("closed_candles")
-    minimum_counts = {"1": 23, "5": 3, "15": 3}
+    minimum_counts = {"1": 23, "5": 3, "15": 2}
     if (not isinstance(timeframe_counts, dict)
             or any(type(timeframe_counts.get(key)) is not int
                    or timeframe_counts.get(key) < minimum
@@ -293,8 +293,8 @@ def diagnose_signal(technical):
         fifteen_count = (
             timeframe_counts.get("15") if isinstance(timeframe_counts, dict) else None
         )
-        if type(fifteen_count) is not int or fifteen_count < 3:
-            return "در انتظار سه کندل بستهٔ ۱۵ دقیقه‌ای برای تأیید روند؛ ورود مسدود است"
+        if type(fifteen_count) is not int or fifteen_count < 2:
+            return "در انتظار دو کندل بستهٔ ۱۵ دقیقه‌ای برای تأیید جهت روند؛ ورود مسدود است"
         if timeframe.get("agreement") is not True:
             return "جهت روند ۵ و ۱۵ دقیقه هم‌سو نیست؛ ورود مسدود است"
         if timeframe.get("entry_trigger") is not True:
@@ -316,7 +316,7 @@ def diagnose_signal(technical):
     if (not isinstance(timeframe_counts, dict)
             or any(type(timeframe_counts.get(key)) is not int
                    or timeframe_counts.get(key) < minimum
-                   for key, minimum in {"1": 23, "5": 3, "15": 3}.items())):
+                   for key, minimum in {"1": 23, "5": 3, "15": 2}.items())):
         return "حداقل کندل بستهٔ لازم: یک‌دقیقه ۲۳، پنج‌دقیقه ۳ و پانزده‌دقیقه ۳؛ ورود مسدود است"
     if (timeframe.get("agreement") is not True
             or timeframe.get("direction") != signal):
@@ -327,7 +327,7 @@ def diagnose_signal(technical):
             or not fifteen_mature
             or timeframe_signals.get("5") != signal
             or timeframe_signals.get("15") != signal):
-        return "تأیید جهت‌دار سه کندل بستهٔ ۱۵ دقیقه‌ای هنوز کامل نیست؛ ورود مسدود است"
+        return "تأیید جهت‌دار دو کندل بستهٔ ۱۵ دقیقه‌ای هنوز کامل نیست؛ ورود مسدود است"
     if (timeframe.get("entry_trigger") is not True
             or timeframe.get("entry_trigger_direction") != signal):
         return "روند ۵ و ۱۵ دقیقه تأیید شده، اما ماشهٔ ورود یک‌دقیقه‌ای هنوز فعال نیست"
