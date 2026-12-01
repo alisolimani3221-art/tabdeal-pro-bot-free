@@ -355,16 +355,30 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(blocked["events"], [])
         self.assertIsNone(blocked["open_position"])
 
-    def test_worker_treats_restored_open_position_as_a_recovery_data_gap(self):
+    def test_worker_distinguishes_process_restore_from_brief_websocket_reconnect(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         self.assertIn(
             'recovered_open_symbol = (engine.position.get("symbol")', source
         )
-        self.assertIn("nonlocal recovered_open_symbol", source)
-        self.assertIn("recovered_gap = recovered_open_symbol == symbol", source)
-        self.assertIn("recovered_gap = recovered_open_symbol == event_symbol", source)
+        self.assertIn("startup_recovered_open_symbol = recovered_open_symbol", source)
+        self.assertIn("nonlocal startup_recovered_open_symbol, reconnect_force_close_symbol", source)
+        self.assertIn("startup_recovery = startup_recovered_open_symbol == symbol", source)
+        self.assertIn("startup_recovery = startup_recovered_open_symbol == event_symbol", source)
+        self.assertIn("reconnect_force_close_symbol = position_symbol", source)
+        self.assertIn("position_recovery_requires_flatten(", source)
+        self.assertIn("effective_position_risk_gap(", source)
         self.assertIn("coordinator.reconcile_tick(", source)
-        self.assertIn("recovered_open_symbol = None", source)
+    def test_paper_trade_history_displays_persisted_utc_entry_and_exit_times(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        self.assertIn('trade.get("entry_time_utc")', source)
+        self.assertIn('trade.get("closed_at_utc")', source)
+        self.assertIn("سوابق جدید زمان ورود و خروج را ثبت می‌کنند", source)
+
+    def test_paper_trade_ui_explains_target_activates_trailing_instead_of_fixed_exit(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        self.assertIn("آستانه فعال‌سازی تریلینگ", source)
+        self.assertIn("الزاماً خروج فوری نیست", source)
+
     def test_open_position_market_silence_is_checked_independently_of_socket_liveness(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         self.assertIn('market_connection_state = {"opened_at": None}', source)

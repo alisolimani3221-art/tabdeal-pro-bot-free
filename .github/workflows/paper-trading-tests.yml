@@ -4,12 +4,14 @@ on:
   pull_request:
     branches:
       - fix/watermark-close-candles-20261126
+      - fix/full-paper-engine-audit-20261201
   push:
     branches:
       - fix/paper-persistence-fail-closed-20261124
       - fix/v1.52-legacy-paper-schema-v4-migration
       - fix/multitimeframe-risk-exit-20261126
       - fix/preserve-closed-candles-on-reconnect-20261127
+      - fix/full-paper-engine-audit-20261201
     paths:
       - '**.py'
       - 'tests/**'
