@@ -292,7 +292,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_stop_closes_position_and_records_net_result(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
-        result = engine.process_scan([dict(setup(price=97.0), signal="NEUTRAL")])
+        result = engine.process_scan([dict(setup(price=97.5), signal="NEUTRAL")])
         self.assertTrue(any(e["event"] == "CLOSED" for e in result["events"]))
         self.assertIsNone(result["open_position"])
         self.assertEqual(engine.closed_trades[-1]["reason"], "STOP")
@@ -300,6 +300,19 @@ class PaperTraderTests(unittest.TestCase):
                                engine.closed_trades[-1]["gross_pnl"]
                                - engine.closed_trades[-1]["fees_entry"]
                                - engine.closed_trades[-1]["fees_exit"])
+
+    def test_one_minute_noise_inside_wider_atr_stop_does_not_close_position(self):
+        engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
+        engine.process_scan([setup()])
+        # A 1.5 ATR adverse move would have hit the old stop; the 3 ATR
+        # bracket keeps the position open while retaining the same cash-risk cap.
+        result = engine.process_scan([dict(setup(price=98.7), signal="NEUTRAL")])
+        self.assertEqual(result["events"], [])
+        self.assertIsNotNone(result["open_position"])
+        self.assertAlmostEqual(
+            engine.position["entry"] - engine.position["stop"],
+            3.0 * engine.position["atr"],
+        )
 
     def test_target_activates_long_trailing_protection_instead_of_closing(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
