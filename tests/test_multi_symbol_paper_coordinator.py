@@ -234,21 +234,23 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         coordinator.on_trade(self.trade("BTC_USDT"), received_at=20)
         self.assertFalse(coordinator.status(now=10)["BTC_USDT"]["snapshot_fresh"])
 
-    def test_status_exposes_timeframe_warmup_and_entry_readiness(self):
+    def test_status_uses_one_minute_readiness_without_higher_timeframe_gate(self):
         coordinator = self.make_coordinator()
         state = coordinator.states["BTC_USDT"]
         state["last_trade_monotonic"] = 10
         state["latest_technical"] = {
+            "signal": "BULLISH",
+            "closed_candles": 23,
             "timeframe_analysis": {
                 "ready": False, "agreement": False, "entry_trigger": False,
-                "closed_candles": {"1": 500, "5": 200, "15": 12},
+                "closed_candles": {"1": 23, "5": 0, "15": 0},
             }
         }
         status = coordinator.status(now=11)["BTC_USDT"]
         self.assertFalse(status["multi_timeframe_ready"])
         self.assertFalse(status["multi_timeframe_agreement"])
-        self.assertFalse(status["entry_ready"])
-        self.assertEqual(status["timeframe_closed_candles"]["15"], 12)
+        self.assertTrue(status["entry_ready"])
+        self.assertEqual(status["timeframe_closed_candles"]["15"], 0)
 
     def test_reconcile_tick_rejects_malformed_events_before_engine_mutation(self):
         coordinator = self.make_coordinator()
