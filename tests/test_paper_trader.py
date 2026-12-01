@@ -149,13 +149,18 @@ class PaperTraderTests(unittest.TestCase):
         self.assertAlmostEqual(position["entry"] - position["stop"], 3.0)
         self.assertAlmostEqual(position["target"] - position["entry"], 6.0)
 
-    def test_early_five_minute_bias_is_rejected_until_fifteen_minute_confirmation(self):
+    def test_one_closed_fifteen_minute_bar_is_rejected_until_two_bar_confirmation(self):
         candidate = setup()
         timeframe = candidate["timeframe_analysis"]
         timeframe["closed_candles"]["15"] = 1
         timeframe["signals"]["15"] = "NEUTRAL"
         timeframe["15m_confirmation_ready"] = False
         self.assertIsNone(rank_signal(candidate))
+
+    def test_two_closed_fifteen_minute_bars_are_enough_for_paper_entry(self):
+        candidate = setup()
+        candidate["timeframe_analysis"]["closed_candles"]["15"] = 2
+        self.assertIsNotNone(rank_signal(candidate))
 
     def test_one_minute_neutral_label_does_not_override_five_and_fifteen_bias(self):
         candidate = setup()
@@ -174,7 +179,14 @@ class PaperTraderTests(unittest.TestCase):
         timeframe["signals"]["15"] = "NEUTRAL"
         timeframe["15m_confirmation_ready"] = False
         timeframe["agreement"] = False
-        self.assertIn("سه کندل بستهٔ ۱۵ دقیقه‌ای", diagnose_signal(candidate))
+        self.assertIn("دو کندل بستهٔ ۱۵ دقیقه‌ای", diagnose_signal(candidate))
+
+    def test_diagnostics_report_two_bar_minimum_for_fifteen_minute_data(self):
+        candidate = setup()
+        candidate["timeframe_analysis"]["closed_candles"]["15"] = 1
+        message = diagnose_signal(candidate)
+        self.assertIn("پانزده‌دقیقه ۲", message)
+        self.assertNotIn("پانزده‌دقیقه ۳", message)
 
     def test_live_snapshot_rejects_invalid_current_trade_price(self):
         for value in (None, True, 0, -1, float("nan"), float("inf"), "bad"):
