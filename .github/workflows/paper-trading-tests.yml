@@ -1,9 +1,10 @@
-name: Paper trading regression tests
+name: Paper trading regression tests (one-minute strategy)
 
 on:
   pull_request:
     branches:
       - fix/watermark-close-candles-20261126
+      - fix/full-paper-engine-audit-20261201
   push:
     branches:
       - fix/paper-persistence-fail-closed-20261124
