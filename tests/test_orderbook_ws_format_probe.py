@@ -42,6 +42,35 @@ class OrderBookWsFormatProbeTests(unittest.TestCase):
         self.assertEqual(_normalize_symbol("BTC_USDT"), "BTC_USDT")
         self.assertIsNone(_normalize_symbol("BTCUSD"))
 
+    def test_observe_bounds_and_restores_socket_default_timeout(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from orderbook_ws_format_probe import _observe
+
+        timeouts = []
+
+        class FakeSocketApp:
+            def __init__(self, url, **callbacks):
+                self.callbacks = callbacks
+            def run_forever(self, **kwargs):
+                self.callbacks["on_open"](self)
+            def send(self, value):
+                self.sent = value
+            def close(self):
+                pass
+
+        fake_websocket = SimpleNamespace(
+            WebSocketApp=FakeSocketApp,
+            getdefaulttimeout=lambda: 17.0,
+            setdefaulttimeout=lambda value: timeouts.append(value),
+        )
+        with patch.dict(sys.modules, {"websocket": fake_websocket}):
+            result = _observe(["btcusdt@depth@2000ms"], ["BTC_USDT"], 1)
+
+        self.assertTrue(result["connected"])
+        self.assertEqual(timeouts, [1.0, 17.0])
+
     def test_second_symbol_preserves_stream_format(self):
         self.assertEqual(_format_for_symbol("btcusdt@depth@2000ms", "ETH_USDT"),
                          "ethusdt@depth@2000ms")
