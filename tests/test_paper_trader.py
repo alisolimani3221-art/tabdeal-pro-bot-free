@@ -900,7 +900,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNotNone(engine.position)
 
     def test_trade_excursion_metrics_track_long_and_short_price_paths(self):
-        long_engine = PaperTradingEngine(capital=8, fee_rate=0, slippage_rate=0)
+        long_engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         long_engine.process_scan([setup()])
         long_entry = long_engine.position["entry"]
         long_engine.process_tick("AAA_USDT", long_entry + 0.5)
@@ -915,7 +915,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertLess(long_trade["max_adverse_price"],
                         long_trade["entry"])
 
-        short_engine = PaperTradingEngine(capital=8, fee_rate=0, slippage_rate=0)
+        short_engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         short_engine.process_scan([setup(signal="BEARISH")])
         short_entry = short_engine.position["entry"]
         short_engine.process_tick("AAA_USDT", short_entry - 0.5)
