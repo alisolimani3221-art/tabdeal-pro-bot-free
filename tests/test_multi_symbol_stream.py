@@ -19,7 +19,20 @@ class MultiSymbolBroadcastSelectionTests(unittest.TestCase):
         result = select_broadcast_symbols(
             "BTC_USDT", {"ETH_USDT", "SOL_USDT", "XRP_USDT", "BNB_USDT", "ADA_USDT", "DOGE_USDT"}
         )
-        self.assertEqual(result, ("BTC_USDT", "ADA_USDT", "BNB_USDT", "DOGE_USDT", "ETH_USDT"))
+        self.assertEqual(
+            result, ("BTC_USDT", "ETH_USDT", "XRP_USDT", "BNB_USDT", "SOL_USDT")
+        )
+        self.assertEqual(len(result), MAX_VERIFIED_BROADCAST_SYMBOLS)
+
+    def test_unmeasured_alphabetical_contracts_do_not_displace_probed_markets(self):
+        result = select_broadcast_symbols(
+            "ALGO_USDT",
+            {"BTC_USDT", "ETH_USDT", "XRP_USDT", "BNB_USDT", "SOL_USDT",
+             "AAVE_USDT", "ADA_USDT", "DOGE_USDT"},
+        )
+        self.assertEqual(
+            result, ("ALGO_USDT", "BTC_USDT", "ETH_USDT", "XRP_USDT", "BNB_USDT")
+        )
         self.assertEqual(len(result), MAX_VERIFIED_BROADCAST_SYMBOLS)
 
     def test_recovered_open_position_gets_reserved_slot_without_exceeding_five(self):
