@@ -78,7 +78,9 @@ from multi_symbol_stream import (
 )
 from multi_symbol_paper_coordinator import MultiSymbolPaperCoordinator
 from multi_timeframe import analyze_multi_timeframe
-from paper_gap_policy import position_recovery_requires_flatten
+from paper_gap_policy import (
+    position_recovery_requires_flatten, effective_position_risk_gap,
+)
 
 # Resolve the bundled font from both the app directory and Kivy resources.
 # Resolve bundled Arabic/Persian font robustly. Prefer Noto Sans Arabic, which
@@ -3058,10 +3060,10 @@ class FuturesAnalyzerApp(App):
                         tick_event = coordinator.reconcile_tick(
                             engine, parsed,
                             gap_detected=bool(secondary_update.get("gap_detected")),
-                            risk_gap_detected=(
-                                bool(secondary_update.get("risk_gap_detected",
-                                                          secondary_update.get("gap_detected")))
-                                or startup_recovery or reconnect_force_close
+                            risk_gap_detected=effective_position_risk_gap(
+                                secondary_update,
+                                persisted_position_recovery=startup_recovery,
+                                reconnect_force_close=reconnect_force_close,
                             ),
                         )
                         if tick_event:
@@ -3288,9 +3290,10 @@ class FuturesAnalyzerApp(App):
                     tick_event = coordinator.reconcile_tick(
                         engine, parsed,
                         gap_detected=bool(update.get("gap_detected")),
-                        risk_gap_detected=(
-                            bool(update.get("risk_gap_detected", update.get("gap_detected")))
-                            or startup_recovery or reconnect_force_close
+                        risk_gap_detected=effective_position_risk_gap(
+                            update,
+                            persisted_position_recovery=startup_recovery,
+                            reconnect_force_close=reconnect_force_close,
                         ),
                     )
                     if tick_event:
