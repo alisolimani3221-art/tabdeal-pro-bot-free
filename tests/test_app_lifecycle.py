@@ -371,6 +371,11 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn('trade.get("closed_at_utc")', source)
         self.assertIn("سوابق جدید زمان ورود و خروج را ثبت می‌کنند", source)
 
+    def test_paper_trade_ui_explains_target_activates_trailing_instead_of_fixed_exit(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        self.assertIn("آستانه فعال‌سازی تریلینگ", source)
+        self.assertIn("الزاماً خروج فوری نیست", source)
+
     def test_open_position_market_silence_is_checked_independently_of_socket_liveness(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         self.assertIn('market_connection_state = {"opened_at": None}', source)
