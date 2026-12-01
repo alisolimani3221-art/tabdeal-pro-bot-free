@@ -3832,6 +3832,7 @@ class FuturesAnalyzerApp(App):
                 details = (
                     "معامله بسته‌شده {} | {} {}\n"
                     "ورود: {} | خروج اجراشده: {} | مقدار: {}\n"
+                    "زمان ورود UTC: {} | زمان خروج UTC: {}\n"
                     "قیمت برخورد: {} | حد ضرر: {} | حد سود: {}\n"
                     "مدت نگهداری: {} | اهرم: {}x\n"
                     "ناخالص: {} | کارمزد ورود/خروج: {}/{}\n"
@@ -3840,6 +3841,8 @@ class FuturesAnalyzerApp(App):
                     index, trade.get("symbol", "—"), side,
                     number(trade.get("entry")), number(trade.get("exit")),
                     number(trade.get("quantity")),
+                    trade.get("entry_time_utc") or "نامشخص (رکورد قدیمی)",
+                    trade.get("closed_at_utc") or "نامشخص (رکورد قدیمی)",
                     number(trade.get("exit_trigger_price")),
                     number(trade.get("stop")), number(trade.get("target")),
                     duration_text, number(trade.get("leverage")),
@@ -3862,8 +3865,8 @@ class FuturesAnalyzerApp(App):
                     dp(100), (1, 0.78, 0.35, 1)
                 )
             add_row(
-                "توجه: فایل فعلی برای معاملات آزمایشی زمان ورود و خروج را ذخیره نمی‌کند؛ "
-                "بنابراین زمان برای سوابق قدیمی نمایش داده نمی‌شود. این صفحه فقط‌خواندنی است.",
+                "توجه: سوابق جدید زمان ورود و خروج را ثبت می‌کنند؛ ممکن است رکوردهای قدیمی فاقد زمان باشند. "
+                "این صفحه فقط‌خواندنی است.",
                 dp(76), (0.72, 0.80, 0.90, 1)
             )
 
