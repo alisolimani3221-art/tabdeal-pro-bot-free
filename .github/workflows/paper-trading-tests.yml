@@ -11,6 +11,7 @@ on:
       - fix/multitimeframe-risk-exit-20261126
       - fix/preserve-closed-candles-on-reconnect-20261127
       - fix/full-paper-engine-audit-20261201
+      - fix/v1.62-candle-archive-diagnostic-labels-20261201
     paths:
       - '**.py'
       - 'tests/**'
