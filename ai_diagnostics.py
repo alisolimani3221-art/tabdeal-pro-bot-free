@@ -350,7 +350,12 @@ def build_engine_health_report_lines(app):
         "معاملات معتبر نماد انتخابی: " + value("selected_symbol_trade_count", "0"),
         "عمر آخرین معامله نماد انتخابی (ثانیه): " + age("selected_symbol_trade_age_seconds"),
         "کندل‌های پیوسته برای تحلیل: " + value("candle_count", "0"),
-        "شمارش آرشیو ثبت‌شده در وضعیت موتور معاملاتی: " + value("durable_candle_count", "0"),
+        (
+            "شمارش آرشیو موتور معاملاتی: در وضعیت فعلی قابل تأیید نیست "
+            "(آخرین snapshot: {})".format(value("durable_candle_count", "0"))
+            if health.get("health_state") in ("BLOCKED_BY_SAFETY", "WORKER_STOPPED")
+            else "شمارش آرشیو ثبت‌شده موتور معاملاتی: " + value("durable_candle_count", "0")
+        ),
         "حذف کندل ناقص پس از اتصال مجدد: " + value("reconnect_partial_buckets_discarded", "0"),
         "پاک‌سازی تاریخچه کندل: " + value("reconnect_history_clear_count", "0"),
         "آخرین علت بازنشانی کندل: " + value("reconnect_last_reset_reason"),
