@@ -2790,9 +2790,19 @@ class FuturesAnalyzerApp(App):
             )
             return
         try:
+            # Secondary markets use an isolated persistent candle cache.
+            # The selected market keeps its durable SQLite archive path above.
+            from multi_symbol_candle_cache import MultiSymbolCandleCache
+            secondary_candle_cache = MultiSymbolCandleCache(
+                os.path.join(self.user_data_dir, "multi-symbol-candle-cache"),
+                set(subscription_symbols) - {symbol},
+            )
             coordinator = MultiSymbolPaperCoordinator(
                 subscription_symbols, analyze_klines, prepare_live_market_snapshot,
-                builder_factory=lambda market: builder if market == symbol else TradeCandleBuilder(market, max_candles=2000),
+                builder_factory=lambda market: (
+                    builder if market == symbol
+                    else secondary_candle_cache.builder_for(market)
+                ),
                 max_snapshot_age=30.0,
                 analyze_with_context=lambda candles, now_ms: analyze_multi_timeframe(
                     candles, now_ms,
