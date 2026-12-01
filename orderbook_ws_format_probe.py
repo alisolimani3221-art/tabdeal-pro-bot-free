@@ -120,6 +120,10 @@ def _observe(streams, symbols, timeout_seconds):
 
     app = websocket.WebSocketApp(STREAM_URL, on_open=on_open,
                                  on_message=on_message, on_error=on_error)
+    # Bound the TCP/TLS handshake as well as the observation window. The
+    # timer alone cannot reliably interrupt a socket stuck before on_open.
+    previous_timeout = websocket.getdefaulttimeout()
+    websocket.setdefaulttimeout(float(timeout_seconds))
     timer = threading.Timer(float(timeout_seconds), app.close)
     timer.daemon = True
     timer.start()
@@ -128,6 +132,7 @@ def _observe(streams, symbols, timeout_seconds):
                         sslopt=tabdeal_websocket_ssl_options(certifi.where()))
     finally:
         timer.cancel()
+        websocket.setdefaulttimeout(previous_timeout)
     counts = result["depth_frames_by_symbol"]
     if not result["connected"]:
         result["status"] = "connection_failed"
