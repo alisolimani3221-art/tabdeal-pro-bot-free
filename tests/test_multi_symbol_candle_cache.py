@@ -80,6 +80,22 @@ class MultiSymbolCandleCacheTests(unittest.TestCase):
                 btc_restored.closed[-1][0], eth_restored.closed[-1][0]
             )
 
+    def test_builder_adapter_persists_watermark_finalized_candle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = MultiSymbolCandleCache(directory, {"BTC_USDT"})
+            builder = cache.builder_for("BTC_USDT")
+            for minute in range(100, 123):
+                builder.add_trade(self.trade("BTC_USDT", minute))
+            result = builder.finalize_due(
+                watermark_ms=124 * 60_000, grace_ms=30_000
+            )
+            self.assertTrue(result["finalized"])
+            rows = load_candle_cache(
+                os.path.join(directory, "BTC_USDT.json"),
+                "BTC_USDT", now_ms=124 * 60_000,
+            )
+            self.assertEqual(rows[-1][0], 122 * 60_000)
+
     def test_builder_adapter_invalidates_cached_history_on_confirmed_gap(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = MultiSymbolCandleCache(directory, {"BTC_USDT"})
