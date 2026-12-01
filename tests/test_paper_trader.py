@@ -157,6 +157,13 @@ class PaperTraderTests(unittest.TestCase):
         timeframe["15m_confirmation_ready"] = False
         self.assertIsNone(rank_signal(candidate))
 
+    def test_two_closed_fifteen_minute_bars_are_enough_for_paper_entry(self):
+        candidate = setup()
+        candidate["timeframe_analysis"]["closed_candles"]["15"] = 2
+        candidate["timeframe_analysis"]["signals"]["15"] = "BULLISH"
+        candidate["timeframe_analysis"]["15m_confirmation_ready"] = True
+        self.assertIsNotNone(rank_signal(candidate))
+
     def test_one_minute_neutral_label_does_not_override_five_and_fifteen_bias(self):
         candidate = setup()
         candidate["timeframe_analysis"]["signals"]["1"] = "NEUTRAL"
@@ -174,7 +181,7 @@ class PaperTraderTests(unittest.TestCase):
         timeframe["signals"]["15"] = "NEUTRAL"
         timeframe["15m_confirmation_ready"] = False
         timeframe["agreement"] = False
-        self.assertIn("سه کندل بستهٔ ۱۵ دقیقه‌ای", diagnose_signal(candidate))
+        self.assertIn("دو کندل بستهٔ ۱۵ دقیقه‌ای", diagnose_signal(candidate))
 
     def test_live_snapshot_rejects_invalid_current_trade_price(self):
         for value in (None, True, 0, -1, float("nan"), float("inf"), "bad"):
