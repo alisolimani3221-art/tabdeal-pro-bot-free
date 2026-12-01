@@ -15,7 +15,11 @@ class FakeBuilder:
         if trade.get("symbol") != self.symbol:
             return {"accepted": False, "reason": "symbol_mismatch"}
         self.received.append(dict(trade))
-        return {"accepted": True, "gap_detected": bool(trade.get("gap_detected"))}
+        return {"accepted": True,
+                "gap_detected": bool(trade.get("gap_detected")),
+                "risk_gap_detected": bool(trade.get("risk_gap_detected",
+                                                       trade.get("gap_detected"))),
+                "missing_minutes": int(trade.get("missing_minutes", 0))}
 
     def candles_for_analysis(self):
         return [[60_000, 1, 1, 1, 1, 1]]
@@ -289,6 +293,36 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         coordinator.reconcile_tick(engine, event, gap_detected=True)
         self.assertEqual(engine.gaps, [])
         self.assertEqual(engine.position, {"symbol": "BTC_USDT"})
+
+    def test_short_reconnect_gap_keeps_position_and_processes_fresh_tick(self):
+        coordinator = self.make_coordinator()
+        engine = FakeEngine()
+        event = self.trade("BTC_USDT", gap_detected=True,
+                           risk_gap_detected=False, missing_minutes=1)
+        update = coordinator.on_trade(event, received_at=10)
+        self.assertTrue(update["gap_detected"])
+        self.assertFalse(update["risk_gap_detected"])
+        result = coordinator.reconcile_tick(
+            engine, event, gap_detected=True, risk_gap_detected=False
+        )
+        self.assertIsNone(result)
+        self.assertEqual(engine.ticks, [("BTC_USDT", 10)])
+        self.assertEqual(engine.gaps, [])
+        self.assertIsNotNone(engine.position)
+
+    def test_long_reconnect_gap_still_flattens_position(self):
+        coordinator = self.make_coordinator()
+        engine = FakeEngine()
+        event = self.trade("BTC_USDT", gap_detected=True,
+                           risk_gap_detected=True, missing_minutes=4)
+        update = coordinator.on_trade(event, received_at=10)
+        self.assertTrue(update["risk_gap_detected"])
+        result = coordinator.reconcile_tick(
+            engine, event, gap_detected=True, risk_gap_detected=True
+        )
+        self.assertTrue(result["halted"])
+        self.assertEqual(engine.gaps, [("BTC_USDT", 10)])
+        self.assertIsNone(engine.position)
 
     def test_gap_for_position_market_flattens_and_halts(self):
         coordinator = self.make_coordinator()
