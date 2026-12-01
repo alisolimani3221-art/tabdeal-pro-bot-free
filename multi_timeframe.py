@@ -156,15 +156,16 @@ def analyze_multi_timeframe(candles, now_ms, analyzer):
     if len(five_rows) >= 2:
         recent = five_rows[-2:]
         ranges = []
-        previous_close = recent[0][4]
-        for index, row in enumerate(recent):
+        # True range for the first selected bar must use the close of the
+        # immediately preceding 5m bar; using its own close understates a
+        # gap move and can produce an artificially tight protective stop.
+        previous_close = five_rows[-3][4] if len(five_rows) >= 3 else recent[0][4]
+        for row in recent:
             high, low = row[2], row[3]
-            true_range = high - low
-            if index > 0:
-                true_range = max(
-                    true_range, abs(high - previous_close),
-                    abs(low - previous_close),
-                )
+            true_range = max(
+                high - low, abs(high - previous_close),
+                abs(low - previous_close),
+            )
             ranges.append(true_range)
             previous_close = row[4]
         risk_range = max(ranges)
