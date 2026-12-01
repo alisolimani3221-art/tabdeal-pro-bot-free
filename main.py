@@ -78,6 +78,7 @@ from multi_symbol_stream import (
 )
 from multi_symbol_paper_coordinator import MultiSymbolPaperCoordinator
 from multi_timeframe import analyze_multi_timeframe
+from paper_gap_policy import position_recovery_requires_flatten
 
 # Resolve the bundled font from both the app directory and Kivy resources.
 # Resolve bundled Arabic/Persian font robustly. Prefer Noto Sans Arabic, which
@@ -2736,6 +2737,11 @@ class FuturesAnalyzerApp(App):
         # process was stopped. Only its own market can reconcile that gap.
         recovered_open_symbol = (engine.position.get("symbol")
                                  if isinstance(engine.position, dict) else None)
+        # Process-restored positions always need explicit reconciliation. A
+        # separate flag prevents a brief in-process socket reconnect from being
+        # mistaken for an app-process restart.
+        startup_recovered_open_symbol = recovered_open_symbol
+        reconnect_force_close_symbol = None
         # The exchange broadcast accepts one plain-text subscription per
         # symbol on the same socket. Resolve active contracts first; cap this
         # rollout at two because that is the largest verified simultaneous set.
@@ -2890,17 +2896,32 @@ class FuturesAnalyzerApp(App):
 
             def on_open(ws):
                 nonlocal connected_once, last_processed_bucket, total_reconnects
-                nonlocal recovered_open_symbol, market_event_watermark_ms
+                nonlocal reconnect_force_close_symbol, market_event_watermark_ms
                 market_event_watermark_ms = None
                 socket_diagnostics["opened"] = True
                 market_connection_state["opened_at"] = time.monotonic()
                 stream_watchdog.connected()
                 if connected_once:
                     total_reconnects += 1
-                    # Any socket interruption invalidates the open position's
-                    # price continuity. Its own first fresh tick must flatten it.
+                    # Distinguish a brief in-process reconnect from an unknown
+                    # or >30-second outage. The latter must flatten the position;
+                    # the former may continue through normal tick-level protection.
                     if isinstance(engine.position, dict):
-                        recovered_open_symbol = engine.position.get("symbol")
+                        position_symbol = engine.position.get("symbol")
+                        position_age = coordinator.status(
+                            now=time.monotonic()
+                        ).get(position_symbol, {}).get("last_trade_age_seconds")
+                        reconnect_force_close_symbol = (
+                            position_symbol
+                            if position_recovery_requires_flatten(
+                                persisted_position=False,
+                                reconnect_age_seconds=position_age,
+                                risk_gap_detected=False,
+                            )
+                            else None
+                        )
+                    else:
+                        reconnect_force_close_symbol = None
                     coordinator.reset_after_reconnect()
                     last_processed_bucket = None
                 connected_once = True
@@ -3027,16 +3048,21 @@ class FuturesAnalyzerApp(App):
                     )
                     if not secondary_update.get("accepted"):
                         return
-                    recovered_gap = recovered_open_symbol == event_symbol
-                    if recovered_gap:
-                        recovered_open_symbol = None
+                    startup_recovery = startup_recovered_open_symbol == event_symbol
+                    if startup_recovery:
+                        startup_recovered_open_symbol = None
+                    reconnect_force_close = reconnect_force_close_symbol == event_symbol
+                    if reconnect_force_close:
+                        reconnect_force_close_symbol = None
                     try:
                         tick_event = coordinator.reconcile_tick(
                             engine, parsed,
                             gap_detected=bool(secondary_update.get("gap_detected")),
-                            risk_gap_detected=(bool(secondary_update.get("risk_gap_detected",
-                                                                         secondary_update.get("gap_detected")))
-                                               or recovered_gap),
+                            risk_gap_detected=(
+                                bool(secondary_update.get("risk_gap_detected",
+                                                          secondary_update.get("gap_detected")))
+                                or startup_recovery or reconnect_force_close
+                            ),
                         )
                         if tick_event:
                             self._persist_paper_engine_state(engine)
@@ -3253,18 +3279,20 @@ class FuturesAnalyzerApp(App):
                 # Every accepted, fresh trade may manage an open paper position,
                 # including the first tick that reveals a candle-history gap.
                 try:
-                    recovered_gap = recovered_open_symbol == symbol
+                    startup_recovery = startup_recovered_open_symbol == symbol
+                    if startup_recovery:
+                        startup_recovered_open_symbol = None
+                    reconnect_force_close = reconnect_force_close_symbol == symbol
+                    if reconnect_force_close:
+                        reconnect_force_close_symbol = None
                     tick_event = coordinator.reconcile_tick(
                         engine, parsed,
                         gap_detected=bool(update.get("gap_detected")),
-                        risk_gap_detected=(bool(update.get("risk_gap_detected",
-                                                           update.get("gap_detected")))
-                                           or recovered_gap),
+                        risk_gap_detected=(
+                            bool(update.get("risk_gap_detected", update.get("gap_detected")))
+                            or startup_recovery or reconnect_force_close
+                        ),
                     )
-                    if recovered_gap:
-                        # Only this position's first accepted fresh tick can
-                        # reconcile its unknown offline interval.
-                        recovered_open_symbol = None
                     if tick_event:
                         self._persist_paper_engine_state(engine)
                         last_processed_bucket = parsed["timestamp_ms"] - parsed["timestamp_ms"] % 60_000
@@ -3571,7 +3599,7 @@ class FuturesAnalyzerApp(App):
                 # A connected socket can remain open while no valid trades arrive.
                 # Also monitor the open position's own market: activity in the
                 # other subscribed symbol must not hide a silent position market.
-                nonlocal recovered_open_symbol
+                nonlocal reconnect_force_close_symbol
                 while not watchdog_stop.wait(5.0):
                     if self.auto_stop_event.is_set():
                         return
@@ -3582,7 +3610,7 @@ class FuturesAnalyzerApp(App):
                         position_age = position_market.get("last_trade_age_seconds")
                         if (not isinstance(position_age, (int, float))
                                 or position_age > 30.0):
-                            recovered_open_symbol = position_symbol
+                            reconnect_force_close_symbol = position_symbol
                             Clock.schedule_once(
                                 lambda dt, market=position_symbol, age=position_age: self.update_auto_status(
                                     "داده نماد دارای موقعیت باز ({}) بیش از ۳۰ ثانیه تازه نیست؛ "
