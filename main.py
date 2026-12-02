@@ -2445,6 +2445,8 @@ class FuturesAnalyzerApp(App):
             "reconnect_partial_buckets_discarded": 0,
             "reconnect_history_clear_count": 0,
             "reconnect_last_reset_reason": "startup",
+            "reconnect_last_gap_missing_minutes": None,
+            "reconnect_last_history_clear_reason": "",
             "duplicate_sequence_rejections": 0,
             "older_sequence_rejections": 0,
             "out_of_order_rejections": 0,
@@ -3122,6 +3124,8 @@ class FuturesAnalyzerApp(App):
                     reconnect_partial_buckets_discarded=int(candle_health.get("partial_buckets_discarded", 0)),
                     reconnect_history_clear_count=int(candle_health.get("history_clear_count", 0)),
                     reconnect_last_reset_reason=str(candle_health.get("last_reset_reason", ""))[:80],
+                    reconnect_last_gap_missing_minutes=candle_health.get("last_gap_missing_minutes"),
+                    reconnect_last_history_clear_reason=str(candle_health.get("last_history_clear_reason", ""))[:100],
                     duplicate_sequence_rejections=int(rejection_counts.get("duplicate_sequence", 0)),
                     older_sequence_rejections=int(rejection_counts.get("older_sequence", 0)),
                     out_of_order_rejections=int(rejection_counts.get("out_of_order", 0)),
@@ -3260,9 +3264,14 @@ class FuturesAnalyzerApp(App):
                     last_processed_bucket = None
                     status = builder.status()
                     gap_message = (
-                        "شکاف زمانی در داده بازار شناسایی شد؛ آماده‌سازی از ابتدا انجام می‌شود. "
-                        "کندل معتبر: {}/۲۳ | تعداد شکاف‌ها: {} | داده ردشده: {}"
-                    ).format(status["closed_candles"], status["gaps"], status["rejected_trades"])
+                        "شکاف زمانی در داده بازار شناسایی شد؛ ورود تا تشکیل تاریخچهٔ پیوسته مسدود است. "
+                        "کندل معتبر: {}/۲۳ | تعداد شکاف‌ها: {} | دقایق ازدست‌رفته: {} | "
+                        "علت پاک‌سازی: {} | داده ردشده: {}"
+                    ).format(status["closed_candles"], status["gaps"],
+                             status.get("last_gap_missing_minutes")
+                             if status.get("last_gap_missing_minutes") is not None else "ثبت‌نشده",
+                             status.get("last_history_clear_reason") or "ثبت‌نشده",
+                             status["rejected_trades"])
                     Clock.schedule_once(
                         lambda dt, value=gap_message: self.update_auto_status(value), 0
                     )
