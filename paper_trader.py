@@ -922,6 +922,25 @@ class PaperTradingEngine:
                 "market data gap; position flattened at first fresh reconnect tick"
             )
             closed = self._close(latest, "DATA_GAP")
+            # A data-gap exit can itself push realized equity through a hard
+            # risk floor. Latch that non-recoverable limit immediately instead
+            # of leaving the engine labelled DATA_GAP until candle warm-up ends.
+            # Keep DATA_GAP as the trade's exit reason: it explains the exit,
+            # while halt_reason records the strongest account-level lock.
+            self._refresh_daily_period()
+            cumulative_floor = self.initial_capital * (
+                1.0 - self.max_loss_percent / 100.0
+            )
+            if self.equity <= cumulative_floor:
+                self.halt_reason = "MAX_LOSS"
+                self.halt_detail = (
+                    "cumulative paper loss limit reached during data-gap flatten"
+                )
+            elif self.equity <= self.daily_loss_floor:
+                self.halt_reason = "DAILY_MAX_LOSS"
+                self.halt_detail = (
+                    "UTC daily paper loss limit reached during data-gap flatten"
+                )
             return {
                 "event": closed["event"],
                 "trade": closed["trade"],
