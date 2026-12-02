@@ -1088,7 +1088,17 @@ class PaperTradingEngine:
             entry = choice["price"] * (1 + self.slippage_rate if choice["side"] == "BULLISH"
                                        else 1 - self.slippage_rate)
             stop_distance = PAPER_STOP_ATR_MULTIPLIER * choice["risk_range"]
-            risk_cash = self.cash * self.risk_percent / 100.0
+            # Never size a new position against the full nominal risk budget
+            # when only a smaller loss allowance remains before a hard lock.
+            # Keep 25% of that remaining headroom as a buffer for execution,
+            # fee, and mark-to-market estimation differences.
+            remaining_loss_headroom = max(
+                0.0, self.equity - max(cumulative_floor, self.daily_loss_floor)
+            )
+            risk_cash = min(
+                self.cash * self.risk_percent / 100.0,
+                remaining_loss_headroom * 0.75,
+            )
             # Size for the full estimated stop loss, including entry/exit
             # slippage and both-side fees, rather than price distance alone.
             stop_fill = (entry - stop_distance) * (1 - self.slippage_rate) if choice["side"] == "BULLISH" else (entry + stop_distance) * (1 + self.slippage_rate)
