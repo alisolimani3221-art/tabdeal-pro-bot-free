@@ -413,5 +413,29 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("Timeout: first automatic poll failed", report)
 
 
+    def test_report_labels_engine_and_read_only_archive_counts_separately(self):
+        from ai_diagnostics import build_engine_health_report_lines
+        worker = Mock()
+        worker.status.return_value = {
+            "worker_phase": "connected_waiting_for_trade",
+            "websocket_connected": True,
+            "closed_candles": 0,
+            "durable_candle_count": 572,
+        }
+        thread = Mock()
+        thread.is_alive.return_value = True
+        app = SimpleNamespace(
+            auto_trader_thread=None,
+            auto_health={"worker_phase": "blocked_by_safety",
+                         "durable_candle_count": 0, "candle_count": 0},
+            read_only_market_data_worker=worker,
+            read_only_market_data_thread=thread,
+        )
+        rendered = "\\n".join(build_engine_health_report_lines(app))
+        self.assertIn("شمارش آرشیو موتور معاملاتی: در وضعیت فعلی قابل تأیید نیست (آخرین snapshot: 0)", rendered)
+        self.assertIn("آرشیو دائمی پایش مستقل: 572", rendered)
+        self.assertIn("موتور معاملاتی و پایش فقط‌داده مستقل‌اند", rendered)
+
+
 if __name__ == "__main__":
     unittest.main()
