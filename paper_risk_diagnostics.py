@@ -96,6 +96,37 @@ def build_paper_risk_diagnostic_lines(state, now=None):
             current.date() + timedelta(days=1), time.min, tzinfo=timezone.utc
         )
         local_reset = next_utc.astimezone()
+        position = state.get("position")
+        position_lines = []
+        if isinstance(position, dict):
+            position_symbol = str(position.get("symbol") or "ثبت‌نشده")[:32]
+            position_side = str(position.get("side") or "ثبت‌نشده")
+            position_lines.extend([
+                "نماد موقعیت آزمایشی باز: " + position_symbol,
+                "جهت موقعیت باز: " + (
+                    "خرید" if position_side == "BULLISH" else
+                    "فروش" if position_side == "BEARISH" else position_side[:24]
+                ),
+            ])
+            for key, label in (
+                ("entry", "قیمت ورود موقعیت باز"),
+                ("last_price", "آخرین قیمت موقعیت باز"),
+                ("stop", "حد ضرر موقعیت باز"),
+                ("target", "هدف قیمتی موقعیت باز"),
+            ):
+                value = position.get(key)
+                try:
+                    number = float(value)
+                    if isinstance(value, bool) or not math.isfinite(number) or number <= 0:
+                        raise ValueError("invalid")
+                    rendered = "{:.8g}".format(number)
+                except (TypeError, ValueError, OverflowError):
+                    rendered = "ثبت‌نشده"
+                position_lines.append(label + ": " + rendered)
+        cumulative_headroom = max(0.0, equity - cumulative_floor)
+        daily_headroom = (
+            max(0.0, equity - daily_floor) if daily_period_current else None
+        )
         return [
             "سرمایه اولیه آزمایشی (USDT): {:.8f}".format(capital),
             "موجودی نقدی آزمایشی (USDT): {:.8f}".format(cash),
@@ -115,7 +146,13 @@ def build_paper_risk_diagnostic_lines(state, now=None):
             "سقف زیان تجمعی: {:.4f}%".format(cumulative_pct),
             "زیان تجمعی فعلی (USDT): {:.8f}".format(cumulative_loss),
             "وضعیت عددی سقف زیان تجمعی: " + ("ACTIVE" if cumulative_active else "CLEAR"),
+            "فاصله ارزش حساب تا مرز توقف تجمعی (USDT): {:.8f}".format(cumulative_headroom),
+            "فاصله ارزش حساب تا مرز توقف روزانه (USDT): ".format() + (
+                "{:.8f}".format(daily_headroom) if daily_headroom is not None
+                else "تاریخ مبنای روز جاری نیست"
+            ),
             "وجود موقعیت آزمایشی باز: " + str(has_position),
+            *position_lines,
             "بازنشانی بعدی روز UTC: " + next_utc.strftime("%Y-%m-%d %H:%M:%S UTC"),
             "زمان محلی بازنشانی بعدی: " + local_reset.strftime("%Y-%m-%d %H:%M:%S %Z"),
             "علت ثبت‌شده توقف موتور: " + str(state.get("halt_reason") or "NONE"),
