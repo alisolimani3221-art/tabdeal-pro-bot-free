@@ -10,7 +10,7 @@ import threading
 import time
 
 from market_candles import TradeCandleBuilder
-from multi_timeframe import TRADE_TIMEFRAMES_MINUTES
+from multi_timeframe import TRADE_TIMEFRAMES_MINUTES, aggregate_closed_timeframes
 
 
 _SYMBOL_RE = re.compile(r"[A-Z0-9]+_USDT")
@@ -321,27 +321,33 @@ class MultiSymbolPaperCoordinator:
                     if isinstance(snapshot, dict) else None
                 )
                 timeframe = timeframe if isinstance(timeframe, dict) else {}
-                raw_counts = timeframe.get("closed_candles")
-                raw_counts = raw_counts if isinstance(raw_counts, dict) else {}
-                timeframe_counts = {
-                    str(minutes): (
-                        raw_counts.get(str(minutes))
-                        if type(raw_counts.get(str(minutes))) is int
-                        and raw_counts.get(str(minutes)) >= 0 else 0
-                    )
-                    for minutes in TRADE_TIMEFRAMES_MINUTES
-                }
+                # Derive actual 1m/5m/15m closed-bar progress from the
+                # selected builder even before an analysis snapshot exists.
+                one_minute_closed = builder_status.get("closed_candles", 0)
+                timeframe_counts = {"1": one_minute_closed, "5": 0, "15": 0}
+                try:
+                    latest_market_time = state["builder"].last_timestamp_ms
+                    if type(latest_market_time) is int and latest_market_time > 0:
+                        aggregated = aggregate_closed_timeframes(
+                            state["builder"].candles_for_analysis(),
+                            latest_market_time,
+                        )
+                        timeframe_counts["5"] = len(aggregated[5])
+                        timeframe_counts["15"] = len(aggregated[15])
+                except (TypeError, ValueError, OverflowError):
+                    pass
                 snapshot_fresh = bool(
                     snapshot is not None and age is not None
                     and 0 <= age <= self.max_snapshot_age
                 )
-                timeframe_ready = timeframe.get("ready") is True
+                timeframe_ready = bool(
+                    type(timeframe_counts["1"]) is int and timeframe_counts["1"] >= 23
+                    and timeframe_counts["5"] >= 3
+                    and timeframe_counts["15"] >= 1
+                )
+                fifteen_minute_confirmation_ready = timeframe_counts["15"] >= 2
                 timeframe_agreement = timeframe.get("agreement") is True
                 timeframe_entry_trigger = timeframe.get("entry_trigger") is True
-                one_minute_closed = (
-                    snapshot.get("closed_candles", 0)
-                    if isinstance(snapshot, dict) else 0
-                )
                 one_minute_signal = (
                     snapshot.get("signal") if isinstance(snapshot, dict) else None
                 )
@@ -355,10 +361,16 @@ class MultiSymbolPaperCoordinator:
                     "last_trade_age_seconds": age,
                     "snapshot_fresh": snapshot_fresh,
                     "multi_timeframe_ready": timeframe_ready,
+                    "fifteen_minute_confirmation_ready": fifteen_minute_confirmation_ready,
                     "multi_timeframe_agreement": timeframe_agreement,
                     "one_minute_entry_trigger": timeframe_entry_trigger,
                     "timeframe_closed_candles": timeframe_counts,
-                    "entry_ready": bool(snapshot_fresh and one_minute_ready),
+                    "entry_ready": bool(
+                        snapshot_fresh and timeframe_ready
+                        and fifteen_minute_confirmation_ready
+                        and timeframe_agreement and timeframe_entry_trigger
+                        and one_minute_ready
+                    ),
                     "last_analysis_error": state["last_analysis_error"],
                     "builder": builder_status,
                 }
