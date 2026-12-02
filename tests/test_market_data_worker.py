@@ -138,21 +138,22 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 }})
 
             # The first observed bucket is partial and must be discarded.
-            first = worker.process_message(
-                frame(current_minute - 2, 50, 100), now_ms=now_ms
-            )
-            self.assertTrue(first["accepted"])
-            partial = worker.process_message(
-                frame(current_minute - 1, 1, 101), now_ms=now_ms
-            )
-            self.assertTrue(partial["accepted"])
-            self.assertEqual(worker.status()["closed_candles"], 0)
+            with patch("market_data_worker.is_trade_timestamp_fresh", return_value=True):
+                first = worker.process_message(
+                    frame(current_minute - 2, 50, 100), now_ms=now_ms
+                )
+                self.assertTrue(first["accepted"])
+                partial = worker.process_message(
+                    frame(current_minute - 1, 1, 101), now_ms=now_ms
+                )
+                self.assertTrue(partial["accepted"])
+                self.assertEqual(worker.status()["closed_candles"], 0)
 
-            # The next minute's first trade closes the preceding fully observed
-            # bucket inside add_trade(); finalize_due() applies to the new bucket.
-            rollover = worker.process_message(
-                frame(current_minute, 1, 102), now_ms=now_ms
-            )
+                # The next minute's first trade closes the preceding fully observed
+                # bucket inside add_trade(); finalize_due() applies to the new bucket.
+                rollover = worker.process_message(
+                    frame(current_minute, 1, 102), now_ms=now_ms
+                )
             self.assertTrue(rollover["accepted"])
             self.assertTrue(rollover["candle_closed"])
             self.assertEqual(worker.status()["closed_candles"], 1)
