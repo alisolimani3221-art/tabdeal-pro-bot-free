@@ -10,7 +10,7 @@ import certifi
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.62"
+APP_VERSION = "1.64"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VENDOR_DIR = os.path.join(BASE_DIR, "vendor")
 if os.path.isdir(VENDOR_DIR) and VENDOR_DIR not in sys.path:
@@ -77,7 +77,6 @@ from multi_symbol_stream import (
     subscribe_broadcast_symbols,
 )
 from multi_symbol_paper_coordinator import MultiSymbolPaperCoordinator
-from multi_timeframe import analyze_multi_timeframe
 from paper_gap_policy import (
     position_recovery_requires_flatten, effective_position_risk_gap,
 )
@@ -1388,21 +1387,9 @@ class FuturesAnalyzerApp(App):
             signal = technical.get("signal", "NEUTRAL")
             price = float(technical["price"])
             signal_atr = float(technical["atr14"])
-            timeframe = technical.get("timeframe_analysis")
-            atr_by_timeframe = (
-                timeframe.get("atr14_by_timeframe")
-                if isinstance(timeframe, dict) else None
-            )
-            risk_atr = None
-            try:
-                candidate_atr = float(
-                    atr_by_timeframe.get("5")
-                    if isinstance(atr_by_timeframe, dict) else None
-                )
-                if math.isfinite(candidate_atr) and candidate_atr > 0:
-                    risk_atr = candidate_atr
-            except (TypeError, ValueError, OverflowError):
-                risk_atr = None
+            # Stop/target estimates use the same validated one-minute ATR
+            # as the requested strategy; no 5m/15m data is required.
+            risk_atr = signal_atr if math.isfinite(signal_atr) and signal_atr > 0 else None
             if signal == "BULLISH":
                 decision = "تمایل صعودی — بررسی فرصت خرید"
                 stop = price - 1.5 * risk_atr if risk_atr is not None else None
@@ -1435,16 +1422,16 @@ class FuturesAnalyzerApp(App):
                 format_market_value(technical["sma20"]),
                 format_market_value(signal_atr)), size=13, font=FONT_NAME)
             if risk_atr is not None:
-                add_line("ATR مبنای ریسک (۵ دقیقه‌ای): {}".format(
+                add_line("ATR مبنای ریسک (یک‌دقیقه‌ای): {}".format(
                     format_market_value(risk_atr)), size=13, font=FONT_NAME)
             if stop is not None and target is not None and stop > 0 and target > 0:
-                add_line("حد ضرر تخمینی بر پایه ATR پنج‌دقیقه‌ای: {}".format(
+                add_line("حد ضرر تخمینی بر پایه ATR یک‌دقیقه‌ای: {}".format(
                     format_market_value(stop)), font=FONT_NAME)
-                add_line("هدف سود تخمینی بر پایه ATR پنج‌دقیقه‌ای: {}".format(
+                add_line("هدف سود تخمینی بر پایه ATR یک‌دقیقه‌ای: {}".format(
                     format_market_value(target)), font=FONT_NAME)
                 add_line("نسبت سود به زیان هدف: 2 به 1", size=14)
             else:
-                add_line("ATR پنج‌دقیقه‌ای معتبر نیست؛ حد ضرر و هدف تخمینی نمایش داده نمی‌شود.", size=13)
+                add_line("ATR یک‌دقیقه‌ای معتبر نیست؛ حد ضرر و هدف تخمینی نمایش داده نمی‌شود.", size=13)
             add_line("این نتیجه فقط بر اساس کندل‌های بسته‌شده و شاخص‌های SMA، RSI و ATR است؛ تضمین سود نیست.",
                      size=12, height=dp(68), color=(1, 0.72, 0.35, 1))
 
@@ -2458,6 +2445,8 @@ class FuturesAnalyzerApp(App):
             "reconnect_partial_buckets_discarded": 0,
             "reconnect_history_clear_count": 0,
             "reconnect_last_reset_reason": "startup",
+            "reconnect_last_gap_missing_minutes": None,
+            "reconnect_last_history_clear_reason": "",
             "duplicate_sequence_rejections": 0,
             "older_sequence_rejections": 0,
             "out_of_order_rejections": 0,
@@ -2812,9 +2801,10 @@ class FuturesAnalyzerApp(App):
                     else secondary_candle_cache.builder_for(market)
                 ),
                 max_snapshot_age=30.0,
-                analyze_with_context=lambda candles, now_ms: analyze_multi_timeframe(
-                    candles, now_ms,
-                    lambda rows: analyze_klines(rows, max_missing_intervals=3),
+                # The user's requested paper strategy is driven only by closed
+                # one-minute candles. Higher-timeframe confirmation is not a gate.
+                analyze_with_context=lambda candles, now_ms: analyze_klines(
+                    candles, max_missing_intervals=3
                 ),
             )
         except Exception as coordinator_exc:
@@ -3134,6 +3124,8 @@ class FuturesAnalyzerApp(App):
                     reconnect_partial_buckets_discarded=int(candle_health.get("partial_buckets_discarded", 0)),
                     reconnect_history_clear_count=int(candle_health.get("history_clear_count", 0)),
                     reconnect_last_reset_reason=str(candle_health.get("last_reset_reason", ""))[:80],
+                    reconnect_last_gap_missing_minutes=candle_health.get("last_gap_missing_minutes"),
+                    reconnect_last_history_clear_reason=str(candle_health.get("last_history_clear_reason", ""))[:100],
                     duplicate_sequence_rejections=int(rejection_counts.get("duplicate_sequence", 0)),
                     older_sequence_rejections=int(rejection_counts.get("older_sequence", 0)),
                     out_of_order_rejections=int(rejection_counts.get("out_of_order", 0)),
@@ -3272,9 +3264,14 @@ class FuturesAnalyzerApp(App):
                     last_processed_bucket = None
                     status = builder.status()
                     gap_message = (
-                        "شکاف زمانی در داده بازار شناسایی شد؛ آماده‌سازی از ابتدا انجام می‌شود. "
-                        "کندل معتبر: {}/۲۳ | تعداد شکاف‌ها: {} | داده ردشده: {}"
-                    ).format(status["closed_candles"], status["gaps"], status["rejected_trades"])
+                        "شکاف زمانی در داده بازار شناسایی شد؛ ورود تا تشکیل تاریخچهٔ پیوسته مسدود است. "
+                        "کندل معتبر: {}/۲۳ | تعداد شکاف‌ها: {} | دقایق ازدست‌رفته: {} | "
+                        "علت پاک‌سازی: {} | داده ردشده: {}"
+                    ).format(status["closed_candles"], status["gaps"],
+                             status.get("last_gap_missing_minutes")
+                             if status.get("last_gap_missing_minutes") is not None else "ثبت‌نشده",
+                             status.get("last_history_clear_reason") or "ثبت‌نشده",
+                             status["rejected_trades"])
                     Clock.schedule_once(
                         lambda dt, value=gap_message: self.update_auto_status(value), 0
                     )

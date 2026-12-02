@@ -8,7 +8,7 @@ from ai_diagnostics import APP_VERSION, build_ai_diagnostic_context
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.62")
+        self.assertEqual(APP_VERSION, "1.64")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -189,6 +189,8 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "reconnect_partial_buckets_discarded": 2,
                 "reconnect_history_clear_count": 1,
                 "reconnect_last_reset_reason": "history_cleared_after_partial_bucket",
+                "reconnect_last_gap_missing_minutes": 4,
+                "reconnect_last_history_clear_reason": "confirmed_reconnect_gap",
                 "duplicate_sequence_rejections": 4,
                 "older_sequence_rejections": 5,
                 "out_of_order_rejections": 6,
@@ -197,7 +199,14 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "selected_symbol_trade_count": 0,
                 "connected_at": time.monotonic(),
                 "last_stream_error": "",
+                "subscribed_symbols": ["BTC_USDT", "BNB_USDT"],
+                "candidate_symbols": ["BNB_USDT"],
+                "per_symbol_health": {
+                    "BTC_USDT": {"builder": {"closed_candles": 33}},
+                    "BNB_USDT": {"builder": {"closed_candles": 20}},
+                },
             },
+            current_symbol="BTC_USDT",
         )
         lines = build_engine_health_report_lines(app)
         rendered = "\\n".join(lines)
@@ -208,13 +217,36 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("حذف کندل ناقص پس از اتصال مجدد: 2", rendered)
         self.assertIn("پاک‌سازی تاریخچه کندل: 1", rendered)
         self.assertIn("آخرین علت بازنشانی کندل: history_cleared_after_partial_bucket", rendered)
+        self.assertIn("دقایق ازدست‌رفته در آخرین شکاف موتور اصلی: 4", rendered)
+        self.assertIn("علت واقعی آخرین پاک‌سازی موتور اصلی: confirmed_reconnect_gap", rendered)
         self.assertIn("رد به‌علت sequence تکراری: 4", rendered)
         self.assertIn("رد به‌علت sequence قدیمی: 5", rendered)
         self.assertIn("رد به‌علت ترتیب زمانی: 6", rendered)
         self.assertIn("پیام‌های دریافتی: 12", rendered)
         self.assertIn("معاملات معتبر همه نمادها: 9", rendered)
         self.assertIn("معاملات معتبر نماد انتخابی: 0", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23", rendered)
+        self.assertIn("پیشرفت کندل به تفکیک نماد: BNB_USDT=20/23 | BTC_USDT=23/23", rendered)
+        self.assertIn("نمادهای تحت پایش موتور: BTC_USDT، BNB_USDT", rendered)
+        self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
         self.assertIn("آخرین خطای جریان: ندارد", rendered)
+
+    def test_engine_report_includes_read_only_trade_exit_audit(self):
+        from ai_diagnostics import build_engine_health_report_lines
+        engine = SimpleNamespace(closed_trades=[
+            {"net_pnl": -0.02, "reason": "STOP_LOSS", "side": "BULLISH",
+             "duration_seconds": 18.0, "fees_entry": 0.001, "fees_exit": 0.001},
+            {"net_pnl": 0.03, "reason": "TAKE_PROFIT", "side": "BEARISH",
+             "duration_seconds": 72.0, "fees_entry": 0.001, "fees_exit": 0.001},
+        ])
+        rendered = "\\n".join(build_engine_health_report_lines(
+            SimpleNamespace(auto_engine=engine)
+        ))
+        self.assertIn("ممیزی آخرین معاملات آزمایشی: 2 معامله معتبر از 2 بررسی‌شده", rendered)
+        self.assertIn("نتیجه معاملات: برد=1 | باخت=1 | سربه‌سر=0", rendered)
+        self.assertIn("میانگین زمان نگهداری معامله: 45.0 ثانیه", rendered)
+        self.assertIn("STOP_LOSS=1", rendered)
+        self.assertIn("TAKE_PROFIT=1", rendered)
 
     def test_connected_selected_trades_replace_stale_startup_phase(self):
         import time
@@ -289,7 +321,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
         )
         self.assertNotIn("کندل‌های باقی‌مانده تا تحلیل: 17", rendered)
 
-    def test_engine_report_includes_selected_symbol_timeframe_progress(self):
+    def test_engine_report_uses_contiguous_one_minute_builder_progress_only(self):
         from ai_diagnostics import build_engine_health_report_lines
         worker = Mock()
         worker.is_alive.return_value = True
@@ -298,21 +330,26 @@ class AIDiagnosticContextTests(unittest.TestCase):
             auto_trader_thread=worker,
             auto_health={
                 "websocket_connected": True,
+                "candle_count": 6,
+                "analysis_required_candles": 23,
+                "builder_ready": False,
                 "per_symbol_health": {
                     "BTC_USDT": {
                         "multi_timeframe_ready": False,
                         "multi_timeframe_agreement": False,
                         "timeframe_closed_candles": {
-                            "1": 1439, "5": 288, "15": 12,
+                            "1": 0, "5": 0, "15": 0,
                         },
+                        "builder": {"closed_candles": 6},
                     }
                 },
             },
         )
         rendered = "\\n".join(build_engine_health_report_lines(app))
-        self.assertIn("تاریخچه سه تایم‌فریم آماده: False", rendered)
-        self.assertIn("هم‌جهتی روند ۵/۱۵ دقیقه: False", rendered)
-        self.assertIn("1m: 1439/23 | 5m: 288/3 | 15m: 12/1", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 6/23", rendered)
+        self.assertIn("شمارنده‌های ۵/۱۵ دقیقه شرط ورود نیستند", rendered)
+        self.assertNotIn("5m:", rendered)
+        self.assertNotIn("15m:", rendered)
 
     def test_dead_worker_is_reported_even_if_socket_flag_is_true(self):
         worker = Mock()

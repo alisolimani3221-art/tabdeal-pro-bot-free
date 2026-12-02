@@ -2,12 +2,13 @@
 
 import time
 
+from paper_trader import summarize_closed_trades
 from multi_timeframe import (
     MIN_CLOSED_CANDLES_BY_TIMEFRAME,
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.62"
+APP_VERSION = "1.64"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -32,10 +33,11 @@ HEALTH_KEYS = (
     "candle_count", "builder_ready", "analysis_required_candles",
     "candle_interval_seconds", "durable_candle_count", "reconnect_partial_buckets_discarded",
     "reconnect_history_clear_count", "reconnect_last_reset_reason",
+    "reconnect_last_gap_missing_minutes", "reconnect_last_history_clear_reason",
     "duplicate_sequence_rejections", "older_sequence_rejections",
     "out_of_order_rejections", "last_stream_error",
     "multi_timeframe_ready", "multi_timeframe_agreement",
-    "timeframe_history_progress",
+    "timeframe_history_progress", "subscribed_symbols", "candidate_symbols",
 )
 NESTED_KEYS = ("price", "quantity", "qty", "size", "amount", "volume", "time")
 
@@ -148,23 +150,25 @@ def _engine_health(app, worker_alive):
         if isinstance(per_symbol, dict) else None
     )
     if isinstance(selected_status, dict):
-        result["multi_timeframe_ready"] = bool(
-            selected_status.get("multi_timeframe_ready")
-        )
-        result["multi_timeframe_agreement"] = bool(
-            selected_status.get("multi_timeframe_agreement")
-        )
-        counts = selected_status.get("timeframe_closed_candles")
-        if isinstance(counts, dict):
-            result["timeframe_history_progress"] = " | ".join(
-                "{}m: {}/{}".format(
-                    minutes,
-                    counts.get(str(minutes), 0)
-                    if type(counts.get(str(minutes), 0)) is int else 0,
-                    MIN_CLOSED_CANDLES_BY_TIMEFRAME[str(minutes)],
+        # The current paper strategy is strictly one-minute-only. Report the
+        # selected market's actual contiguous builder count, not legacy
+        # multi-timeframe counters that are not entry gates in this strategy.
+        builder_status = selected_status.get("builder")
+        if isinstance(builder_status, dict):
+            one_minute_count = builder_status.get("closed_candles")
+            if type(one_minute_count) is int and one_minute_count >= 0:
+                result["timeframe_history_progress"] = "1m: {}/23".format(
+                    min(one_minute_count, 23)
                 )
-                for minutes in TRADE_TIMEFRAMES_MINUTES
-            )
+    progress = []
+    if isinstance(per_symbol, dict):
+        for market in sorted(per_symbol):
+            status = per_symbol.get(market)
+            builder_status = status.get("builder") if isinstance(status, dict) else None
+            count = builder_status.get("closed_candles") if isinstance(builder_status, dict) else None
+            if type(count) is int and count >= 0:
+                progress.append("{}={}/23".format(market, min(count, 23)))
+    result["per_symbol_candle_progress"] = " | ".join(progress[:5]) if progress else "not recorded"
     result["health_state"] = state
     result["thread_alive"] = bool(worker_alive)
     return result
@@ -354,6 +358,8 @@ def build_engine_health_report_lines(app):
         "حذف کندل ناقص پس از اتصال مجدد: " + value("reconnect_partial_buckets_discarded", "0"),
         "پاک‌سازی تاریخچه کندل: " + value("reconnect_history_clear_count", "0"),
         "آخرین علت بازنشانی کندل: " + value("reconnect_last_reset_reason"),
+        "دقایق ازدست‌رفته در آخرین شکاف موتور اصلی: " + value("reconnect_last_gap_missing_minutes", "ثبت‌نشده"),
+        "علت واقعی آخرین پاک‌سازی موتور اصلی: " + value("reconnect_last_history_clear_reason", "ثبت‌نشده"),
         "رد به‌علت sequence تکراری: " + value("duplicate_sequence_rejections", "0"),
         "رد به‌علت sequence قدیمی: " + value("older_sequence_rejections", "0"),
         "رد به‌علت ترتیب زمانی: " + value("out_of_order_rejections", "0"),
@@ -372,9 +378,19 @@ def build_engine_health_report_lines(app):
             )
         ),
         "بازه هر کندل (ثانیه): " + value("candle_interval_seconds", "60"),
-        "تاریخچه سه تایم‌فریم آماده: " + value("multi_timeframe_ready", "false"),
-        "هم‌جهتی روند ۵/۱۵ دقیقه: " + value("multi_timeframe_agreement", "false"),
-        "پیشرفت تاریخچه ۱/۵/۱۵ دقیقه: " + value("timeframe_history_progress", "در انتظار داده"),
+        "پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: " + value("timeframe_history_progress", "در انتظار داده"),
+        "پیشرفت کندل به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
+        "نمادهای تحت پایش موتور: " + (
+            "، ".join(health.get("subscribed_symbols", []))
+            if isinstance(health.get("subscribed_symbols"), list) and health.get("subscribed_symbols")
+            else "ثبت نشده"
+        ),
+        "نمادهای دارای تصویر تحلیلی تازه: " + (
+            "، ".join(health.get("candidate_symbols", []))
+            if isinstance(health.get("candidate_symbols"), list) and health.get("candidate_symbols")
+            else "هنوز ثبت نشده"
+        ),
+        "شرط آماده‌سازی ورود: فقط ۲۳ کندل بسته‌شدهٔ پیوستهٔ یک‌دقیقه‌ای؛ شمارنده‌های ۵/۱۵ دقیقه شرط ورود نیستند",
         "آماده‌بودن کندل‌ساز: " + value("builder_ready", "false"),
         "عمر آخرین اسکن موتور (ثانیه): " + (
             age("last_scan_age_seconds")
@@ -417,6 +433,42 @@ def build_engine_health_report_lines(app):
         "آخرین علت نهایی‌سازی کندل: " + str(data["last_finalize_reason"] or "ثبت نشده"),
         "آخرین خطای کارگر فقط داده: " + (data["last_error"] or "ندارد"),
     ])
+
+    # Read-only exit audit of recent paper trades; this does not mutate engine state.
+    engine = getattr(app, "auto_engine", None)
+    closed_trades = getattr(engine, "closed_trades", None)
+    if isinstance(closed_trades, list) and closed_trades:
+        summary = summarize_closed_trades(closed_trades, limit=20)
+        holding = summary.get("holding_time", {})
+        average_seconds = holding.get("average_seconds")
+        average_text = (
+            "{:.1f} ثانیه".format(average_seconds)
+            if isinstance(average_seconds, (int, float))
+            and not isinstance(average_seconds, bool)
+            else "دادهٔ زمان نگهداری ثبت نشده"
+        )
+        reasons = summary.get("reasons", {})
+        reason_text = "، ".join(
+            "{}={}".format(str(reason)[:32], count)
+            for reason, count in sorted(reasons.items())
+        ) or "ثبت نشده"
+        lines.extend([
+            "ممیزی آخرین معاملات آزمایشی: {} معامله معتبر از {} بررسی‌شده".format(
+                summary.get("valid", 0), summary.get("requested", 0)
+            ),
+            "نتیجه معاملات: برد={} | باخت={} | سربه‌سر={}".format(
+                summary.get("wins", 0), summary.get("losses", 0),
+                summary.get("breakeven", 0)
+            ),
+            "سود/زیان خالص معاملات بررسی‌شده (USDT): {:+.8f}".format(
+                summary.get("net_pnl", 0.0)
+            ),
+            "میانگین زمان نگهداری معامله: " + average_text,
+            "علت‌های ثبت‌شده خروج: " + reason_text,
+            "کارمزد مجموع معاملات بررسی‌شده (USDT): {:.8f}".format(
+                summary.get("fees_total", 0.0)
+            ),
+        ])
     return lines
 
 

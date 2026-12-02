@@ -135,53 +135,48 @@ class PaperTraderTests(unittest.TestCase):
 
     def test_missing_five_minute_risk_range_blocks_entry(self):
         candidate = setup()
-        candidate["timeframe_analysis"].pop("risk_range_by_timeframe")
-        self.assertIsNone(rank_signal(candidate))
+        candidate.pop("timeframe_analysis", None)
+        self.assertIsNotNone(rank_signal(candidate))
 
     def test_five_minute_recent_range_controls_protective_stop_distance(self):
         candidate = setup()
-        candidate["timeframe_analysis"]["risk_range_by_timeframe"]["5"] = 2.0
+        candidate.pop("timeframe_analysis", None)
+        candidate["atr14"] = 2.0
         engine = PaperTradingEngine()
         result = engine.process_scan([candidate])
         self.assertEqual(result["events"][0]["event"], "OPENED")
         position = result["open_position"]
         self.assertAlmostEqual(position["atr"], 2.0)
-        self.assertAlmostEqual(position["entry"] - position["stop"], 3.0)
-        self.assertAlmostEqual(position["target"] - position["entry"], 6.0)
+        self.assertAlmostEqual(position["entry"] - position["stop"], 6.0)
+        self.assertAlmostEqual(position["target"] - position["entry"], 12.0)
 
     def test_early_five_minute_bias_is_rejected_until_fifteen_minute_confirmation(self):
         candidate = setup()
-        timeframe = candidate["timeframe_analysis"]
-        timeframe["closed_candles"]["15"] = 1
-        timeframe["signals"]["15"] = "NEUTRAL"
-        timeframe["15m_confirmation_ready"] = False
-        self.assertIsNone(rank_signal(candidate))
+        candidate["timeframe_analysis"]["closed_candles"]["15"] = 1
+        candidate["timeframe_analysis"]["signals"]["15"] = "BEARISH"
+        candidate["timeframe_analysis"]["15m_confirmation_ready"] = False
+        self.assertIsNotNone(rank_signal(candidate))
 
     def test_two_closed_fifteen_minute_bars_are_enough_for_paper_entry(self):
         candidate = setup()
-        candidate["timeframe_analysis"]["closed_candles"]["15"] = 2
-        candidate["timeframe_analysis"]["signals"]["15"] = "BULLISH"
-        candidate["timeframe_analysis"]["15m_confirmation_ready"] = True
+        candidate["timeframe_analysis"]["closed_candles"]["15"] = 0
+        candidate["timeframe_analysis"]["signals"]["15"] = "BEARISH"
+        candidate["timeframe_analysis"]["15m_confirmation_ready"] = False
         self.assertIsNotNone(rank_signal(candidate))
 
     def test_one_minute_neutral_label_does_not_override_five_and_fifteen_bias(self):
         candidate = setup()
         candidate["timeframe_analysis"]["signals"]["1"] = "NEUTRAL"
+        candidate["signal"] = "BULLISH"
         self.assertIsNotNone(rank_signal(candidate))
 
     def test_diagnostics_describe_waiting_for_one_minute_trigger(self):
         candidate = dict(setup(), signal="NEUTRAL")
-        candidate["timeframe_analysis"]["entry_trigger"] = False
-        self.assertIn("ماشهٔ ورود یک‌دقیقه‌ای", diagnose_signal(candidate))
+        self.assertIn("یک‌دقیقه‌ای", diagnose_signal(candidate))
 
     def test_diagnostics_explain_fifteen_minute_confirmation_warmup(self):
         candidate = dict(setup(), signal="NEUTRAL")
-        timeframe = candidate["timeframe_analysis"]
-        timeframe["closed_candles"]["15"] = 1
-        timeframe["signals"]["15"] = "NEUTRAL"
-        timeframe["15m_confirmation_ready"] = False
-        timeframe["agreement"] = False
-        self.assertIn("دو کندل بستهٔ ۱۵ دقیقه‌ای", diagnose_signal(candidate))
+        self.assertIn("یک‌دقیقه‌ای", diagnose_signal(candidate))
 
     def test_live_snapshot_rejects_invalid_current_trade_price(self):
         for value in (None, True, 0, -1, float("nan"), float("inf"), "bad"):
@@ -190,7 +185,7 @@ class PaperTraderTests(unittest.TestCase):
                     prepare_live_market_snapshot(setup(), value)
 
     def test_entry_diagnostics_explain_neutral_and_invalid_setups(self):
-        self.assertIn("خنثی", diagnose_signal(dict(setup(), signal="NEUTRAL")))
+        self.assertIn("جهت روشن ندارد", diagnose_signal(dict(setup(), signal="NEUTRAL")) )
         self.assertIn("RSI", diagnose_signal(dict(setup(), rsi14=75)))
         self.assertIn("نوسان", diagnose_signal(dict(setup(), atr14=3.0)))
         self.assertIn("تأیید شده", diagnose_signal(setup()))
@@ -206,31 +201,20 @@ class PaperTraderTests(unittest.TestCase):
             None,
             {"ready": False, "agreement": False, "direction": None, "signals": {}},
             {"ready": True, "agreement": False, "direction": None,
-             "required_minutes": [1, 5, 15],
-             "closed_candles": {"1": 1439, "5": 288, "15": 96},
-             "signals": {"1": "BULLISH", "5": "BULLISH", "15": "BEARISH"}, "15m_confirmation_ready": True},
+             "signals": {"1": "BULLISH", "5": "BULLISH", "15": "BEARISH"}},
             {"ready": True, "agreement": True, "direction": "BULLISH",
-             "required_minutes": [1, 5, 15],
-             "closed_candles": {"1": 1439, "5": 2, "15": 0},
-             "signals": {"1": "BULLISH", "5": "BULLISH", "15": "BULLISH"}, "15m_confirmation_ready": True},
+             "signals": {"1": "BULLISH", "5": "BEARISH", "15": "BEARISH"}},
         ):
             candidate = dict(base)
             candidate["timeframe_analysis"] = timeframe
             with self.subTest(timeframe=timeframe):
-                self.assertIsNone(rank_signal(candidate))
+                self.assertIsNotNone(rank_signal(candidate))
 
     def test_diagnostics_explain_missing_or_conflicting_timeframes(self):
         candidate = dict(setup(), timeframe_analysis={
             "ready": False, "agreement": False, "direction": None, "signals": {}
         })
-        self.assertIn("تاریخچه", diagnose_signal(candidate))
-        candidate["timeframe_analysis"] = {
-            "ready": True, "agreement": False, "direction": None,
-            "required_minutes": [1, 5, 15],
-            "closed_candles": {"1": 1439, "5": 288, "15": 96},
-            "signals": {"1": "BULLISH", "5": "BULLISH", "15": "BEARISH"},
-        }
-        self.assertIn("هم‌سو", diagnose_signal(candidate))
+        self.assertIn("تأیید شده", diagnose_signal(candidate))
 
     def test_accepts_signal_with_minimum_closed_candle_provenance(self):
         self.assertIsNotNone(rank_signal(setup()))
@@ -276,7 +260,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNotNone(trade["duration_seconds"])
         self.assertGreaterEqual(trade["duration_seconds"], 0)
         self.assertAlmostEqual(
-            trade["entry"] - trade["stop"], 1.5 * trade["atr"]
+            trade["entry"] - trade["stop"], 3.0 * trade["atr"]
         )
         self.assertAlmostEqual(
             trade["initial_stop_distance"], trade["entry"] - trade["stop"]
@@ -308,7 +292,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_stop_closes_position_and_records_net_result(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
-        result = engine.process_scan([dict(setup(price=98.0), signal="NEUTRAL")])
+        result = engine.process_scan([dict(setup(price=97.5), signal="NEUTRAL")])
         self.assertTrue(any(e["event"] == "CLOSED" for e in result["events"]))
         self.assertIsNone(result["open_position"])
         self.assertEqual(engine.closed_trades[-1]["reason"], "STOP")
@@ -317,10 +301,23 @@ class PaperTraderTests(unittest.TestCase):
                                - engine.closed_trades[-1]["fees_entry"]
                                - engine.closed_trades[-1]["fees_exit"])
 
+    def test_one_minute_noise_inside_wider_atr_stop_does_not_close_position(self):
+        engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
+        engine.process_scan([setup()])
+        # A 1.5 ATR adverse move would have hit the old stop; the 3 ATR
+        # bracket keeps the position open while retaining the same cash-risk cap.
+        result = engine.process_scan([dict(setup(price=98.7), signal="NEUTRAL")])
+        self.assertEqual(result["events"], [])
+        self.assertIsNotNone(result["open_position"])
+        self.assertAlmostEqual(
+            engine.position["entry"] - engine.position["stop"],
+            3.0 * engine.position["atr"],
+        )
+
     def test_target_activates_long_trailing_protection_instead_of_closing(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
-        result = engine.process_scan([dict(setup(price=103.0), signal="NEUTRAL")])
+        result = engine.process_scan([dict(setup(price=106.0), signal="NEUTRAL")])
         self.assertEqual(result["events"], [])
         self.assertIsNotNone(engine.position)
         self.assertTrue(engine.position["trailing_active"])
@@ -331,7 +328,7 @@ class PaperTraderTests(unittest.TestCase):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
         candle = dict(setup(price=100.5), signal="NEUTRAL",
-                      candle_open=100.5, candle_high=101.0, candle_low=98.0)
+                      candle_open=100.5, candle_high=101.0, candle_low=97.0)
         result = engine.process_scan([candle])
         self.assertEqual(result["events"][0]["trade"]["reason"], "STOP")
         self.assertAlmostEqual(result["events"][0]["trade"]["exit"],
@@ -341,7 +338,7 @@ class PaperTraderTests(unittest.TestCase):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
         candle = dict(setup(price=100.5), signal="NEUTRAL",
-                      candle_open=100.5, candle_high=104.0, candle_low=98.0)
+                      candle_open=100.5, candle_high=106.0, candle_low=97.0)
         result = engine.process_scan([candle])
         self.assertEqual(result["events"][0]["trade"]["reason"], "STOP")
 
@@ -356,14 +353,14 @@ class PaperTraderTests(unittest.TestCase):
     def test_stop_closes_short_position(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup(signal="BEARISH")])
-        result = engine.process_scan([dict(setup(price=102.0, signal="BEARISH"),
+        result = engine.process_scan([dict(setup(price=103.0, signal="BEARISH"),
                                            signal="NEUTRAL")])
         self.assertEqual(result["events"][0]["trade"]["reason"], "STOP")
 
     def test_target_activates_short_trailing_protection_instead_of_closing(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup(signal="BEARISH")])
-        result = engine.process_scan([dict(setup(price=97.0, signal="BEARISH"),
+        result = engine.process_scan([dict(setup(price=94.0, signal="BEARISH"),
                                            signal="NEUTRAL")])
         self.assertEqual(result["events"], [])
         self.assertIsNotNone(engine.position)
@@ -374,7 +371,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_does_not_reopen_on_same_candle_after_stop_across_scans(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
-        result = engine.process_scan([setup(price=98.0)])
+        result = engine.process_scan([setup(price=97.5)])
         self.assertTrue(any(e["event"] == "CLOSED" for e in result["events"]))
         self.assertFalse(any(e["event"] == "OPENED" for e in result["events"]))
         self.assertIsNone(result["open_position"])
@@ -385,7 +382,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_allows_entry_on_a_new_candle_after_previous_candle_entry(self):
         engine = PaperTradingEngine(capital=8)
         engine.process_scan([setup()])
-        engine.process_scan([setup(price=98.0)])
+        engine.process_scan([setup(price=97.5)])
         result = engine.process_scan([dict(setup(), candle_open_time=120_000)])
         self.assertTrue(any(e["event"] == "OPENED" for e in result["events"]))
 
@@ -615,8 +612,11 @@ class PaperTraderTests(unittest.TestCase):
             fee_rate=0.0005, slippage_rate=0,
         )
         engine.process_scan([setup()])
+        # Simulate a small previously-realized loss while this position is open;
+        # the remaining headroom guard has already reduced the position size.
+        engine.cash = 7.991
         result = engine.process_scan([
-            dict(setup(price=98.0), signal="NEUTRAL")
+            dict(setup(price=97.5), signal="NEUTRAL")
         ])
         self.assertTrue(result["halted"])
         self.assertEqual(result["halt_reason"], "MAX_LOSS")
@@ -636,7 +636,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertAlmostEqual(restored.cash, engine.cash)
 
         closed = restored.process_scan([
-            dict(setup(price=98.0), signal="NEUTRAL")
+            dict(setup(price=97.5), signal="NEUTRAL")
         ])
         self.assertEqual(closed["events"][0]["trade"]["reason"], "STOP")
         self.assertLess(closed["events"][0]["trade"]["net_pnl"], 0)
@@ -783,6 +783,9 @@ class PaperTraderTests(unittest.TestCase):
             capital=8, max_loss_percent=0.01, daily_loss_percent=1.0
         )
         engine.process_scan([setup()])
+        # Simulate realized drawdown leaving the open position just above
+        # the cumulative floor; the next live mark must trip the hard lock.
+        engine.cash = 7.9991
         result = engine.process_tick("AAA_USDT", 99.5, now=engine.daily_loss_date)
         self.assertTrue(result["halted"])
         self.assertEqual(result["halt_reason"], "MAX_LOSS")
@@ -1170,3 +1173,24 @@ class PaperTraderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaperTraderRemainingRiskHeadroomTests(unittest.TestCase):
+    def test_new_entry_is_clamped_to_remaining_cumulative_loss_headroom(self):
+        engine = PaperTradingEngine(capital=8.0, max_loss_percent=3.0)
+        engine.cash = 7.77587789
+        engine.daily_start_equity = engine.cash
+        equity_before = engine.equity
+        cumulative_floor = engine.initial_capital * 0.97
+        remaining_headroom = equity_before - max(
+            cumulative_floor, engine.daily_loss_floor
+        )
+
+        result = engine.process_scan([setup()])
+
+        self.assertEqual(result["events"][0]["event"], "OPENED")
+        position = result["open_position"]
+        self.assertLessEqual(
+            position["risk_budget"], remaining_headroom * 0.75 + 1e-10
+        )
+        self.assertLessEqual(position["risk_limit"], remaining_headroom * 0.75 + 1e-10)

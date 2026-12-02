@@ -143,20 +143,10 @@ class MultiSymbolPaperCoordinator:
                 closed = state["builder"].closed
                 if not closed:
                     raise ValueError("no closed candles available for technical snapshot")
-                # Indicators depend only on completed bars. Cache the expensive
-                # three-timeframe calculation until at least one new timeframe
-                # bar closes; still refresh the live mark on every accepted tick.
+                # One-minute-only strategy: refresh analysis once per newly
+                # closed one-minute candle, and update the live mark per trade.
                 last_closed_open = int(closed[-1][0])
-                builder_interval_ms = getattr(state["builder"], "interval_ms", 60_000)
-                if (isinstance(builder_interval_ms, bool)
-                        or not isinstance(builder_interval_ms, int)
-                        or builder_interval_ms <= 0):
-                    raise ValueError("builder candle interval is invalid")
-                signature = tuple(
-                    (last_closed_open + builder_interval_ms)
-                    // (minutes * builder_interval_ms)
-                    for minutes in TRADE_TIMEFRAMES_MINUTES
-                )
+                signature = last_closed_open
                 if (state["latest_technical"] is not None
                         and state["last_analysis_signature"] == signature):
                     technical = dict(state["latest_technical"])
@@ -348,6 +338,17 @@ class MultiSymbolPaperCoordinator:
                 timeframe_ready = timeframe.get("ready") is True
                 timeframe_agreement = timeframe.get("agreement") is True
                 timeframe_entry_trigger = timeframe.get("entry_trigger") is True
+                one_minute_closed = (
+                    snapshot.get("closed_candles", 0)
+                    if isinstance(snapshot, dict) else 0
+                )
+                one_minute_signal = (
+                    snapshot.get("signal") if isinstance(snapshot, dict) else None
+                )
+                one_minute_ready = (
+                    type(one_minute_closed) is int and one_minute_closed >= 23
+                    and one_minute_signal in ("BULLISH", "BEARISH")
+                )
                 result[symbol] = {
                     "accepted_trades": state["accepted_trades"],
                     "rejected_trades": state["rejected_trades"],
@@ -357,10 +358,7 @@ class MultiSymbolPaperCoordinator:
                     "multi_timeframe_agreement": timeframe_agreement,
                     "one_minute_entry_trigger": timeframe_entry_trigger,
                     "timeframe_closed_candles": timeframe_counts,
-                    "entry_ready": bool(
-                        snapshot_fresh and timeframe_ready and timeframe_agreement
-                        and timeframe_entry_trigger
-                    ),
+                    "entry_ready": bool(snapshot_fresh and one_minute_ready),
                     "last_analysis_error": state["last_analysis_error"],
                     "builder": builder_status,
                 }

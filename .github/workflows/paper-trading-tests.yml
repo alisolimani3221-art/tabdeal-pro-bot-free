@@ -1,4 +1,4 @@
-name: Paper trading regression tests
+name: Paper trading regression tests (one-minute strategy)
 
 on:
   pull_request:
@@ -12,6 +12,7 @@ on:
       - fix/multitimeframe-risk-exit-20261126
       - fix/preserve-closed-candles-on-reconnect-20261127
       - fix/full-paper-engine-audit-20261201
+      - fix/one-minute-only-paper-entry-20261201
     paths:
       - '**.py'
       - 'tests/**'

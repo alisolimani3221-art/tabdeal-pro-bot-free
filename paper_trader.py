@@ -4,10 +4,14 @@ import re
 import threading
 from datetime import date, datetime, timezone
 
-from multi_timeframe import TRADE_TIMEFRAMES_MINUTES
 
 
 PAPER_SCAN_INTERVAL_SECONDS = 5.0
+
+# Wider one-minute ATR brackets reduce noise-driven exits while preserving
+# the configured cash-risk budget through position sizing.
+PAPER_STOP_ATR_MULTIPLIER = 3.0
+PAPER_TARGET_ATR_MULTIPLIER = 6.0
 
 
 def paper_scan_due(now, last_scan):
@@ -198,73 +202,41 @@ def prepare_live_market_snapshot(technical, live_price):
 
 
 def rank_signal(technical):
-    """Return a deterministic quality score, or None when there is no setup."""
+    """Validate a paper-entry setup using closed one-minute candles only."""
     if not isinstance(technical, dict):
         return None
     signal = technical.get("signal")
     if signal not in ("BULLISH", "BEARISH"):
         return None
-    # A setup is eligible only when it carries the minimum closed-candle
-    # provenance produced by analyze_klines. Hand-built/stale indicator
-    # dictionaries must not be enough to open even a paper position.
     closed_candles = technical.get("closed_candles")
     if type(closed_candles) is not int or closed_candles < 23:
-        return None
-    timeframe = technical.get("timeframe_analysis")
-    if (not isinstance(timeframe, dict)
-            or timeframe.get("ready") is not True
-            or timeframe.get("agreement") is not True
-            or timeframe.get("direction") != signal
-            or timeframe.get("required_minutes") != list(TRADE_TIMEFRAMES_MINUTES)):
-        return None
-    timeframe_counts = timeframe.get("closed_candles")
-    minimum_counts = {"1": 23, "5": 3, "15": 2}
-    if (not isinstance(timeframe_counts, dict)
-            or any(type(timeframe_counts.get(key)) is not int
-                   or timeframe_counts.get(key) < minimum
-                   for key, minimum in minimum_counts.items())):
-        return None
-    timeframe_signals = timeframe.get("signals")
-    fifteen_mature = timeframe.get("15m_confirmation_ready") is True
-    if (not isinstance(timeframe_signals, dict)
-            or not fifteen_mature
-            or timeframe_signals.get("5") != signal
-            or timeframe_signals.get("15") != signal
-            or timeframe.get("entry_trigger") is not True
-            or timeframe.get("entry_trigger_direction") != signal
-            or timeframe_signals.get("1") not in ("BULLISH", "BEARISH", "NEUTRAL")):
         return None
     candle_open_time = technical.get("candle_open_time")
     if (isinstance(candle_open_time, bool) or
             not isinstance(candle_open_time, int) or candle_open_time <= 0):
         return None
-    symbol = str(technical.get("symbol", "")).strip()
-    normalized_symbol = symbol.upper()
-    if not re.fullmatch(r"[A-Z0-9]+_?USDT", normalized_symbol):
+    symbol = str(technical.get("symbol", "")).strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]+_?USDT", symbol):
         return None
     try:
         price = _positive(technical["price"], "price")
-        signal_price = _positive(technical.get("signal_price", technical["price"]),
-                                 "closed-candle signal price")
+        signal_price = _positive(
+            technical.get("signal_price", technical["price"]),
+            "closed one-minute candle signal price",
+        )
         sma10 = _positive(technical["sma10"], "sma10")
         sma20 = _positive(technical["sma20"], "sma20")
         if isinstance(technical["rsi14"], bool):
             return None
         rsi = float(technical["rsi14"])
-        signal_atr = _positive(technical["atr14"], "1m atr14")
-        risk_ranges = timeframe.get("risk_range_by_timeframe")
-        if not isinstance(risk_ranges, dict):
-            return None
-        risk_range = _positive(risk_ranges.get("5"), "5m recent true range")
+        atr = _positive(technical["atr14"], "one-minute atr14")
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(rsi) or not 0 <= rsi <= 100:
         return None
-    volatility_pct = signal_atr / price * 100.0
+    volatility_pct = atr / price * 100.0
     if not math.isfinite(volatility_pct) or volatility_pct > 2.0:
         return None
-    # Higher timeframes determine direction. The 1m candle is only an
-    # entry trigger: close beyond SMA10 plus non-extreme RSI confirmation.
     if signal == "BULLISH" and not (signal_price > sma10 and 50 < rsi < 70):
         return None
     if signal == "BEARISH" and not (signal_price < sma10 and 30 < rsi < 50):
@@ -274,103 +246,58 @@ def rank_signal(technical):
     score = trend_strength * 10.0 + momentum_strength - volatility_pct * 0.5
     if not math.isfinite(score):
         return None
-    return {"symbol": normalized_symbol, "side": signal,
-            "price": price, "risk_range": risk_range, "signal_atr": signal_atr, "rsi": rsi,
-            "candle_open_time": candle_open_time,
-            "volatility_pct": volatility_pct, "score": score}
+    return {
+        "symbol": symbol, "side": signal, "price": price,
+        "risk_range": atr, "signal_atr": atr, "rsi": rsi,
+        "candle_open_time": candle_open_time,
+        "volatility_pct": volatility_pct, "score": score,
+    }
 
 
 def diagnose_signal(technical):
-    """Explain why a technical candidate is or is not eligible for paper entry."""
+    """Explain one-minute-only eligibility without consulting other timeframes."""
     if not isinstance(technical, dict):
         return "داده تحلیل نامعتبر است"
     signal = technical.get("signal")
     if signal == "NEUTRAL":
-        timeframe = technical.get("timeframe_analysis")
-        if not isinstance(timeframe, dict) or timeframe.get("ready") is not True:
-            return "تاریخچهٔ کامل ۱، ۵ و ۱۵ دقیقه آماده نیست؛ ورود مسدود است"
-        timeframe_counts = timeframe.get("closed_candles")
-        fifteen_count = (
-            timeframe_counts.get("15") if isinstance(timeframe_counts, dict) else None
-        )
-        if type(fifteen_count) is not int or fifteen_count < 2:
-            return "در انتظار دو کندل بستهٔ ۱۵ دقیقه‌ای برای تأیید جهت روند؛ ورود مسدود است"
-        if timeframe.get("agreement") is not True:
-            return "جهت روند ۵ و ۱۵ دقیقه هم‌سو نیست؛ ورود مسدود است"
-        if timeframe.get("entry_trigger") is not True:
-            if timeframe.get("15m_confirmation_ready") is True:
-                return "روند ۵ و ۱۵ دقیقه هم‌جهت است؛ منتظر ماشهٔ ورود یک‌دقیقه‌ای هستیم"
-            return "جهت ۵ دقیقه مشخص است؛ تأیید ۱۵ دقیقه هنوز در حال تکمیل است و منتظر ماشهٔ ورود یک‌دقیقه‌ای هستیم"
-        return "سیگنال خنثی است؛ شرایط ورود هنوز کامل نیست"
+        return "روند کندل‌های یک‌دقیقه‌ای هنوز جهت روشن ندارد؛ ورود مسدود است"
     if signal not in ("BULLISH", "BEARISH"):
-        return "جهت سیگنال قابل‌شناسایی نیست"
+        return "جهت سیگنال یک‌دقیقه‌ای قابل‌شناسایی نیست"
     count = technical.get("closed_candles")
     if type(count) is not int or count < 23:
-        return "داده کافی نیست: حداقل ۲۳ کندل بسته‌شده لازم است"
-    timeframe = technical.get("timeframe_analysis")
-    if (not isinstance(timeframe, dict) or timeframe.get("ready") is not True):
-        return "تاریخچهٔ کامل ۱، ۵ و ۱۵ دقیقه آماده نیست؛ ورود مسدود است"
-    if timeframe.get("required_minutes") != list(TRADE_TIMEFRAMES_MINUTES):
-        return "فهرست تایم‌فریم‌های لازم معتبر نیست؛ ورود مسدود است"
-    timeframe_counts = timeframe.get("closed_candles")
-    if (not isinstance(timeframe_counts, dict)
-            or any(type(timeframe_counts.get(key)) is not int
-                   or timeframe_counts.get(key) < minimum
-                   for key, minimum in {"1": 23, "5": 3, "15": 2}.items())):
-        return "حداقل کندل بستهٔ لازم: یک‌دقیقه ۲۳، پنج‌دقیقه ۳ و پانزده‌دقیقه ۲؛ ورود مسدود است"
-    if (timeframe.get("agreement") is not True
-            or timeframe.get("direction") != signal):
-        return "جهت تایم‌فریم‌ها هم‌سو نیست؛ ورود مسدود است"
-    timeframe_signals = timeframe.get("signals")
-    fifteen_mature = timeframe.get("15m_confirmation_ready") is True
-    if (not isinstance(timeframe_signals, dict)
-            or not fifteen_mature
-            or timeframe_signals.get("5") != signal
-            or timeframe_signals.get("15") != signal):
-        return "تأیید جهت‌دار دو کندل بستهٔ ۱۵ دقیقه‌ای هنوز کامل نیست؛ ورود مسدود است"
-    if (timeframe.get("entry_trigger") is not True
-            or timeframe.get("entry_trigger_direction") != signal):
-        return "روند ۵ و ۱۵ دقیقه تأیید شده، اما ماشهٔ ورود یک‌دقیقه‌ای هنوز فعال نیست"
-    if timeframe_signals.get("1") not in ("BULLISH", "BEARISH", "NEUTRAL"):
-        return "وضعیت دادهٔ یک‌دقیقه‌ای معتبر نیست؛ ورود مسدود است"
-    risk_ranges = timeframe.get("risk_range_by_timeframe")
-    try:
-        _positive(risk_ranges.get("5") if isinstance(risk_ranges, dict) else None,
-                  "5m recent true range")
-    except (TypeError, ValueError, OverflowError):
-        return "دامنهٔ نوسان دو کندل اخیر پنج‌دقیقه‌ای برای حد ضرر معتبر نیست؛ ورود مسدود است"
+        return "داده کافی نیست: حداقل ۲۳ کندل بسته‌شدهٔ یک‌دقیقه‌ای لازم است"
     candle_open_time = technical.get("candle_open_time")
     if (isinstance(candle_open_time, bool) or
             not isinstance(candle_open_time, int) or candle_open_time <= 0):
-        return "زمان بازشدن کندل معتبر نیست؛ ورود مسدود شد"
+        return "زمان بازشدن کندل یک‌دقیقه‌ای معتبر نیست؛ ورود مسدود شد"
     symbol = str(technical.get("symbol", "")).strip().upper()
     if not re.fullmatch(r"[A-Z0-9]+_?USDT", symbol):
         return "نماد معاملاتی نامعتبر است"
     try:
         price = _positive(technical.get("signal_price", technical["price"]),
-                             "closed-candle signal price")
+                          "closed one-minute signal price")
         sma10 = _positive(technical["sma10"], "sma10")
-        sma20 = _positive(technical["sma20"], "sma20")
+        _positive(technical["sma20"], "sma20")
         rsi = float(technical["rsi14"])
-        atr = _positive(technical["atr14"], "atr14")
+        atr = _positive(technical["atr14"], "one-minute atr14")
     except (KeyError, TypeError, ValueError, OverflowError):
-        return "یکی از شاخص‌های قیمت، میانگین، RSI یا ATR نامعتبر است"
+        return "یکی از شاخص‌های قیمت، میانگین، RSI یا ATR یک‌دقیقه‌ای نامعتبر است"
     if not math.isfinite(rsi) or not 0 <= rsi <= 100:
         return "مقدار RSI نامعتبر است"
     volatility = atr / price * 100.0
     if not math.isfinite(volatility) or volatility > 2.0:
-        return "نوسان بیش از حد مجاز ۲٪ است"
+        return "نوسان یک‌دقیقه‌ای بیش از حد مجاز ۲٪ است"
     if signal == "BULLISH":
         if not price > sma10:
             return "ورود خرید رد شد: بسته‌شدن کندل یک‌دقیقه‌ای باید بالاتر از SMA10 باشد"
         if not 50 < rsi < 70:
-            return "ورود خرید رد شد: RSI باید بیشتر از ۵۰ و کمتر از ۷۰ باشد"
+            return "ورود خرید رد شد: RSI یک‌دقیقه‌ای باید بیشتر از ۵۰ و کمتر از ۷۰ باشد"
     else:
         if not price < sma10:
             return "ورود فروش رد شد: بسته‌شدن کندل یک‌دقیقه‌ای باید پایین‌تر از SMA10 باشد"
         if not 30 < rsi < 50:
-            return "ورود فروش رد شد: RSI باید بیشتر از ۳۰ و کمتر از ۵۰ باشد"
-    return "شرایط سیگنال تأیید شده؛ ورود آزمایشی مجاز است"
+            return "ورود فروش رد شد: RSI یک‌دقیقه‌ای باید بیشتر از ۳۰ و کمتر از ۵۰ باشد"
+    return "شرایط سیگنال یک‌دقیقه‌ای تأیید شده؛ ورود آزمایشی مجاز است"
 
 
 class PaperTradingEngine:
@@ -1160,8 +1087,18 @@ class PaperTradingEngine:
                         "halted": self.halted, "halt_reason": self.halt_reason}
             entry = choice["price"] * (1 + self.slippage_rate if choice["side"] == "BULLISH"
                                        else 1 - self.slippage_rate)
-            stop_distance = 1.5 * choice["risk_range"]
-            risk_cash = self.cash * self.risk_percent / 100.0
+            stop_distance = PAPER_STOP_ATR_MULTIPLIER * choice["risk_range"]
+            # Never size a new position against the full nominal risk budget
+            # when only a smaller loss allowance remains before a hard lock.
+            # Keep 25% of that remaining headroom as a buffer for execution,
+            # fee, and mark-to-market estimation differences.
+            remaining_loss_headroom = max(
+                0.0, self.equity - max(cumulative_floor, self.daily_loss_floor)
+            )
+            risk_cash = min(
+                self.cash * self.risk_percent / 100.0,
+                remaining_loss_headroom * 0.75,
+            )
             # Size for the full estimated stop loss, including entry/exit
             # slippage and both-side fees, rather than price distance alone.
             stop_fill = (entry - stop_distance) * (1 - self.slippage_rate) if choice["side"] == "BULLISH" else (entry + stop_distance) * (1 + self.slippage_rate)
@@ -1183,7 +1120,8 @@ class PaperTradingEngine:
                 notional = quantity * entry
             if quantity > 0 and notional > 0 and notional / leverage <= self.cash:
                 stop = entry - stop_distance if choice["side"] == "BULLISH" else entry + stop_distance
-                target = entry + 3 * choice["risk_range"] if choice["side"] == "BULLISH" else entry - 3 * choice["risk_range"]
+                target_distance = PAPER_TARGET_ATR_MULTIPLIER * choice["risk_range"]
+                target = entry + target_distance if choice["side"] == "BULLISH" else entry - target_distance
                 fee = notional * self.fee_rate
                 if fee < self.cash and notional / leverage <= self.cash - fee:
                     self.cash -= fee
