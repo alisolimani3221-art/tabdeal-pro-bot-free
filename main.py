@@ -3546,9 +3546,12 @@ class FuturesAnalyzerApp(App):
                     try:
                         if self.auto_stop_event.is_set():
                             return
-                        # Recover DATA_GAP only after fresh continuous candles produce candidates.
+                        # Recover DATA_GAP only after the selected market has
+                        # rebuilt the full contiguous 1m/5m/15m history window.
                         if engine.halted and engine.halt_reason == "DATA_GAP":
-                            if engine.position is not None or not builder.is_ready:
+                            selected_history = coordinator.status(now=now).get(symbol, {})
+                            if (engine.position is not None
+                                    or selected_history.get("market_history_ready") is not True):
                                 if scan_stop.wait(0.25):
                                     return
                                 continue
