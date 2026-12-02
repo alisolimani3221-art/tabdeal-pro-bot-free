@@ -218,7 +218,7 @@ def rank_signal(technical):
             or timeframe.get("required_minutes") != list(TRADE_TIMEFRAMES_MINUTES)):
         return None
     timeframe_counts = timeframe.get("closed_candles")
-    minimum_counts = {"1": 23, "5": 3, "15": 2}
+    minimum_counts = {"1": 23, "5": 3, "15": 0}
     if (not isinstance(timeframe_counts, dict)
             or any(type(timeframe_counts.get(key)) is not int
                    or timeframe_counts.get(key) < minimum
@@ -227,12 +227,16 @@ def rank_signal(technical):
     timeframe_signals = timeframe.get("signals")
     fifteen_mature = timeframe.get("15m_confirmation_ready") is True
     if (not isinstance(timeframe_signals, dict)
-            or not fifteen_mature
             or timeframe_signals.get("5") != signal
-            or timeframe_signals.get("15") != signal
             or timeframe.get("entry_trigger") is not True
             or timeframe.get("entry_trigger_direction") != signal
             or timeframe_signals.get("1") not in ("BULLISH", "BEARISH", "NEUTRAL")):
+        return None
+    # A mature 15m trend is a safety veto only when it clearly opposes 5m.
+    # Immature or neutral 15m data must not impose an extra warm-up delay.
+    if (fifteen_mature
+            and timeframe_signals.get("15") in ("BULLISH", "BEARISH")
+            and timeframe_signals.get("15") != signal):
         return None
     candle_open_time = technical.get("candle_open_time")
     if (isinstance(candle_open_time, bool) or
@@ -288,19 +292,22 @@ def diagnose_signal(technical):
     if signal == "NEUTRAL":
         timeframe = technical.get("timeframe_analysis")
         if not isinstance(timeframe, dict) or timeframe.get("ready") is not True:
-            return "تاریخچهٔ کامل ۱، ۵ و ۱۵ دقیقه آماده نیست؛ ورود مسدود است"
+            return "در انتظار حداقل ۲۳ کندل یک‌دقیقه‌ای و ۳ کندل پنج‌دقیقه‌ای معتبر هستیم"
         timeframe_counts = timeframe.get("closed_candles")
+        timeframe_signals = timeframe.get("signals")
         fifteen_count = (
-            timeframe_counts.get("15") if isinstance(timeframe_counts, dict) else None
+            timeframe_counts.get("15") if isinstance(timeframe_counts, dict) else 0
         )
-        if type(fifteen_count) is not int or fifteen_count < 2:
-            return "در انتظار دو کندل بستهٔ ۱۵ دقیقه‌ای برای تأیید جهت روند؛ ورود مسدود است"
+        if (type(fifteen_count) is int and fifteen_count >= 2
+                and isinstance(timeframe_signals, dict)
+                and timeframe_signals.get("15") in ("BULLISH", "BEARISH")
+                and timeframe_signals.get("5") in ("BULLISH", "BEARISH")
+                and timeframe_signals.get("15") != timeframe_signals.get("5")):
+            return "روند ۱۵ دقیقه با روند ۵ دقیقه مخالف است؛ ورود برای حفظ ایمنی مسدود است"
         if timeframe.get("agreement") is not True:
-            return "جهت روند ۵ و ۱۵ دقیقه هم‌سو نیست؛ ورود مسدود است"
+            return "جهت روند پنج‌دقیقه‌ای هنوز مشخص یا معتبر نیست؛ ورود مسدود است"
         if timeframe.get("entry_trigger") is not True:
-            if timeframe.get("15m_confirmation_ready") is True:
-                return "روند ۵ و ۱۵ دقیقه هم‌جهت است؛ منتظر ماشهٔ ورود یک‌دقیقه‌ای هستیم"
-            return "جهت ۵ دقیقه مشخص است؛ تأیید ۱۵ دقیقه هنوز در حال تکمیل است و منتظر ماشهٔ ورود یک‌دقیقه‌ای هستیم"
+            return "روند پنج‌دقیقه‌ای مشخص است؛ منتظر ماشهٔ ورود یک‌دقیقه‌ای هستیم"
         return "سیگنال خنثی است؛ شرایط ورود هنوز کامل نیست"
     if signal not in ("BULLISH", "BEARISH"):
         return "جهت سیگنال قابل‌شناسایی نیست"
@@ -316,21 +323,23 @@ def diagnose_signal(technical):
     if (not isinstance(timeframe_counts, dict)
             or any(type(timeframe_counts.get(key)) is not int
                    or timeframe_counts.get(key) < minimum
-                   for key, minimum in {"1": 23, "5": 3, "15": 2}.items())):
-        return "حداقل کندل بستهٔ لازم: یک‌دقیقه ۲۳، پنج‌دقیقه ۳ و پانزده‌دقیقه ۲؛ ورود مسدود است"
+                   for key, minimum in {"1": 23, "5": 3, "15": 0}.items())):
+        return "حداقل دادهٔ لازم: ۲۳ کندل یک‌دقیقه‌ای و ۳ کندل پنج‌دقیقه‌ای؛ ورود مسدود است"
     if (timeframe.get("agreement") is not True
             or timeframe.get("direction") != signal):
-        return "جهت تایم‌فریم‌ها هم‌سو نیست؛ ورود مسدود است"
+        return "جهت روند پنج‌دقیقه‌ای معتبر نیست؛ ورود مسدود است"
     timeframe_signals = timeframe.get("signals")
     fifteen_mature = timeframe.get("15m_confirmation_ready") is True
     if (not isinstance(timeframe_signals, dict)
-            or not fifteen_mature
-            or timeframe_signals.get("5") != signal
-            or timeframe_signals.get("15") != signal):
-        return "تأیید جهت‌دار دو کندل بستهٔ ۱۵ دقیقه‌ای هنوز کامل نیست؛ ورود مسدود است"
+            or timeframe_signals.get("5") != signal):
+        return "جهت پنج‌دقیقه‌ای با سیگنال ورود هم‌خوان نیست؛ ورود مسدود است"
+    if (fifteen_mature
+            and timeframe_signals.get("15") in ("BULLISH", "BEARISH")
+            and timeframe_signals.get("15") != signal):
+        return "روند پانزده‌دقیقه‌ای به‌طور معتبر مخالف است؛ ورود مسدود است"
     if (timeframe.get("entry_trigger") is not True
             or timeframe.get("entry_trigger_direction") != signal):
-        return "روند ۵ و ۱۵ دقیقه تأیید شده، اما ماشهٔ ورود یک‌دقیقه‌ای هنوز فعال نیست"
+        return "روند پنج‌دقیقه‌ای تأیید شده، اما ماشهٔ ورود یک‌دقیقه‌ای هنوز فعال نیست"
     if timeframe_signals.get("1") not in ("BULLISH", "BEARISH", "NEUTRAL"):
         return "وضعیت دادهٔ یک‌دقیقه‌ای معتبر نیست؛ ورود مسدود است"
     risk_ranges = timeframe.get("risk_range_by_timeframe")
