@@ -148,23 +148,16 @@ def _engine_health(app, worker_alive):
         if isinstance(per_symbol, dict) else None
     )
     if isinstance(selected_status, dict):
-        result["multi_timeframe_ready"] = bool(
-            selected_status.get("multi_timeframe_ready")
-        )
-        result["multi_timeframe_agreement"] = bool(
-            selected_status.get("multi_timeframe_agreement")
-        )
-        counts = selected_status.get("timeframe_closed_candles")
-        if isinstance(counts, dict):
-            result["timeframe_history_progress"] = " | ".join(
-                "{}m: {}/{}".format(
-                    minutes,
-                    counts.get(str(minutes), 0)
-                    if type(counts.get(str(minutes), 0)) is int else 0,
-                    MIN_CLOSED_CANDLES_BY_TIMEFRAME[str(minutes)],
+        # The current paper strategy is strictly one-minute-only. Report the
+        # active candle builder's contiguous closed-bar count, not legacy
+        # multi-timeframe counts that remain zero until an analysis snapshot exists.
+        builder_status = selected_status.get("builder")
+        if isinstance(builder_status, dict):
+            one_minute_count = builder_status.get("closed_candles")
+            if type(one_minute_count) is int and one_minute_count >= 0:
+                result["timeframe_history_progress"] = "1m: {}/23".format(
+                    min(one_minute_count, 23)
                 )
-                for minutes in TRADE_TIMEFRAMES_MINUTES
-            )
     result["health_state"] = state
     result["thread_alive"] = bool(worker_alive)
     return result
@@ -372,9 +365,8 @@ def build_engine_health_report_lines(app):
             )
         ),
         "بازه هر کندل (ثانیه): " + value("candle_interval_seconds", "60"),
-        "تاریخچه سه تایم‌فریم آماده: " + value("multi_timeframe_ready", "false"),
-        "هم‌جهتی روند ۵/۱۵ دقیقه: " + value("multi_timeframe_agreement", "false"),
-        "پیشرفت تاریخچه ۱/۵/۱۵ دقیقه: " + value("timeframe_history_progress", "در انتظار داده"),
+        "پیشرفت کندل‌های یک‌دقیقه‌ای: " + value("timeframe_history_progress", "در انتظار داده"),
+        "شرط آماده‌سازی ورود: فقط ۲۳ کندل بسته‌شدهٔ پیوستهٔ یک‌دقیقه‌ای؛ بدون تأیید ۵/۱۵ دقیقه",
         "آماده‌بودن کندل‌ساز: " + value("builder_ready", "false"),
         "عمر آخرین اسکن موتور (ثانیه): " + (
             age("last_scan_age_seconds")
