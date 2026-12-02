@@ -5,6 +5,7 @@ from paper_gap_policy import (
     effective_position_risk_gap,
     position_recovery_requires_flatten,
     reconnect_age_requires_flatten,
+    paper_halt_requires_worker_stop,
 )
 
 
@@ -74,6 +75,29 @@ class PaperGapPolicyTests(unittest.TestCase):
                     reconnect_age_seconds=1,
                     risk_gap_detected=False,
                 )
+
+
+    def test_data_gap_halt_keeps_stream_alive_for_history_rebuild(self):
+        self.assertFalse(paper_halt_requires_worker_stop(
+            halted=True, halt_reason="DATA_GAP"
+        ))
+
+    def test_terminal_or_unknown_halts_stop_worker_fail_closed(self):
+        for reason in (
+            "EMERGENCY_STOP", "DAILY_MAX_LOSS", "MAX_LOSS",
+            "UNKNOWN", None, "",
+        ):
+            with self.subTest(reason=reason):
+                self.assertTrue(paper_halt_requires_worker_stop(
+                    halted=True, halt_reason=reason
+                ))
+        self.assertTrue(paper_halt_requires_worker_stop(
+            halted="true", halt_reason="DATA_GAP"
+        ))
+        self.assertFalse(paper_halt_requires_worker_stop(
+            halted=False, halt_reason=None
+        ))
+
 
 
 if __name__ == "__main__":
