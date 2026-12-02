@@ -49,6 +49,16 @@ class CandleProcessLifecycleTests(unittest.TestCase):
             self.assertEqual(count_closed_candles(path, "BTC_USDT"), 30)
             self.assertEqual(record_closed_candles(path, "BTC_USDT", original), 30)
 
+            # A same-process builder may remain allocated after a confirmed gap,
+            # but its active deque is empty. A subsequent start must be able to
+            # recover the durable archive instead of treating that object as proof
+            # that there is no persisted history.
+            recovered = load_latest_contiguous_candles(
+                path, "BTC_USDT", now_ms=140 * 60_000, limit=2000
+            )
+            replacement = TradeCandleBuilder("BTC_USDT", max_candles=2000)
+            self.assertEqual(replacement.restore_closed_candles(recovered), 30)
+
     def test_restart_without_new_closed_rows_keeps_archive_count(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "closed-candles.sqlite3")
