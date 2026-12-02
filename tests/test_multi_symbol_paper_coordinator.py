@@ -234,7 +234,7 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         coordinator.on_trade(self.trade("BTC_USDT"), received_at=20)
         self.assertFalse(coordinator.status(now=10)["BTC_USDT"]["snapshot_fresh"])
 
-    def test_status_uses_one_minute_readiness_without_higher_timeframe_gate(self):
+    def test_status_keeps_entry_blocked_until_higher_timeframe_history_is_ready(self):
         coordinator = self.make_coordinator()
         state = coordinator.states["BTC_USDT"]
         state["last_trade_monotonic"] = 10
@@ -249,7 +249,8 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         status = coordinator.status(now=11)["BTC_USDT"]
         self.assertFalse(status["multi_timeframe_ready"])
         self.assertFalse(status["multi_timeframe_agreement"])
-        self.assertTrue(status["entry_ready"])
+        self.assertFalse(status["entry_ready"])
+        self.assertFalse(status["market_history_ready"])
         self.assertEqual(status["timeframe_closed_candles"]["15"], 0)
 
     def test_reconcile_tick_rejects_malformed_events_before_engine_mutation(self):
