@@ -226,7 +226,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("معاملات معتبر همه نمادها: 9", rendered)
         self.assertIn("معاملات معتبر نماد انتخابی: 0", rendered)
         self.assertIn("پیشرفت کندل‌های ۱/۵/۱۵ دقیقه نماد انتخابی: 1m: 23/23 | 5m: 0/3 | 15m: 0/2", rendered)
-        self.assertIn("پیشرفت کندل به تفکیک نماد: BNB_USDT=20/23 | BTC_USDT=23/23", rendered)
+        self.assertIn("پیشرفت چندبازه‌ای به تفکیک نماد: BNB_USDT 1m=20/23 5m=0/3 15m=0/2 | BTC_USDT 1m=23/23 5m=0/3 15m=0/2", rendered)
         self.assertIn("نمادهای تحت پایش موتور: BTC_USDT، BNB_USDT", rendered)
         self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
         self.assertIn("آخرین خطای جریان: ندارد", rendered)
