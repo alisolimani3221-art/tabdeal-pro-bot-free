@@ -165,6 +165,9 @@ class ReadOnlyMarketDataWorker:
         if not is_trade_timestamp_fresh(parsed.get("timestamp_ms"), now_ms=now_ms):
             return {"accepted": False, "reason": "stale_trade"}
         with self._lock:
+            previous_latest_closed = (
+                self.builder.closed[-1][0] if self.builder.closed else None
+            )
             result = self.builder.add_trade(parsed)
             if not result.get("accepted"):
                 return result
@@ -172,17 +175,32 @@ class ReadOnlyMarketDataWorker:
                 valid_market_trades=self._health["valid_market_trades"] + 1,
                 last_trade_timestamp_ms=parsed["timestamp_ms"],
             )
-            # The one-symbol subscription provides a conservative event-time
-            # watermark. A 30-second grace period avoids finalizing on a delayed tick.
+            # add_trade() closes the previous candle when the next minute's
+            # first trade arrives. That rollover is the normal close path;
+            # finalize_due() below applies to the NEW forming candle and will
+            # usually return watermark_not_due. Persist whenever either path
+            # advanced the latest closed candle, not only when finalize_due()
+            # itself performed the close.
             finalized = self.builder.finalize_due(
                 parsed["timestamp_ms"], grace_ms=30_000
             )
-            if finalized.get("finalized"):
+            latest_closed = (
+                self.builder.closed[-1][0] if self.builder.closed else None
+            )
+            candle_closed = (
+                latest_closed is not None
+                and latest_closed != previous_latest_closed
+            )
+            if candle_closed:
                 self._persist_closed_candles()
             closed_count = len(self.builder.closed)
             ready = bool(self.builder.is_ready)
-        self._publish_builder_diagnostics(finalized.get("reason"))
-        return {"accepted": True, "builder": result, "finalized": finalized}
+        finalize_reason = finalized.get("reason")
+        if candle_closed and not finalized.get("finalized"):
+            finalize_reason = "closed_on_bucket_rollover"
+        self._publish_builder_diagnostics(finalize_reason)
+        return {"accepted": True, "builder": result, "finalized": finalized,
+                "candle_closed": candle_closed}
 
     def flush_closed_candles(self):
         """Persist a consistent closed-candle snapshot for lifecycle callbacks."""
