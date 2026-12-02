@@ -2616,16 +2616,26 @@ class FuturesAnalyzerApp(App):
         # Android 12+ restricts starting foreground services from background.
         keepalive_started = self._start_background_market_service()
         retained_count = min(builder.status()["closed_candles"], 23)
-        if retained_count >= 23:
-            warmup_text = "تاریخچه معتبر: ۲۳ از ۲۳؛ تحلیل و ورود آزمایشی پس از تأیید اتصال مجاز است."
-        elif retained_count >= 5:
-            warmup_text = (
-                "پایش اولیه فعال: {} از ۲۳ کندل بسته‌شده؛ تحلیل نهایی و ورود هنوز قفل است."
-            ).format(retained_count)
+        selected_history = coordinator.status().get(symbol, {})
+        timeframe_counts = selected_history.get("timeframe_closed_candles", {})
+        five_count = min(int(timeframe_counts.get("5", 0) or 0), 3)
+        fifteen_count = min(int(timeframe_counts.get("15", 0) or 0), 2)
+        if selected_history.get("market_history_ready") is True:
+            if (selected_history.get("multi_timeframe_agreement") is True
+                    and selected_history.get("one_minute_entry_trigger") is True):
+                warmup_text = (
+                    "تاریخچه ۱/۵/۱۵ دقیقه آماده است؛ جهت ۵m/۱۵m و ماشهٔ ۱m تأیید شده‌اند."
+                )
+            else:
+                warmup_text = (
+                    "تاریخچه آماده است: ۱m {}/۲۳، ۵m {}/۳، ۱۵m {}/۲؛ "
+                    "منتظر هم‌جهتی ۵m/۱۵m و ماشهٔ ورود ۱m هستیم."
+                ).format(retained_count, five_count, fifteen_count)
         else:
             warmup_text = (
-                "آماده‌سازی پایش: {} از ۵ کندل اولیه؛ هدف تحلیل معتبر ۲۳ کندل بسته‌شده است."
-            ).format(retained_count)
+                "گرم‌سازی چندبازه‌ای: ۱m {}/۲۳، ۵m {}/۳، ۱۵m {}/۲؛ "
+                "تا تکمیل تاریخچه و تأیید جهت، ورود آزمایشی قفل است."
+            ).format(retained_count, five_count, fifteen_count)
         status_text = (
             "در حال اتصال به جریان معاملات " + symbol + ".\n"
             "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ ریسک هر معامله: حداکثر ۰٫۵٪؛ "
@@ -3784,17 +3794,27 @@ class FuturesAnalyzerApp(App):
                 pass
 
     def update_technical_labels(self, technical):
-        """Publish verified closed-candle indicators to the main analysis panel."""
+        """Publish the 1m trigger and 5m/15m directional context."""
         self.latest_technical_analysis = dict(technical)
         signal = technical.get("signal", "NEUTRAL")
         labels = {"BULLISH": "صعودی", "BEARISH": "نزولی", "NEUTRAL": "خنثی"}
+        timeframe = technical.get("timeframe_analysis")
+        signals = timeframe.get("signals", {}) if isinstance(timeframe, dict) else {}
+        five_signal = signals.get("5", "NEUTRAL") if isinstance(signals, dict) else "NEUTRAL"
+        fifteen_signal = signals.get("15", "NEUTRAL") if isinstance(signals, dict) else "NEUTRAL"
         if getattr(self, "analysis_signal", None) is not None:
-            self.analysis_signal.text = fa("سیگنال کندل بسته‌شده: " + labels.get(signal, "خنثی"))
+            self.analysis_signal.text = fa(
+                "ورود: " + labels.get(signal, "خنثی")
+                + " | ساختار ۵m: " + labels.get(five_signal, "خنثی")
+                + " | ساختار ۱۵m: " + labels.get(fifteen_signal, "خنثی")
+            )
         if getattr(self, "analysis_metrics", None) is not None:
+            ranges = timeframe.get("risk_range_by_timeframe", {}) if isinstance(timeframe, dict) else {}
+            five_range = ranges.get("5", 0.0) if isinstance(ranges, dict) else 0.0
             self.analysis_metrics.text = (
-                "SMA10: {:.6g} | SMA20: {:.6g} | RSI14: {:.2f} | ATR14: {:.6g}"
+                "SMA10: {:.6g} | SMA20: {:.6g} | RSI14: {:.2f} | ATR1m: {:.6g} | Range5m: {:.6g}"
             ).format(technical["sma10"], technical["sma20"],
-                     technical["rsi14"], technical["atr14"])
+                     technical["rsi14"], technical["atr14"], float(five_range or 0.0))
 
     def open_paper_trade_history(self):
         """Display persisted paper trades read-only; never changes trading state."""
