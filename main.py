@@ -12,6 +12,7 @@ from android_tls import (mount_tabdeal_tls_compat,
 
 APP_VERSION = "1.67"
 # Release candidate: durable candle recovery and paper-only engine validation.
+# Validation rerun after aligning diagnostic version.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VENDOR_DIR = os.path.join(BASE_DIR, "vendor")
 if os.path.isdir(VENDOR_DIR) and VENDOR_DIR not in sys.path:
