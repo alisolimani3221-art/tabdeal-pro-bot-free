@@ -2,6 +2,7 @@
 
 import time
 
+from paper_trader import summarize_closed_trades
 from multi_timeframe import (
     MIN_CLOSED_CANDLES_BY_TIMEFRAME,
     TRADE_TIMEFRAMES_MINUTES,
@@ -32,6 +33,7 @@ HEALTH_KEYS = (
     "candle_count", "builder_ready", "analysis_required_candles",
     "candle_interval_seconds", "durable_candle_count", "reconnect_partial_buckets_discarded",
     "reconnect_history_clear_count", "reconnect_last_reset_reason",
+    "reconnect_last_gap_missing_minutes", "reconnect_last_history_clear_reason",
     "duplicate_sequence_rejections", "older_sequence_rejections",
     "out_of_order_rejections", "last_stream_error",
     "multi_timeframe_ready", "multi_timeframe_agreement",
@@ -347,6 +349,8 @@ def build_engine_health_report_lines(app):
         "حذف کندل ناقص پس از اتصال مجدد: " + value("reconnect_partial_buckets_discarded", "0"),
         "پاک‌سازی تاریخچه کندل: " + value("reconnect_history_clear_count", "0"),
         "آخرین علت بازنشانی کندل: " + value("reconnect_last_reset_reason"),
+        "دقایق ازدست‌رفته در آخرین شکاف موتور اصلی: " + value("reconnect_last_gap_missing_minutes", "ثبت‌نشده"),
+        "علت واقعی آخرین پاک‌سازی موتور اصلی: " + value("reconnect_last_history_clear_reason", "ثبت‌نشده"),
         "رد به‌علت sequence تکراری: " + value("duplicate_sequence_rejections", "0"),
         "رد به‌علت sequence قدیمی: " + value("older_sequence_rejections", "0"),
         "رد به‌علت ترتیب زمانی: " + value("out_of_order_rejections", "0"),
@@ -409,6 +413,42 @@ def build_engine_health_report_lines(app):
         "آخرین علت نهایی‌سازی کندل: " + str(data["last_finalize_reason"] or "ثبت نشده"),
         "آخرین خطای کارگر فقط داده: " + (data["last_error"] or "ندارد"),
     ])
+
+    # Read-only exit audit of recent paper trades; this does not mutate engine state.
+    engine = getattr(app, "auto_engine", None)
+    closed_trades = getattr(engine, "closed_trades", None)
+    if isinstance(closed_trades, list) and closed_trades:
+        summary = summarize_closed_trades(closed_trades, limit=20)
+        holding = summary.get("holding_time", {})
+        average_seconds = holding.get("average_seconds")
+        average_text = (
+            "{:.1f} ثانیه".format(average_seconds)
+            if isinstance(average_seconds, (int, float))
+            and not isinstance(average_seconds, bool)
+            else "دادهٔ زمان نگهداری ثبت نشده"
+        )
+        reasons = summary.get("reasons", {})
+        reason_text = "، ".join(
+            "{}={}".format(str(reason)[:32], count)
+            for reason, count in sorted(reasons.items())
+        ) or "ثبت نشده"
+        lines.extend([
+            "ممیزی آخرین معاملات آزمایشی: {} معامله معتبر از {} بررسی‌شده".format(
+                summary.get("valid", 0), summary.get("requested", 0)
+            ),
+            "نتیجه معاملات: برد={} | باخت={} | سربه‌سر={}".format(
+                summary.get("wins", 0), summary.get("losses", 0),
+                summary.get("breakeven", 0)
+            ),
+            "سود/زیان خالص معاملات بررسی‌شده (USDT): {:+.8f}".format(
+                summary.get("net_pnl", 0.0)
+            ),
+            "میانگین زمان نگهداری معامله: " + average_text,
+            "علت‌های ثبت‌شده خروج: " + reason_text,
+            "کارمزد مجموع معاملات بررسی‌شده (USDT): {:.8f}".format(
+                summary.get("fees_total", 0.0)
+            ),
+        ])
     return lines
 
 
