@@ -189,6 +189,8 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "reconnect_partial_buckets_discarded": 2,
                 "reconnect_history_clear_count": 1,
                 "reconnect_last_reset_reason": "history_cleared_after_partial_bucket",
+                "reconnect_last_gap_missing_minutes": 4,
+                "reconnect_last_history_clear_reason": "confirmed_reconnect_gap",
                 "duplicate_sequence_rejections": 4,
                 "older_sequence_rejections": 5,
                 "out_of_order_rejections": 6,
@@ -208,6 +210,8 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("حذف کندل ناقص پس از اتصال مجدد: 2", rendered)
         self.assertIn("پاک‌سازی تاریخچه کندل: 1", rendered)
         self.assertIn("آخرین علت بازنشانی کندل: history_cleared_after_partial_bucket", rendered)
+        self.assertIn("دقایق ازدست‌رفته در آخرین شکاف موتور اصلی: 4", rendered)
+        self.assertIn("علت واقعی آخرین پاک‌سازی موتور اصلی: confirmed_reconnect_gap", rendered)
         self.assertIn("رد به‌علت sequence تکراری: 4", rendered)
         self.assertIn("رد به‌علت sequence قدیمی: 5", rendered)
         self.assertIn("رد به‌علت ترتیب زمانی: 6", rendered)
@@ -215,6 +219,23 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("معاملات معتبر همه نمادها: 9", rendered)
         self.assertIn("معاملات معتبر نماد انتخابی: 0", rendered)
         self.assertIn("آخرین خطای جریان: ندارد", rendered)
+
+    def test_engine_report_includes_read_only_trade_exit_audit(self):
+        from ai_diagnostics import build_engine_health_report_lines
+        engine = SimpleNamespace(closed_trades=[
+            {"net_pnl": -0.02, "reason": "STOP_LOSS", "side": "BULLISH",
+             "duration_seconds": 18.0, "fees_entry": 0.001, "fees_exit": 0.001},
+            {"net_pnl": 0.03, "reason": "TAKE_PROFIT", "side": "BEARISH",
+             "duration_seconds": 72.0, "fees_entry": 0.001, "fees_exit": 0.001},
+        ])
+        rendered = "\\n".join(build_engine_health_report_lines(
+            SimpleNamespace(auto_engine=engine)
+        ))
+        self.assertIn("ممیزی آخرین معاملات آزمایشی: 2 معامله معتبر از 2 بررسی‌شده", rendered)
+        self.assertIn("نتیجه معاملات: برد=1 | باخت=1 | سربه‌سر=0", rendered)
+        self.assertIn("میانگین زمان نگهداری معامله: 45.0 ثانیه", rendered)
+        self.assertIn("STOP_LOSS=1", rendered)
+        self.assertIn("TAKE_PROFIT=1", rendered)
 
     def test_connected_selected_trades_replace_stale_startup_phase(self):
         import time
