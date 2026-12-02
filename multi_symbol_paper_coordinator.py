@@ -143,8 +143,8 @@ class MultiSymbolPaperCoordinator:
                 closed = state["builder"].closed
                 if not closed:
                     raise ValueError("no closed candles available for technical snapshot")
-                # One-minute-only strategy: refresh analysis once per newly
-                # closed one-minute candle, and update the live mark per trade.
+                # Refresh the 1m/5m/15m analysis once per newly closed
+                # one-minute candle, and update the live mark per trade.
                 last_closed_open = int(closed[-1][0])
                 signature = last_closed_open
                 if (state["latest_technical"] is not None
