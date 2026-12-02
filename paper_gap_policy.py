@@ -59,3 +59,13 @@ def paper_halt_requires_worker_stop(*, halted, halt_reason):
     if not halted:
         return False
     return halt_reason != "DATA_GAP"
+
+
+def paper_halt_should_preserve_existing_lock(*, halted, halt_reason, has_position):
+    """Preserve durable operator/risk halts instead of relabeling them as exceptions."""
+    if type(halted) is not bool or type(has_position) is not bool:
+        return False
+    return bool(
+        halted and not has_position
+        and halt_reason in ("MAX_LOSS", "DAILY_MAX_LOSS", "EMERGENCY_STOP")
+    )
