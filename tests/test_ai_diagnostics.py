@@ -346,7 +346,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
             },
         )
         rendered = "\\n".join(build_engine_health_report_lines(app))
-        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای: 1m: 6/23", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 6/23", rendered)
         self.assertIn("بدون تأیید ۵/۱۵ دقیقه", rendered)
         self.assertNotIn("5m:", rendered)
         self.assertNotIn("15m:", rendered)
