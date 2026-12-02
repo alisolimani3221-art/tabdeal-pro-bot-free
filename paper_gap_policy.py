@@ -45,3 +45,17 @@ def effective_position_risk_gap(update, *, persisted_position_recovery=False,
     if type(risk_gap) is not bool:
         return True
     return risk_gap or persisted_position_recovery or reconnect_force_close
+
+
+def paper_halt_requires_worker_stop(*, halted, halt_reason):
+    """Stop the stream only for terminal halts; DATA_GAP needs fresh bars to recover.
+
+    A recoverable DATA_GAP closes any open paper position, but the public
+    market-data worker must keep collecting fresh trades so the 23-candle
+    continuity gate can be rebuilt. Unknown or malformed halt states fail closed.
+    """
+    if type(halted) is not bool:
+        return True
+    if not halted:
+        return False
+    return halt_reason != "DATA_GAP"
