@@ -79,7 +79,7 @@ from multi_symbol_stream import (
 from multi_symbol_paper_coordinator import MultiSymbolPaperCoordinator
 from paper_gap_policy import (
     position_recovery_requires_flatten, effective_position_risk_gap,
-    paper_halt_requires_worker_stop,
+    paper_halt_requires_worker_stop, paper_halt_should_preserve_existing_lock,
 )
 
 # Resolve the bundled font from both the app directory and Kivy resources.
@@ -3595,9 +3595,23 @@ class FuturesAnalyzerApp(App):
                             lambda dt, value=message_text: self.update_auto_status(value), 0
                         )
                     except Exception as scan_exc:
+                        # A failed DATA_GAP re-arm may have deliberately promoted
+                        # the halt to MAX_LOSS or DAILY_MAX_LOSS. Preserve that
+                        # durable risk reason; do not overwrite it with EMERGENCY_STOP.
+                        preserve_lock = paper_halt_should_preserve_existing_lock(
+                            halted=engine.halted,
+                            halt_reason=engine.halt_reason,
+                            has_position=engine.position is not None,
+                        )
+                        preserved_reason = engine.halt_reason if preserve_lock else None
                         try:
-                            engine.emergency_close("periodic scan failure: {}".format(type(scan_exc).__name__))
-                            self._persist_paper_engine_state(engine)
+                            if preserve_lock:
+                                self._persist_paper_engine_state(engine)
+                            else:
+                                engine.emergency_close(
+                                    "periodic scan failure: {}".format(type(scan_exc).__name__)
+                                )
+                                self._persist_paper_engine_state(engine)
                         except Exception:
                             pass
                         self.auto_stop_event.set()
@@ -3605,10 +3619,19 @@ class FuturesAnalyzerApp(App):
                             app.close()
                         except Exception:
                             pass
+                        if preserved_reason == "MAX_LOSS":
+                            stop_message = "قفل سقف زیان تجمعی فعال است؛ قفل حفظ شد و موتور متوقف ماند."
+                        elif preserved_reason == "DAILY_MAX_LOSS":
+                            stop_message = "قفل سقف زیان روزانه فعال است؛ قفل حفظ شد و موتور متوقف ماند."
+                        elif preserved_reason == "EMERGENCY_STOP":
+                            stop_message = "توقف اضطراری قبلی حفظ شد؛ موتور متوقف ماند."
+                        else:
+                            stop_message = (
+                                "خطای بررسی دوره‌ای؛ موتور برای ایمنی متوقف شد: "
+                                + type(scan_exc).__name__
+                            )
                         Clock.schedule_once(
-                            lambda dt, value=type(scan_exc).__name__: self.update_auto_status(
-                                "خطای بررسی دوره‌ای؛ موتور برای ایمنی متوقف شد: " + value
-                            ), 0
+                            lambda dt, value=stop_message: self.update_auto_status(value), 0
                         )
                         return
 
