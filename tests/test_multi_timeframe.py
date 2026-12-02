@@ -165,7 +165,7 @@ class ClosedTimeframeAggregationTests(unittest.TestCase):
         self.assertEqual(status["signals"]["5"], "BULLISH")
         self.assertEqual(status["signals"]["15"], "BULLISH")
 
-    def test_one_closed_fifteen_minute_bar_blocks_entry_until_two_bar_confirmation(self):
+    def test_one_closed_fifteen_minute_bar_does_not_extend_entry_warmup(self):
         rows = minute_rows(24)
         def stub_analyzer(candles, interval_ms=60_000):
             return {"signal": "BULLISH", "price": 100.5,
@@ -176,14 +176,14 @@ class ClosedTimeframeAggregationTests(unittest.TestCase):
         )
         status = result["timeframe_analysis"]
         self.assertTrue(status["ready"])
-        self.assertFalse(status["agreement"])
+        self.assertTrue(status["agreement"])
         self.assertFalse(status["15m_confirmation_ready"])
         self.assertEqual(status["closed_candles"]["1"], 23)
         self.assertEqual(status["closed_candles"]["5"], 4)
         self.assertEqual(status["closed_candles"]["15"], 1)
         self.assertEqual(status["signals"]["5"], "BULLISH")
         self.assertEqual(status["signals"]["15"], "NEUTRAL")
-        self.assertEqual(result["signal"], "NEUTRAL")
+        self.assertEqual(result["signal"], "BULLISH")
 
     def test_two_closed_fifteen_minute_bars_confirm_direction_without_three_bar_wait(self):
         rows = minute_rows(30)
