@@ -150,6 +150,15 @@ def _engine_health(app, worker_alive):
         if isinstance(per_symbol, dict) else None
     )
     if isinstance(selected_status, dict):
+        history_ready = selected_status.get("market_history_ready") is True
+        if (not history_ready and result.get("websocket_connected")
+                and selected_age is not None and selected_age <= 30
+                and state not in ("BLOCKED_BY_SAFETY", "WORKER_STOPPED",
+                                  "CONNECTING_OR_DISCONNECTED")):
+            state = "WARMING_UP"
+            result["worker_phase"] = "collecting_multi_timeframe_history"
+        result["health_state"] = state
+    if isinstance(selected_status, dict):
         builder_status = selected_status.get("builder")
         counts = selected_status.get("timeframe_closed_candles")
         counts = counts if isinstance(counts, dict) else {}
