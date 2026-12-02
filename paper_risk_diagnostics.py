@@ -147,7 +147,7 @@ def build_paper_risk_diagnostic_lines(state, now=None):
             "زیان تجمعی فعلی (USDT): {:.8f}".format(cumulative_loss),
             "وضعیت عددی سقف زیان تجمعی: " + ("ACTIVE" if cumulative_active else "CLEAR"),
             "فاصله ارزش حساب تا مرز توقف تجمعی (USDT): {:.8f}".format(cumulative_headroom),
-            "فاصله ارزش حساب تا مرز توقف روزانه (USDT): ".format() + (
+            "فاصله ارزش حساب تا مرز توقف روزانه (USDT): " + (
                 "{:.8f}".format(daily_headroom) if daily_headroom is not None
                 else "تاریخ مبنای روز جاری نیست"
             ),
