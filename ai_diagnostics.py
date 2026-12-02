@@ -2,6 +2,7 @@
 
 import time
 
+from paper_trader import summarize_closed_trades
 from multi_timeframe import (
     MIN_CLOSED_CANDLES_BY_TIMEFRAME,
     TRADE_TIMEFRAMES_MINUTES,
@@ -420,6 +421,43 @@ def build_engine_health_report_lines(app):
         "آخرین علت نهایی‌سازی کندل: " + str(data["last_finalize_reason"] or "ثبت نشده"),
         "آخرین خطای کارگر فقط داده: " + (data["last_error"] or "ندارد"),
     ])
+
+    # Read-only exit audit: summarize persisted in-memory paper trades without
+    # exposing account credentials or changing engine/risk state.
+    engine = getattr(app, "auto_engine", None)
+    closed_trades = getattr(engine, "closed_trades", None)
+    if isinstance(closed_trades, list) and closed_trades:
+        summary = summarize_closed_trades(closed_trades, limit=20)
+        holding = summary.get("holding_time", {})
+        average_seconds = holding.get("average_seconds")
+        average_text = (
+            "{:.1f} ثانیه".format(average_seconds)
+            if isinstance(average_seconds, (int, float))
+            and not isinstance(average_seconds, bool)
+            else "دادهٔ زمان نگهداری ثبت نشده"
+        )
+        reasons = summary.get("reasons", {})
+        reason_text = "، ".join(
+            "{}={}".format(str(reason)[:32], count)
+            for reason, count in sorted(reasons.items())
+        ) or "ثبت نشده"
+        lines.extend([
+            "ممیزی آخرین معاملات آزمایشی: {} معامله معتبر از {} بررسی‌شده".format(
+                summary.get("valid", 0), summary.get("requested", 0)
+            ),
+            "نتیجه معاملات: برد={} | باخت={} | سربه‌سر={}".format(
+                summary.get("wins", 0), summary.get("losses", 0),
+                summary.get("breakeven", 0)
+            ),
+            "سود/زیان خالص معاملات بررسی‌شده (USDT): {:+.8f}".format(
+                summary.get("net_pnl", 0.0)
+            ),
+            "میانگین زمان نگهداری معامله: " + average_text,
+            "علت‌های ثبت‌شده خروج: " + reason_text,
+            "کارمزد مجموع معاملات بررسی‌شده (USDT): {:.8f}".format(
+                summary.get("fees_total", 0.0)
+            ),
+        ])
     return lines
 
 
