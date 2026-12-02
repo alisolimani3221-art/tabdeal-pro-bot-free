@@ -326,7 +326,7 @@ class MultiSymbolPaperCoordinator:
                 one_minute_closed = builder_status.get("closed_candles", 0)
                 timeframe_counts = {"1": one_minute_closed, "5": 0, "15": 0}
                 try:
-                    latest_market_time = state["builder"].last_timestamp_ms
+                    latest_market_time = getattr(state["builder"], "last_timestamp_ms", None)
                     if type(latest_market_time) is int and latest_market_time > 0:
                         aggregated = aggregate_closed_timeframes(
                             state["builder"].candles_for_analysis(),
@@ -334,7 +334,16 @@ class MultiSymbolPaperCoordinator:
                         )
                         timeframe_counts["5"] = len(aggregated[5])
                         timeframe_counts["15"] = len(aggregated[15])
-                except (TypeError, ValueError, OverflowError):
+                    else:
+                        # Test doubles or legacy builders may expose only the
+                        # latest analyzed timeframe counters.
+                        raw_counts = timeframe.get("closed_candles")
+                        if isinstance(raw_counts, dict):
+                            for key in ("5", "15"):
+                                value = raw_counts.get(key)
+                                if type(value) is int and value >= 0:
+                                    timeframe_counts[key] = value
+                except (AttributeError, TypeError, ValueError, OverflowError):
                     pass
                 snapshot_fresh = bool(
                     snapshot is not None and age is not None
