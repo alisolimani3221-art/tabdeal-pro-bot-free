@@ -2511,8 +2511,11 @@ class FuturesAnalyzerApp(App):
             self.auto_candle_archive_path = candle_archive_path
             restored_candle_count = 0
             candle_cache_note = "هنوز تاریخچه کندل ذخیره‌شده‌ای وجود ندارد."
-            if previous_builder is None or previous_builder.symbol != symbol:
-                # SQLite is the source of truth. JSON is only a legacy import
+            if (previous_builder is None or previous_builder.symbol != symbol
+                    or not builder.closed):
+                # SQLite is the source of truth. Also recover it when a same-process
+                # builder was emptied by a confirmed stream gap: retaining that empty
+                # object must not suppress durable recovery on the next start. JSON is only a legacy import
                 # path: merge any valid old rows first, then always restore the
                 # newest contiguous run from the durable archive. A stale but
                 # readable JSON file must never shadow newer archived candles.
