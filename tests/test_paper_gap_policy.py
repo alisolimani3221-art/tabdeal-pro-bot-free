@@ -6,6 +6,7 @@ from paper_gap_policy import (
     position_recovery_requires_flatten,
     reconnect_age_requires_flatten,
     paper_halt_requires_worker_stop,
+    paper_halt_should_preserve_existing_lock,
 )
 
 
@@ -96,6 +97,26 @@ class PaperGapPolicyTests(unittest.TestCase):
         ))
         self.assertFalse(paper_halt_requires_worker_stop(
             halted=False, halt_reason=None
+        ))
+
+
+
+    def test_existing_terminal_risk_locks_are_not_relabelled_as_emergency_errors(self):
+        for reason in ("MAX_LOSS", "DAILY_MAX_LOSS", "EMERGENCY_STOP"):
+            with self.subTest(reason=reason):
+                self.assertTrue(paper_halt_should_preserve_existing_lock(
+                    halted=True, halt_reason=reason, has_position=False
+                ))
+
+    def test_existing_lock_is_not_preserved_when_position_remains_open(self):
+        self.assertFalse(paper_halt_should_preserve_existing_lock(
+            halted=True, halt_reason="MAX_LOSS", has_position=True
+        ))
+        self.assertFalse(paper_halt_should_preserve_existing_lock(
+            halted=False, halt_reason=None, has_position=False
+        ))
+        self.assertFalse(paper_halt_should_preserve_existing_lock(
+            halted="true", halt_reason="MAX_LOSS", has_position=False
         ))
 
 
