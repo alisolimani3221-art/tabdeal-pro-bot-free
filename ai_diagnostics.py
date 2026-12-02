@@ -37,7 +37,7 @@ HEALTH_KEYS = (
     "duplicate_sequence_rejections", "older_sequence_rejections",
     "out_of_order_rejections", "last_stream_error",
     "multi_timeframe_ready", "multi_timeframe_agreement",
-    "timeframe_history_progress",
+    "timeframe_history_progress", "subscribed_symbols", "candidate_symbols",
 )
 NESTED_KEYS = ("price", "quantity", "qty", "size", "amount", "volume", "time")
 
@@ -151,8 +151,8 @@ def _engine_health(app, worker_alive):
     )
     if isinstance(selected_status, dict):
         # The current paper strategy is strictly one-minute-only. Report the
-        # active candle builder's contiguous closed-bar count, not legacy
-        # multi-timeframe counts that remain zero until an analysis snapshot exists.
+        # selected market's actual contiguous builder count, not legacy
+        # multi-timeframe counters that are not entry gates in this strategy.
         builder_status = selected_status.get("builder")
         if isinstance(builder_status, dict):
             one_minute_count = builder_status.get("closed_candles")
@@ -160,6 +160,15 @@ def _engine_health(app, worker_alive):
                 result["timeframe_history_progress"] = "1m: {}/23".format(
                     min(one_minute_count, 23)
                 )
+    progress = []
+    if isinstance(per_symbol, dict):
+        for market in sorted(per_symbol):
+            status = per_symbol.get(market)
+            builder_status = status.get("builder") if isinstance(status, dict) else None
+            count = builder_status.get("closed_candles") if isinstance(builder_status, dict) else None
+            if type(count) is int and count >= 0:
+                progress.append("{}={}/23".format(market, min(count, 23)))
+    result["per_symbol_candle_progress"] = " | ".join(progress[:5]) if progress else "not recorded"
     result["health_state"] = state
     result["thread_alive"] = bool(worker_alive)
     return result
@@ -369,8 +378,19 @@ def build_engine_health_report_lines(app):
             )
         ),
         "بازه هر کندل (ثانیه): " + value("candle_interval_seconds", "60"),
-        "پیشرفت کندل‌های یک‌دقیقه‌ای: " + value("timeframe_history_progress", "در انتظار داده"),
-        "شرط آماده‌سازی ورود: فقط ۲۳ کندل بسته‌شدهٔ پیوستهٔ یک‌دقیقه‌ای؛ بدون تأیید ۵/۱۵ دقیقه",
+        "پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: " + value("timeframe_history_progress", "در انتظار داده"),
+        "پیشرفت کندل به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
+        "نمادهای تحت پایش موتور: " + (
+            "، ".join(health.get("subscribed_symbols", []))
+            if isinstance(health.get("subscribed_symbols"), list) and health.get("subscribed_symbols")
+            else "ثبت نشده"
+        ),
+        "نمادهای دارای تصویر تحلیلی تازه: " + (
+            "، ".join(health.get("candidate_symbols", []))
+            if isinstance(health.get("candidate_symbols"), list) and health.get("candidate_symbols")
+            else "هنوز ثبت نشده"
+        ),
+        "شرط آماده‌سازی ورود: فقط ۲۳ کندل بسته‌شدهٔ پیوستهٔ یک‌دقیقه‌ای؛ شمارنده‌های ۵/۱۵ دقیقه شرط ورود نیستند",
         "آماده‌بودن کندل‌ساز: " + value("builder_ready", "false"),
         "عمر آخرین اسکن موتور (ثانیه): " + (
             age("last_scan_age_seconds")
