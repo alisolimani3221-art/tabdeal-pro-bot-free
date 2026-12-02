@@ -108,5 +108,49 @@ class CandleArchiveTests(unittest.TestCase):
         self.assertFalse(restored.is_ready)
 
 
+    def test_restart_restores_contiguous_archive_into_warmup(self):
+        for minute in range(100, 152):
+            self.archive.save_closed("BTC_USDT", 60000, self.row(minute))
+
+        restored = TradeCandleBuilder("BTC_USDT", archive=CandleArchive(self.path))
+        self.assertEqual(restored.status()["closed_candles"], 52)
+        self.assertEqual(restored.status()["stored_closed_candles"], 52)
+
+        live = {"symbol": "BTC_USDT", "price": 100, "quantity": 1,
+                "timestamp_ms": 152 * 60000 + 1000}
+        result = restored.add_trade(live)
+        self.assertTrue(result["accepted"])
+        self.assertTrue(restored.is_ready)
+        self.assertEqual(restored.status()["closed_candles"], 52)
+
+    def test_restart_gap_invalidates_restored_warmup(self):
+        for minute in list(range(100, 126)) + list(range(127, 153)):
+            self.archive.save_closed("BTC_USDT", 60000, self.row(minute))
+
+        restored = TradeCandleBuilder("BTC_USDT", archive=CandleArchive(self.path))
+        # Only the newest uninterrupted suffix is eligible for indicators.
+        self.assertEqual(restored.status()["closed_candles"], 26)
+        live = {"symbol": "BTC_USDT", "price": 100, "quantity": 1,
+                "timestamp_ms": 153 * 60000 + 1000}
+        result = restored.add_trade(live)
+        self.assertTrue(result["accepted"])
+        self.assertFalse(result["gap_detected"])
+        self.assertEqual(restored.status()["closed_candles"], 26)
+        self.assertFalse(restored.is_ready)
+
+    def test_restart_gap_after_archive_watermark_clears_restored_warmup(self):
+        for minute in range(100, 152):
+            self.archive.save_closed("BTC_USDT", 60000, self.row(minute))
+
+        restored = TradeCandleBuilder("BTC_USDT", archive=CandleArchive(self.path))
+        live = {"symbol": "BTC_USDT", "price": 100, "quantity": 1,
+                "timestamp_ms": 153 * 60000 + 1000}
+        result = restored.add_trade(live)
+        self.assertTrue(result["accepted"])
+        self.assertTrue(result["gap_detected"])
+        self.assertEqual(restored.status()["closed_candles"], 0)
+        self.assertFalse(restored.is_ready)
+
+
 if __name__ == "__main__":
     unittest.main()
