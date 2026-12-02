@@ -346,6 +346,10 @@ class MultiSymbolPaperCoordinator:
                     and timeframe_counts["15"] >= 1
                 )
                 fifteen_minute_confirmation_ready = timeframe_counts["15"] >= 2
+                market_history_ready = bool(
+                    builder_status.get("ready") is True
+                    and timeframe_ready and fifteen_minute_confirmation_ready
+                )
                 timeframe_agreement = timeframe.get("agreement") is True
                 timeframe_entry_trigger = timeframe.get("entry_trigger") is True
                 one_minute_signal = (
@@ -362,12 +366,12 @@ class MultiSymbolPaperCoordinator:
                     "snapshot_fresh": snapshot_fresh,
                     "multi_timeframe_ready": timeframe_ready,
                     "fifteen_minute_confirmation_ready": fifteen_minute_confirmation_ready,
+                    "market_history_ready": market_history_ready,
                     "multi_timeframe_agreement": timeframe_agreement,
                     "one_minute_entry_trigger": timeframe_entry_trigger,
                     "timeframe_closed_candles": timeframe_counts,
                     "entry_ready": bool(
-                        snapshot_fresh and timeframe_ready
-                        and fifteen_minute_confirmation_ready
+                        snapshot_fresh and market_history_ready
                         and timeframe_agreement and timeframe_entry_trigger
                         and one_minute_ready
                     ),
