@@ -1389,18 +1389,28 @@ class FuturesAnalyzerApp(App):
             signal = technical.get("signal", "NEUTRAL")
             price = float(technical["price"])
             signal_atr = float(technical["atr14"])
-            # Stop/target estimates use the same validated one-minute ATR
-            # as the requested strategy; no 5m/15m data is required.
-            risk_atr = signal_atr if math.isfinite(signal_atr) and signal_atr > 0 else None
+            timeframe = technical.get("timeframe_analysis")
+            risk_ranges = (
+                timeframe.get("risk_range_by_timeframe")
+                if isinstance(timeframe, dict) else None
+            )
+            try:
+                five_minute_range = float(risk_ranges["5"])
+                risk_atr = max(signal_atr, five_minute_range)
+                if (not math.isfinite(risk_atr) or risk_atr <= 0
+                        or not math.isfinite(signal_atr) or signal_atr <= 0):
+                    risk_atr = None
+            except (KeyError, TypeError, ValueError, OverflowError):
+                risk_atr = None
             if signal == "BULLISH":
                 decision = "تمایل صعودی — بررسی فرصت خرید"
-                stop = price - 1.5 * risk_atr if risk_atr is not None else None
-                target = price + 3.0 * risk_atr if risk_atr is not None else None
+                stop = price - 3.0 * risk_atr if risk_atr is not None else None
+                target = price + 6.0 * risk_atr if risk_atr is not None else None
                 decision_color = (0.35, 0.9, 0.55, 1)
             elif signal == "BEARISH":
                 decision = "تمایل نزولی — بررسی فرصت فروش"
-                stop = price + 1.5 * risk_atr if risk_atr is not None else None
-                target = price - 3.0 * risk_atr if risk_atr is not None else None
+                stop = price + 3.0 * risk_atr if risk_atr is not None else None
+                target = price - 6.0 * risk_atr if risk_atr is not None else None
                 decision_color = (1, 0.55, 0.42, 1)
             else:
                 decision = "سیگنال روشن نیست — فعلاً صبر کن"
