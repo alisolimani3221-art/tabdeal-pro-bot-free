@@ -304,7 +304,7 @@ class PaperTraderTests(unittest.TestCase):
                                - engine.closed_trades[-1]["fees_entry"]
                                - engine.closed_trades[-1]["fees_exit"])
 
-    def test_entry_fee_is_not_deducted_twice_from_cash_on_close(self):
+    def test_cash_matches_round_trip_net_pnl_after_close(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
         trigger_price = engine.position["stop"] - 0.1
