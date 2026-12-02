@@ -854,6 +854,26 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNone(engine.halt_reason)
         self.assertEqual(len(engine.closed_trades), 1)
 
+    def test_data_gap_flatten_latches_cumulative_limit_immediately(self):
+        engine = PaperTradingEngine(
+            capital=8, fee_rate=0.0005, slippage_rate=0,
+            max_loss_percent=3.0, daily_loss_percent=1.0,
+        )
+        engine.process_scan([setup()])
+        # Model a previously accumulated loss while keeping today's loss below
+        # its separate floor; the reconnect flatten takes equity below 7.76.
+        engine.cash = 7.70
+        engine.daily_start_equity = 7.0
+        result = engine.halt_for_data_gap("AAA_USDT", 99.5)
+
+        self.assertTrue(result["halted"])
+        self.assertEqual(result["trade"]["reason"], "DATA_GAP")
+        self.assertEqual(result["halt_reason"], "MAX_LOSS")
+        self.assertLessEqual(result["equity"], 8.0 * (1.0 - 3.0 / 100.0))
+        self.assertIsNone(engine.position)
+        with self.assertRaisesRegex(RuntimeError, "only a DATA_GAP halt"):
+            engine.rearm_after_data_gap()
+
     def test_data_gap_rearm_rejects_other_halts_and_open_positions(self):
         engine = PaperTradingEngine(capital=8)
         with self.assertRaises(RuntimeError):
