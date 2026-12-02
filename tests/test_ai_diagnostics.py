@@ -289,7 +289,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
         )
         self.assertNotIn("کندل‌های باقی‌مانده تا تحلیل: 17", rendered)
 
-    def test_engine_report_includes_selected_symbol_timeframe_progress(self):
+    def test_engine_report_uses_contiguous_one_minute_builder_progress_only(self):
         from ai_diagnostics import build_engine_health_report_lines
         worker = Mock()
         worker.is_alive.return_value = True
@@ -298,21 +298,26 @@ class AIDiagnosticContextTests(unittest.TestCase):
             auto_trader_thread=worker,
             auto_health={
                 "websocket_connected": True,
+                "candle_count": 6,
+                "analysis_required_candles": 23,
+                "builder_ready": False,
                 "per_symbol_health": {
                     "BTC_USDT": {
                         "multi_timeframe_ready": False,
                         "multi_timeframe_agreement": False,
                         "timeframe_closed_candles": {
-                            "1": 1439, "5": 288, "15": 12,
+                            "1": 0, "5": 0, "15": 0,
                         },
+                        "builder": {"closed_candles": 6},
                     }
                 },
             },
         )
         rendered = "\\n".join(build_engine_health_report_lines(app))
-        self.assertIn("تاریخچه سه تایم‌فریم آماده: False", rendered)
-        self.assertIn("هم‌جهتی روند ۵/۱۵ دقیقه: False", rendered)
-        self.assertIn("1m: 1439/23 | 5m: 288/3 | 15m: 12/1", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای: 1m: 6/23", rendered)
+        self.assertIn("بدون تأیید ۵/۱۵ دقیقه", rendered)
+        self.assertNotIn("5m:", rendered)
+        self.assertNotIn("15m:", rendered)
 
     def test_dead_worker_is_reported_even_if_socket_flag_is_true(self):
         worker = Mock()
