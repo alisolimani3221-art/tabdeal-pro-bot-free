@@ -8,7 +8,7 @@ import math
 
 MINUTE_MS = 60_000
 TRADE_TIMEFRAMES_MINUTES = (1, 5, 15)
-MIN_CLOSED_CANDLES_BY_TIMEFRAME = {"1": 23, "5": 3, "15": 1}
+MIN_CLOSED_CANDLES_BY_TIMEFRAME = {"1": 23, "5": 3, "15": 0}
 AGGREGATED_TIMEFRAMES_MINUTES = (5, 15)
 
 
@@ -177,22 +177,28 @@ def analyze_multi_timeframe(candles, now_ms, analyzer):
         if math.isfinite(risk_range) and risk_range > 0:
             risk_range_by_timeframe["5"] = risk_range
 
+    # Entry warm-up is anchored to 23 closed 1m candles and three complete
+    # 5m candles. A 15m bar is informative, not a mandatory 30-minute delay.
+    # Once two 15m bars exist, a clear opposite direction blocks entry; a
+    # neutral/immature 15m reading does not veto an otherwise valid 5m trend.
     ready = (
         type(counts.get("1")) is int and counts["1"] >= 23
-        and all(counts.get(str(minutes), 0) >= required_counts[str(minutes)]
-                for minutes in AGGREGATED_TIMEFRAMES_MINUTES)
+        and counts.get("5", 0) >= 3
     )
-    bias_directions = [signals.get("5"), signals.get("15")]
+    five_minute_direction = signals.get("5")
     fifteen_minute_confirmed = counts.get("15", 0) >= 2
-    # Two complete 15m bars establish an early close-to-close direction.
-    # This avoids imposing a 45-minute three-bar warm-up while keeping the
-    # 5m structure stricter and requiring a completed higher-timeframe comparison.
-    bias_agreement = bool(
-        ready and fifteen_minute_confirmed
-        and bias_directions[0] in ("BULLISH", "BEARISH")
-        and bias_directions[1] == bias_directions[0]
+    fifteen_minute_direction = signals.get("15")
+    higher_timeframe_conflict = bool(
+        fifteen_minute_confirmed
+        and fifteen_minute_direction in ("BULLISH", "BEARISH")
+        and five_minute_direction in ("BULLISH", "BEARISH")
+        and fifteen_minute_direction != five_minute_direction
     )
-    bias = bias_directions[0] if bias_agreement else None
+    bias_agreement = bool(
+        ready and five_minute_direction in ("BULLISH", "BEARISH")
+        and not higher_timeframe_conflict
+    )
+    bias = five_minute_direction if bias_agreement else None
 
     # The noisy 1m signal label is deliberately NOT used as the trend filter.
     # Entry timing requires a closed 1m close beyond SMA10 with RSI on the
