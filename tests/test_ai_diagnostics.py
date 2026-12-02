@@ -199,7 +199,14 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "selected_symbol_trade_count": 0,
                 "connected_at": time.monotonic(),
                 "last_stream_error": "",
+                "subscribed_symbols": ["BTC_USDT", "BNB_USDT"],
+                "candidate_symbols": ["BNB_USDT"],
+                "per_symbol_health": {
+                    "BTC_USDT": {"builder": {"closed_candles": 33}},
+                    "BNB_USDT": {"builder": {"closed_candles": 20}},
+                },
             },
+            current_symbol="BTC_USDT",
         )
         lines = build_engine_health_report_lines(app)
         rendered = "\\n".join(lines)
@@ -218,6 +225,10 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("پیام‌های دریافتی: 12", rendered)
         self.assertIn("معاملات معتبر همه نمادها: 9", rendered)
         self.assertIn("معاملات معتبر نماد انتخابی: 0", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23", rendered)
+        self.assertIn("پیشرفت کندل به تفکیک نماد: BNB_USDT=20/23 | BTC_USDT=23/23", rendered)
+        self.assertIn("نمادهای تحت پایش موتور: BTC_USDT، BNB_USDT", rendered)
+        self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
         self.assertIn("آخرین خطای جریان: ندارد", rendered)
 
     def test_engine_report_includes_read_only_trade_exit_audit(self):
