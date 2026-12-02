@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 import threading
 import unittest
 from pathlib import Path
@@ -120,6 +121,46 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(after["builder_history_clear_count"], 1)
             self.assertEqual(after["builder_last_reset_reason"], "explicit_gap_reset")
             self.assertEqual(after["last_finalize_reason"], "test_after_reset")
+
+    def test_persists_candle_closed_by_next_minute_rollover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = str(Path(directory) / "candles.sqlite3")
+            worker = ReadOnlyMarketDataWorker("BTC_USDT", archive)
+            now_ms = int(time.time() * 1000)
+            current_minute = now_ms // 60_000
+
+            def frame(minute, second, price):
+                return json.dumps({"trade": {
+                    "symbol": "BTC_USDT",
+                    "price": str(price),
+                    "quantity": "0.01",
+                    "timestamp": minute * 60_000 + second * 1000,
+                }})
+
+            # The first observed bucket is partial and must be discarded.
+            first = worker.process_message(
+                frame(current_minute - 2, 50, 100), now_ms=now_ms
+            )
+            self.assertTrue(first["accepted"])
+            partial = worker.process_message(
+                frame(current_minute - 1, 1, 101), now_ms=now_ms
+            )
+            self.assertTrue(partial["accepted"])
+            self.assertEqual(worker.status()["closed_candles"], 0)
+
+            # The next minute's first trade closes the preceding fully observed
+            # bucket inside add_trade(); finalize_due() applies to the new bucket.
+            rollover = worker.process_message(
+                frame(current_minute, 1, 102), now_ms=now_ms
+            )
+            self.assertTrue(rollover["accepted"])
+            self.assertTrue(rollover["candle_closed"])
+            self.assertEqual(worker.status()["closed_candles"], 1)
+            self.assertEqual(
+                worker.status()["last_finalize_reason"],
+                "closed_on_bucket_rollover",
+            )
+            self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 1)
 
     def test_flush_persists_closed_candles_from_a_consistent_worker_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
