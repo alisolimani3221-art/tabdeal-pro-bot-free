@@ -321,7 +321,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
         )
         self.assertNotIn("کندل‌های باقی‌مانده تا تحلیل: 17", rendered)
 
-    def test_engine_report_uses_contiguous_one_minute_builder_progress_only(self):
+    def test_engine_report_uses_contiguous_multi_timeframe_builder_progress(self):
         from ai_diagnostics import build_engine_health_report_lines
         worker = Mock()
         worker.is_alive.return_value = True
@@ -346,10 +346,11 @@ class AIDiagnosticContextTests(unittest.TestCase):
             },
         )
         rendered = "\\n".join(build_engine_health_report_lines(app))
-        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 6/23", rendered)
-        self.assertIn("شمارنده‌های ۵/۱۵ دقیقه شرط ورود نیستند", rendered)
-        self.assertNotIn("5m:", rendered)
-        self.assertNotIn("15m:", rendered)
+        self.assertIn("پیشرفت کندل‌های ۱/۵/۱۵ دقیقه نماد انتخابی: 1m: 6/23 | 5m: 0/3 | 15m: 0/2", rendered)
+        self.assertIn("سه کندل بستهٔ ۵m", rendered)
+        self.assertIn("دو کندل بستهٔ ۱۵m", rendered)
+        self.assertIn("5m:", rendered)
+        self.assertIn("15m:", rendered)
 
     def test_dead_worker_is_reported_even_if_socket_flag_is_true(self):
         worker = Mock()
