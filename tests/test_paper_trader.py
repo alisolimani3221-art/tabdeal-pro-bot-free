@@ -612,6 +612,9 @@ class PaperTraderTests(unittest.TestCase):
             fee_rate=0.0005, slippage_rate=0,
         )
         engine.process_scan([setup()])
+        # Simulate a small previously-realized loss while this position is open;
+        # the remaining headroom guard has already reduced the position size.
+        engine.cash = 7.991
         result = engine.process_scan([
             dict(setup(price=97.5), signal="NEUTRAL")
         ])
@@ -780,6 +783,9 @@ class PaperTraderTests(unittest.TestCase):
             capital=8, max_loss_percent=0.01, daily_loss_percent=1.0
         )
         engine.process_scan([setup()])
+        # Simulate realized drawdown leaving the open position just above
+        # the cumulative floor; the next live mark must trip the hard lock.
+        engine.cash = 7.9991
         result = engine.process_tick("AAA_USDT", 99.5, now=engine.daily_loss_date)
         self.assertTrue(result["halted"])
         self.assertEqual(result["halt_reason"], "MAX_LOSS")
