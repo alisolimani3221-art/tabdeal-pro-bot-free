@@ -97,6 +97,31 @@ class PaperRiskDiagnosticTests(unittest.TestCase):
         joined = "\n".join(lines)
         self.assertIn("سود/زیان تحقق‌نیافته پس از هزینه خروج (USDT): -", joined)
 
+    def test_reports_open_position_symbol_protection_and_remaining_loss_headroom(self):
+        state = snapshot(
+            cash=7.77296194, daily_start=7.77587789, capital=8.0,
+            daily_date="2026-12-02", daily_pct=1.0, max_pct=3.0,
+        )
+        state["position"] = {
+            "symbol": "BNB_USDT",
+            "side": "BULLISH",
+            "entry": 570.0,
+            "last_price": 569.95,
+            "stop": 568.0,
+            "target": 576.0,
+            "quantity": 0.01,
+        }
+        lines = build_paper_risk_diagnostic_lines(
+            state, now=datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+        )
+        joined = "\\n".join(lines)
+        self.assertIn("نماد موقعیت آزمایشی باز: BNB_USDT", joined)
+        self.assertIn("جهت موقعیت باز: خرید", joined)
+        self.assertIn("حد ضرر موقعیت باز: 568", joined)
+        self.assertIn("هدف قیمتی موقعیت باز: 576", joined)
+        self.assertIn("فاصله ارزش حساب تا مرز توقف تجمعی (USDT):", joined)
+        self.assertIn("فاصله ارزش حساب تا مرز توقف روزانه (USDT):", joined)
+
     def test_diagnostic_does_not_mutate_input_state(self):
         state = snapshot()
         before = dict(state)
