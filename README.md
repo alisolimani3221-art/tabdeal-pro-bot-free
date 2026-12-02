@@ -2,8 +2,8 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current development status (1.56)
-- Active validation branch: `fix/persist-and-resume-candle-history-20261126`; PR #89 is the v1.56 validation candidate. App version in `main.py`, `ai_diagnostics.py`, and `buildozer.spec` is 1.56 (Android versionCode 156), and the Android workflow display name is v1.56.
+## Current development status (1.66)
+- Active validation branch: `fix/v1.66-recoverable-data-gap-worker-20261202`. App version in `main.py`, `ai_diagnostics.py`, and `buildozer.spec` is 1.66 (Android versionCode 166), and the Android workflow display name is v1.66.
 - The v1.56 branch is not considered released or device-verified until full CI, APK signature and packaged-font verification, and Android device acceptance all pass.
 - A signed APK is not considered released until the build, certificate fingerprint, packaged fonts, and uploaded artifact are all verified.
 - The app reads active futures symbols and current REST order-book snapshots from Tabdeal. The read-only market scan has verified snapshots for all 96 active futures symbols; these are not candles and do not generate technical signals.
@@ -11,6 +11,7 @@ Android APK build and Tabdeal USDT-margined futures market analyzer.
 - Persian UI font bundling and RTL support are verified during the Android build.
 - The paper simulator now supports up to five live trade-stream subscriptions on one socket, based on a 120-second five-symbol capacity observation. The selected market remains first; a recovered open-position market receives a reserved slot. Each market has its own candle builder and technical snapshot, while the paper engine maintains a shared one-position limit. This does not establish capacity for all 96 symbols.
 - The simulator builds one-minute OHLCV candles from the empirically observed public trade stream, shows a preliminary five-candle trend for monitoring, and requires 23 contiguous closed one-minute candles plus the current forming candle before technical analysis and paper entry. Gaps invalidate active history; invalidated or malformed cache files are archived for diagnosis rather than silently deleted. The simulator remains foreground-only and paper-only.
+- A recoverable `DATA_GAP` closes any open paper position but no longer terminates the market-data worker; the worker continues collecting fresh trades and can only re-arm the paper engine after the 23-candle continuity gate and risk-limit checks pass. Terminal emergency and loss halts still stop execution.
 - The official public FAPI REST documentation does not list a historical-candlestick endpoint, so no undocumented Binance-compatible klines endpoint is assumed. A gap requires a safe live warm-up rather than fabricated historical candles.
 - The WebSocket trade payload schema is an empirical observation only; it is not treated as an official contract. See `TRADE_STREAM_SCHEMA.md`.
 
