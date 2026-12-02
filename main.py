@@ -79,6 +79,7 @@ from multi_symbol_stream import (
 from multi_symbol_paper_coordinator import MultiSymbolPaperCoordinator
 from paper_gap_policy import (
     position_recovery_requires_flatten, effective_position_risk_gap,
+    paper_halt_requires_worker_stop,
 )
 
 # Resolve the bundled font from both the app directory and Kivy resources.
@@ -3067,10 +3068,24 @@ class FuturesAnalyzerApp(App):
                             else:
                                 message_text = "موتور آزمایشی به دلیل رویداد حفاظتی متوقف شد."
                             if tick_event.get("halted"):
-                                message_text += " موتور متوقف است: {}.".format(
-                                    tick_event.get("halt_reason", "SAFETY")
-                                )
-                                self.auto_stop_event.set()
+                                halt_reason = tick_event.get("halt_reason", "SAFETY")
+                                if paper_halt_requires_worker_stop(
+                                    halted=True, halt_reason=halt_reason
+                                ):
+                                    message_text += " موتور متوقف است: {}.".format(halt_reason)
+                                    self.auto_stop_event.set()
+                                else:
+                                    # DATA_GAP has already flattened the paper position.
+                                    # Keep the read-only stream alive so a fresh, contiguous
+                                    # 23-candle window can be collected before safe re-arm.
+                                    message_text += (
+                                        " موقعیت بسته شد؛ دریافت داده ادامه دارد تا "
+                                        "۲۳ کندل پیوستهٔ تازه ساخته شود. تا آن زمان ورود قفل است."
+                                    )
+                                    self._update_engine_health(
+                                        worker_phase="data_gap_rebuilding_history",
+                                        builder_ready=False,
+                                    )
                             Clock.schedule_once(
                                 lambda dt, value=message_text: self.update_auto_status(value), 0
                             )
@@ -3299,8 +3314,25 @@ class FuturesAnalyzerApp(App):
                         trade = tick_event["trade"]
                         tick_message = "خروج حفاظتی معامله آزمایشی: {}؛ سود/زیان خالص={:.4f} USDT.".format(trade["reason"], trade["net_pnl"])
                         if tick_event["halted"]:
-                            tick_message += " موتور به‌دلیل توقف ایمنی متوقف شد: {}.".format(tick_event.get("halt_reason"))
-                            self.auto_stop_event.set()
+                            halt_reason = tick_event.get("halt_reason", "SAFETY")
+                            if paper_halt_requires_worker_stop(
+                                halted=True, halt_reason=halt_reason
+                            ):
+                                tick_message += " موتور به‌دلیل توقف ایمنی متوقف شد: {}.".format(halt_reason)
+                                self.auto_stop_event.set()
+                            else:
+                                # Keep this WebSocket session alive during DATA_GAP
+                                # recovery; periodic_paper_scan re-arms only after
+                                # the selected builder passes its 23-candle gate.
+                                tick_message += (
+                                    " موقعیت بسته شد؛ جریان داده برای بازسازی "
+                                    "۲۳ کندل پیوسته ادامه دارد و ورود فعلاً قفل است."
+                                )
+                                self._update_engine_health(
+                                    worker_phase="data_gap_rebuilding_history",
+                                    builder_ready=False,
+                                    candle_count=int(builder.status().get("closed_candles", 0)),
+                                )
                         Clock.schedule_once(lambda dt, value=tick_message: self.update_auto_status(value), 0)
                         if self.auto_stop_event.is_set():
                             ws.close()
