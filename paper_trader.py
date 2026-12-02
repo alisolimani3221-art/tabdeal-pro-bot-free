@@ -318,6 +318,8 @@ def diagnose_signal(technical):
             return "جهت ساختار قیمت ۵ و ۱۵ دقیقه همسو نیست؛ ورود تا تأیید هم‌جهتی قفل است"
         return "تأیید ساختار ۵ و ۱۵ دقیقه معتبر نیست؛ ورود قفل است"
     if timeframe.get("entry_trigger") is not True:
+        if technical.get("signal") == "NEUTRAL":
+            return "ماشهٔ ورود یک‌دقیقه‌ای هنوز جهت روشن ندارد؛ ورود مسدود است"
         return "جهت ۵ و ۱۵ دقیقه تأیید شده؛ منتظر ماشهٔ ورود یک‌دقیقه‌ای (بسته‌شدن و RSI) هستیم"
 
     signal = technical.get("signal")
