@@ -13,6 +13,7 @@ on:
       - fix/preserve-closed-candles-on-reconnect-20261127
       - fix/full-paper-engine-audit-20261201
       - fix/one-minute-only-paper-entry-20261201
+      - fix/v1.66-recoverable-data-gap-worker-20261202
     paths:
       - '**.py'
       - 'tests/**'
