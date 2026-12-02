@@ -3955,6 +3955,8 @@ class FuturesAnalyzerApp(App):
                     "زمان ورود UTC: {} | زمان خروج UTC: {}\n"
                     "قیمت برخورد: {} | حد ضرر: {} | آستانه تریلینگ: {}\n"
                     "مدت نگهداری: {} | اهرم: {}x\n"
+                    "بهترین حرکت موافق: {} ({}٪) | بیشترین حرکت مخالف: {} ({}٪)\n"
+                    "فاصله اولیه حد ضرر: {}٪\n"
                     "ناخالص: {} | کارمزد ورود/خروج: {}/{}\n"
                     "سود/زیان خالص: {} USDT | علت خروج: {}"
                 ).format(
@@ -3966,6 +3968,11 @@ class FuturesAnalyzerApp(App):
                     number(trade.get("exit_trigger_price")),
                     number(trade.get("stop")), number(trade.get("target")),
                     duration_text, number(trade.get("leverage")),
+                    number(trade.get("max_favorable_price")),
+                    number(trade.get("mfe_percent")),
+                    number(trade.get("max_adverse_price")),
+                    number(trade.get("mae_percent")),
+                    number(trade.get("initial_stop_distance_percent")),
                     number(trade.get("gross_pnl")), number(trade.get("fees_entry")),
                     number(trade.get("fees_exit")), pnl, trade.get("reason", "—")
                 )

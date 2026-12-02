@@ -728,6 +728,9 @@ class PaperTradingEngine:
                  (1 if p["side"] == "BULLISH" else -1))
         exit_fee = exit_price * p["quantity"] * self.fee_rate
         net = gross - exit_fee
+        # Entry fee was deducted from cash at entry. This local net excludes
+        # that already-paid fee; the recorded trade net_pnl below includes both
+        # entry and exit fees for round-trip reporting.
         self.cash += net
         closed_at = _utc_timestamp()
         opened_at = _parse_utc_timestamp(
