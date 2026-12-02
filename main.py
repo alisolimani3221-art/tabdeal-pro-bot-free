@@ -48,6 +48,7 @@ from orderbook_poller import fetch_order_book_snapshot
 from risk_analysis import analyze_klines, calculate_position_risk, recommend_leverage
 from market_format import format_market_value
 from market_candles import TradeCandleBuilder
+from multi_timeframe import analyze_multi_timeframe
 from candle_history import (load_candle_cache, save_candle_cache,
                             validate_closed_candles, archive_candle_cache)
 from candle_archive import (record_closed_candles, count_closed_candles,
@@ -2802,10 +2803,13 @@ class FuturesAnalyzerApp(App):
                     else secondary_candle_cache.builder_for(market)
                 ),
                 max_snapshot_age=30.0,
-                # The user's requested paper strategy is driven only by closed
-                # one-minute candles. Higher-timeframe confirmation is not a gate.
-                analyze_with_context=lambda candles, now_ms: analyze_klines(
-                    candles, max_missing_intervals=3
+                # Higher-timeframe close structure sets the 5m/15m bias;
+                # a closed 1m SMA10/RSI trigger times entry. The 1m label itself
+                # may be neutral, and candle body color never overrides rising
+                # or falling higher-timeframe close structure.
+                analyze_with_context=lambda candles, now_ms: analyze_multi_timeframe(
+                    candles, now_ms,
+                    lambda rows: analyze_klines(rows, max_missing_intervals=0),
                 ),
             )
         except Exception as coordinator_exc:
