@@ -45,10 +45,24 @@ class TradeCandleBuilder:
         self.history = deque(maxlen=max_candles)
         self.last_archived_bucket = None
         if self.archive is not None:
-            for archived_row in self.archive.load_recent(symbol, interval_ms, max_candles):
+            archived_rows = self.archive.load_recent(symbol, interval_ms, max_candles)
+            for archived_row in archived_rows:
                 self.history.append(archived_row)
             if self.history:
                 self.last_archived_bucket = int(self.history[-1][0])
+                # Restore only the newest uninterrupted run. Older rows may
+                # remain useful for diagnostics, but indicators must never
+                # bridge a missing minute.
+                contiguous = []
+                expected_next = None
+                for archived_row in reversed(archived_rows):
+                    open_time = int(archived_row[0])
+                    if expected_next is not None and open_time + interval_ms != expected_next:
+                        break
+                    contiguous.append(archived_row)
+                    expected_next = open_time
+                contiguous.reverse()
+                self.closed.extend(contiguous)
         self.current = None
         self.last_timestamp_ms = None
         self.last_sequence = None
@@ -123,13 +137,18 @@ class TradeCandleBuilder:
                     gap_detected = True
                     self.closed.clear()
                     self.discard_next_close = True
-            # A restarted WebSocket may replay delayed events from a candle
-            # already committed to SQLite. Never re-add those rows to the
-            # in-memory history or contiguous warm-up window.
-            if (self.last_archived_bucket is not None
-                    and bucket <= self.last_archived_bucket):
-                self.rejected += 1
-                return {"accepted": False, "reason": "trade_not_newer_than_archive"}
+            # On process restart, the durable archive is the continuity
+            # watermark. Replayed buckets are rejected; a missing minute
+            # invalidates restored warm-up before any signal can be produced.
+            if self.last_archived_bucket is not None:
+                if bucket <= self.last_archived_bucket:
+                    self.rejected += 1
+                    return {"accepted": False, "reason": "trade_not_newer_than_archive"}
+                if bucket != self.last_archived_bucket + self.interval_ms:
+                    self.gaps += 1
+                    gap_detected = True
+                    self.closed.clear()
+                    self.discard_next_close = True
             self.current = self._new_candle(bucket, price, quantity, timestamp)
         elif bucket < self.current["open_time"]:
             self.rejected += 1
