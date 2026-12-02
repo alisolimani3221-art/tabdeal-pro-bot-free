@@ -304,6 +304,21 @@ class PaperTraderTests(unittest.TestCase):
                                - engine.closed_trades[-1]["fees_entry"]
                                - engine.closed_trades[-1]["fees_exit"])
 
+    def test_entry_fee_is_not_deducted_twice_from_cash_on_close(self):
+        engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
+        engine.process_scan([setup()])
+        trigger_price = engine.position["stop"] - 0.1
+        result = engine.process_tick("AAA_USDT", trigger_price)
+        trade = result["trade"]
+
+        # Cash already paid the entry fee at open. After close it must reconcile
+        # exactly to initial capital plus the complete round-trip net PnL.
+        self.assertAlmostEqual(engine.cash, 8.0 + trade["net_pnl"])
+        self.assertAlmostEqual(
+            trade["net_pnl"],
+            trade["gross_pnl"] - trade["fees_entry"] - trade["fees_exit"],
+        )
+
     def test_one_minute_noise_inside_wider_atr_stop_does_not_close_position(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
