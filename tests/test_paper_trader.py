@@ -1167,3 +1167,24 @@ class PaperTraderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaperTraderRemainingRiskHeadroomTests(unittest.TestCase):
+    def test_new_entry_is_clamped_to_remaining_cumulative_loss_headroom(self):
+        engine = PaperTradingEngine(capital=8.0, max_loss_percent=3.0)
+        engine.cash = 7.77587789
+        engine.daily_start_equity = engine.cash
+        equity_before = engine.equity
+        cumulative_floor = engine.initial_capital * 0.97
+        remaining_headroom = equity_before - max(
+            cumulative_floor, engine.daily_loss_floor
+        )
+
+        result = engine.process_scan([setup()])
+
+        self.assertEqual(result["events"][0]["event"], "OPENED")
+        position = result["open_position"]
+        self.assertLessEqual(
+            position["risk_budget"], remaining_headroom * 0.75 + 1e-10
+        )
+        self.assertLessEqual(position["risk_limit"], remaining_headroom * 0.75 + 1e-10)
