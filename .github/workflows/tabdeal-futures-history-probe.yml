@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/multitimeframe-risk-exit-20261126
+      - fix/v1.66-recoverable-data-gap-worker-20261202
     paths:
       - 'tools/probe_tabdeal_futures_history.py'
       - '.github/workflows/tabdeal-futures-history-probe.yml'
