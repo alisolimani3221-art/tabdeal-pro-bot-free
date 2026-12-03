@@ -87,9 +87,14 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertNotIn("self._stop_auto_worker(", preserve)
         self.assertIn("self._persist_paper_engine_state(engine)", preserve)
 
-        start_start = source.index("    def on_start(self):")
+        start_start = source.index("    def _on_start_unprotected(self):")
         start_end = source.index("\n    def ", start_start + 10)
         start = source[start_start:start_end]
+        wrapper_start = source.index("    def on_start(self):")
+        wrapper_end = source.index("\n    def ", wrapper_start + 10)
+        wrapper = source[wrapper_start:wrapper_end]
+        self.assertIn("self._on_start_unprotected()", wrapper)
+        self.assertIn("startup-crash.log", wrapper)
         self.assertIn("existing_worker.is_alive()", start)
         self.assertIn("data_worker = getattr(self, \"read_only_market_data_thread\", None)", start)
         self.assertIn("data_worker.is_alive()", start)
