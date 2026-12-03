@@ -122,10 +122,54 @@ class TradeCandleBuilderTests(unittest.TestCase):
         builder.add_trade(self.trade(102))
         self.assertEqual(builder.status()["stored_closed_candles"], 1)
         builder.reset_after_gap()
-        self.assertEqual(builder.status()["closed_candles"], 0)
+        self.assertEqual(builder.status()["closed_candles"], 1)
         self.assertEqual(builder.status()["stored_closed_candles"], 1)
         self.assertIsNone(builder.current)
         self.assertFalse(builder.is_ready)
+
+    def test_restart_hydrates_contiguous_archive_into_warmup_window(self):
+        import os
+        import tempfile
+        from candle_archive import CandleArchive
+        with tempfile.TemporaryDirectory() as directory:
+            archive = CandleArchive(os.path.join(directory, "candles.sqlite3"))
+            for minute in range(100, 151):
+                price = 100.0 + (minute - 100) * 0.01
+                archive.save_closed(
+                    "BTC_USDT", 60_000,
+                    [minute * 60_000, price, price + 1, price - 1, price, 2.0],
+                )
+            restored = TradeCandleBuilder("BTC_USDT", archive=archive)
+            self.assertEqual(restored.status()["closed_candles"], 51)
+            self.assertFalse(restored.is_ready)
+            resumed = restored.add_trade(self.trade(151, sequence=9001))
+            self.assertTrue(resumed["accepted"])
+            self.assertFalse(resumed["gap_detected"])
+            self.assertTrue(restored.is_ready)
+
+    def test_reconnect_keeps_window_when_no_full_bucket_was_missed(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        builder.add_trade(self.trade(100, sequence=1))
+        builder.add_trade(self.trade(101, sequence=2))
+        builder.add_trade(self.trade(102, sequence=3))
+        self.assertEqual(builder.status()["closed_candles"], 1)
+        builder.reset_after_gap()
+        resumed = builder.add_trade(self.trade(102, second=20, sequence=4))
+        self.assertTrue(resumed["accepted"])
+        self.assertFalse(resumed["gap_detected"])
+        self.assertEqual(builder.status()["closed_candles"], 1)
+
+    def test_reconnect_clears_window_when_a_full_bucket_was_missed(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        builder.add_trade(self.trade(100, sequence=1))
+        builder.add_trade(self.trade(101, sequence=2))
+        builder.add_trade(self.trade(102, sequence=3))
+        self.assertEqual(builder.status()["closed_candles"], 1)
+        builder.reset_after_gap()
+        resumed = builder.add_trade(self.trade(103, sequence=4))
+        self.assertTrue(resumed["accepted"])
+        self.assertTrue(resumed["gap_detected"])
+        self.assertEqual(builder.status()["closed_candles"], 0)
 
     def test_ready_requires_51_closed_and_one_forming_candle(self):
         builder = TradeCandleBuilder("BTC_USDT")
