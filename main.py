@@ -11,7 +11,7 @@ import certifi
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.67"
+APP_VERSION = "1.68"
 # Release candidate: durable candle recovery and paper-only engine validation.
 # Validation rerun after aligning diagnostic version.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -4204,6 +4204,34 @@ class FuturesAnalyzerApp(App):
             self._start_order_book_polling()
 
     def on_start(self):
+        """Keep unexpected Android startup failures from terminating the Kivy UI."""
+        try:
+            return self._on_start_unprotected()
+        except Exception as exc:
+            detail = traceback.format_exc()
+            self.startup_error = "{}: {}".format(type(exc).__name__, str(exc)[:240])
+            try:
+                os.makedirs(self.user_data_dir, exist_ok=True)
+                with open(os.path.join(self.user_data_dir, "startup-crash.log"),
+                          "w", encoding="utf-8") as stream:
+                    stream.write(detail)
+            except Exception:
+                pass
+            # The UI must remain usable even when an optional native startup
+            # service, runtime lock, or scheduled startup hook fails.
+            try:
+                self.update_auto_status("Startup error: " + self.startup_error)
+            except Exception:
+                pass
+            try:
+                label = getattr(self, "connection", None)
+                if label is not None:
+                    label.text = "Startup error: " + self.startup_error
+            except Exception:
+                pass
+            return None
+
+    def _on_start_unprotected(self):
         # Stop a stale keepalive only when this process has no live market worker.
         # If the Activity is recreated while the same-process worker is alive,
         # keep its foreground service and avoid dropping the CPU lock.
