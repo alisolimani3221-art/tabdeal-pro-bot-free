@@ -45,16 +45,30 @@ class TradeCandleBuilder:
         self.history = deque(maxlen=max_candles)
         self.last_archived_bucket = None
         if self.archive is not None:
-            for archived_row in self.archive.load_recent(symbol, interval_ms, max_candles):
+            archived_rows = self.archive.load_recent(symbol, interval_ms, max_candles)
+            for archived_row in archived_rows:
                 self.history.append(archived_row)
             if self.history:
                 self.last_archived_bucket = int(self.history[-1][0])
+                # Restore only the newest uninterrupted suffix. Older rows may
+                # remain useful for diagnostics, but a timestamp gap must not
+                # be hidden from the indicator warm-up window.
+                contiguous = []
+                for archived_row in reversed(archived_rows):
+                    if (contiguous and
+                            int(contiguous[-1][0]) - int(archived_row[0]) != interval_ms):
+                        break
+                    contiguous.append(archived_row)
+                contiguous.reverse()
+                self.closed.extend(contiguous)
         self.current = None
         self.last_timestamp_ms = None
         self.last_sequence = None
         # Last bucket finalized by either a following trade or the wall clock.
         # This lets us reject late trades and detect gaps after clock finalization.
-        self.last_closed_bucket = None
+        # The archive watermark also detects missing buckets on the first
+        # live trade after a process restart.
+        self.last_closed_bucket = self.last_archived_bucket
         self.rejected = 0
         self.gaps = 0
         # The first bucket after subscription/reconnect may be only partially observed.
@@ -101,7 +115,7 @@ class TradeCandleBuilder:
             # A delayed event can change OHLC values of an already advanced
             # candle. Rejecting it alone would leave an apparently complete,
             # but potentially incomplete, indicator window. Fail closed.
-            self.reset_after_gap()
+            self.reset_after_gap(preserve_closed=False)
             return {"accepted": False, "reason": "out_of_order"}
         if (sequence is not None and self.last_sequence is not None
                 and sequence <= self.last_sequence):
@@ -222,13 +236,21 @@ class TradeCandleBuilder:
         self.current = None
         return True
 
-    def reset_after_gap(self):
-        """Invalidate continuity after reconnect while retaining closed history."""
-        self.closed.clear()
+    def reset_after_gap(self, preserve_closed=True):
+        """Discard the forming candle after reconnect.
+
+        Keep the closed warm-up window provisionally: the first trade after
+        reconnect decides whether the outage crossed a whole missing bucket.
+        A real gap clears the window in add_trade; out-of-order data can request
+        an immediate hard reset with preserve_closed=False.
+        """
+        if not preserve_closed:
+            self.closed.clear()
         self.current = None
         self.last_timestamp_ms = None
         self.last_sequence = None
-        self.last_closed_bucket = None
+        # Keep last_closed_bucket so the first resumed trade can distinguish
+        # a short reconnect from one or more missing full candle buckets.
         self.gaps += 1
         self.discard_next_close = True
 
