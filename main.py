@@ -1,5 +1,6 @@
 import os
 import sys
+import traceback
 import json
 import re
 import math
@@ -326,6 +327,31 @@ class LivePriceChart(Widget):
 
 class FuturesAnalyzerApp(App):
     def build(self):
+        """Keep Android alive and expose a readable log if UI construction fails."""
+        try:
+            return self._build_unprotected()
+        except Exception as exc:
+            detail = traceback.format_exc()
+            self.startup_error = "{}: {}".format(type(exc).__name__, str(exc)[:240])
+            try:
+                os.makedirs(self.user_data_dir, exist_ok=True)
+                with open(os.path.join(self.user_data_dir, "startup-crash.log"), "w", encoding="utf-8") as stream:
+                    stream.write(detail)
+            except Exception:
+                pass
+            Window.clearcolor = (0.035, 0.045, 0.065, 1)
+            fallback = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(10))
+            fallback.add_widget(Label(
+                text="خطا در راه‌اندازی برنامه؛ گزارش خطا ذخیره شد",
+                size_hint_y=None, height=dp(56), font_size=sp(16),
+            ))
+            fallback.add_widget(TextInput(
+                text=self.startup_error + "\\n\\n" + detail[-5000:],
+                readonly=True, multiline=True, font_size=sp(11),
+            ))
+            return fallback
+
+    def _build_unprotected(self):
         # User-editable capital is kept locally on this device between launches.
         self.settings_path = os.path.join(self.user_data_dir, "settings.json")
         try:
@@ -4178,6 +4204,25 @@ class FuturesAnalyzerApp(App):
             self._start_order_book_polling()
 
     def on_start(self):
+        """Prevent optional Android startup services from terminating the UI."""
+        try:
+            return self._on_start_unprotected()
+        except Exception as exc:
+            detail = traceback.format_exc()
+            self.startup_error = "{}: {}".format(type(exc).__name__, str(exc)[:240])
+            try:
+                os.makedirs(self.user_data_dir, exist_ok=True)
+                with open(os.path.join(self.user_data_dir, "startup-crash.log"), "w", encoding="utf-8") as stream:
+                    stream.write(detail)
+            except Exception:
+                pass
+            try:
+                self.update_auto_status("خطای راه‌اندازی: " + self.startup_error)
+            except Exception:
+                pass
+            return None
+
+    def _on_start_unprotected(self):
         # Stop a stale keepalive only when this process has no live market worker.
         # If the Activity is recreated while the same-process worker is alive,
         # keep its foreground service and avoid dropping the CPU lock.
