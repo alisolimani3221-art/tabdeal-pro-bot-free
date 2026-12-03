@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import threading
+import traceback
 import unittest
 from unittest.mock import Mock, patch
 
@@ -22,7 +23,7 @@ APP_CLASS = next(
     if isinstance(node, ast.ClassDef) and node.name == "FuturesAnalyzerApp"
 )
 METHOD_NAMES = {
-    "on_start", "on_stop", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
+    "on_start", "_on_start_unprotected", "on_stop", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
     "_persist_paper_engine_state"
 }
 METHOD_NODES = [
@@ -34,6 +35,7 @@ LIFECYCLE_GLOBALS = {
     "os": os,
     "json": json,
     "threading": threading,
+    "traceback": traceback,
     "AppRuntimeGuard": AppRuntimeGuard,
     "TradeCoordinatorSession": TradeCoordinatorSession,
     "ensure_paper_runner_ready": ensure_paper_runner_ready,
@@ -49,6 +51,7 @@ class LifecycleHarness:
     """Exercise the real lifecycle method bodies without creating a Kivy window."""
 
     on_start = LIFECYCLE_GLOBALS["on_start"]
+    _on_start_unprotected = LIFECYCLE_GLOBALS["_on_start_unprotected"]
     on_stop = LIFECYCLE_GLOBALS["on_stop"]
     _stop_auto_worker = LIFECYCLE_GLOBALS["_stop_auto_worker"]
     stop_auto_paper_trader = LIFECYCLE_GLOBALS["stop_auto_paper_trader"]
@@ -133,6 +136,22 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             ensure_paper_runner_ready(second.runtime_guard, second.coordinator_session)
         second.on_stop()
         self.assertFalse(second.runtime_guard.held)
+
+    def test_on_start_contains_unexpected_native_startup_failure_and_logs_it(self):
+        app = LifecycleHarness(self.temp.name)
+        app._stop_background_market_service = Mock(
+            side_effect=RuntimeError("simulated native service startup failure")
+        )
+
+        # A platform/native startup exception must not escape Kivy's lifecycle
+        # callback and close the main screen.
+        self.assertIsNone(app.on_start())
+        crash_log = Path(self.temp.name) / "startup-crash.log"
+        self.assertTrue(crash_log.is_file())
+        self.assertIn("simulated native service startup failure",
+                      crash_log.read_text(encoding="utf-8"))
+        app.update_auto_status.assert_called_once()
+        self.assertIn("RuntimeError", app.startup_error)
 
     def test_on_start_schedules_automatic_paper_runner_after_safety_initialization(self):
         clock = Mock()
