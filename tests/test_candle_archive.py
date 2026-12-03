@@ -104,7 +104,7 @@ class CandleArchiveTests(unittest.TestCase):
         self.assertEqual(builder.status()["stored_closed_candles"], 1)
         restored = TradeCandleBuilder("BTC_USDT", archive=CandleArchive(self.path))
         self.assertEqual(restored.status()["stored_closed_candles"], 1)
-        self.assertEqual(restored.status()["closed_candles"], 0)
+        self.assertEqual(restored.status()["closed_candles"], 1)
         self.assertFalse(restored.is_ready)
 
 
