@@ -10,7 +10,10 @@ import certifi
 import time
 
 from android_tls import tabdeal_websocket_ssl_options
-from candle_archive import count_closed_candles, record_closed_candles
+from candle_archive import (
+    count_closed_candles, load_latest_contiguous_candles,
+    record_closed_candles,
+)
 from candle_history import save_candle_cache, validate_closed_candles
 from market_candles import TradeCandleBuilder
 from trade_stream_probe import (
@@ -73,6 +76,40 @@ class ReadOnlyMarketDataWorker:
             "live_orders": False,
             "paper_execution": False,
         }
+        # Restore only the newest contiguous, fully closed run from SQLite.
+        # This is read-only market history; it cannot start the paper engine.
+        self._restore_startup_history()
+
+    def _restore_startup_history(self):
+        """Restore verified closed bars before the first WebSocket trade arrives."""
+        try:
+            now_ms = int(time.time() * 1000)
+            rows = load_latest_contiguous_candles(
+                self.archive_path, self.symbol, now_ms,
+                interval_ms=self.builder.interval_ms,
+                limit=self.builder.closed.maxlen,
+            )
+            restored = self.builder.restore_closed_candles(rows) if rows else 0
+            durable_count = count_closed_candles(
+                self.archive_path, self.symbol, self.builder.interval_ms
+            )
+            latest_closed = self.builder.closed[-1][0] if self.builder.closed else None
+            self._publish(
+                closed_candles=restored,
+                durable_candle_count=durable_count,
+                startup_restored_closed_candles=restored,
+                startup_latest_closed_open_time_ms=latest_closed,
+                latest_closed_open_time_ms=latest_closed,
+                startup_restore_error="",
+            )
+            return restored
+        except Exception as exc:
+            # A damaged archive must not crash app startup or be fed to indicators.
+            self._publish(
+                startup_restored_closed_candles=0,
+                startup_restore_error="{}: {}".format(type(exc).__name__, str(exc)[:160]),
+            )
+            return 0
 
     def _publish(self, **values):
         with self._lock:

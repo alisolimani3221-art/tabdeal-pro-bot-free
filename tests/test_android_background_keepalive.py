@@ -69,7 +69,8 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertNotIn("_stop_auto_worker(", pause)
         self.assertNotIn("_stop_background_market_service()", resume)
         self.assertIn("worker.is_alive()", resume)
-        self.assertIn("start_auto_paper_trader()", resume)
+        self.assertIn("self.start_read_only_market_data()", resume)
+        self.assertNotIn("start_auto_paper_trader()", resume)
         self.assertIn("_start_background_market_service()", source[source.index("    def start_auto_paper_trader"):pause_start])
 
     def test_closing_ui_keeps_active_market_worker_and_foreground_service(self):
@@ -100,13 +101,14 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("data_worker.is_alive()", start)
         self.assertIn("self._stop_background_market_service()", start)
 
-    def test_startup_schedules_read_only_data_fallback_after_paper_start_attempt(self):
+    def test_startup_schedules_read_only_data_collection_directly(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
-        start = source[source.index("    def on_start(self):"):]
-        self.assertIn("start_data_if_paper_runner_is_blocked", start)
+        start = source[source.index("    def _on_start_unprotected(self):"):source.index("    def on_stop(self):")]
         self.assertIn("self.start_read_only_market_data()", start)
-        self.assertIn("Clock.schedule_once(start_data_if_paper_runner_is_blocked, 1.5)", start)
-        self.assertIn("paper_worker.is_alive()", start)
+        self.assertIn("Clock.schedule_once(", start)
+        self.assertIn("lambda _dt: self.start_read_only_market_data(), 0.5", start)
+        self.assertNotIn("start_auto_paper_trader()", start)
+        self.assertNotIn("start_data_if_paper_runner_is_blocked", start)
 
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")

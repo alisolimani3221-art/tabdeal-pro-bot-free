@@ -11,7 +11,7 @@ import certifi
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.68"
+APP_VERSION = "1.69"
 # Release candidate: durable candle recovery and paper-only engine validation.
 # Validation rerun after aligning diagnostic version.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -4190,10 +4190,15 @@ class FuturesAnalyzerApp(App):
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
-        worker = getattr(self, "auto_trader_thread", None)
-        if (worker is None or not worker.is_alive()) and getattr(self, "auto_engine", None) is not None:
+        paper_worker = getattr(self, "auto_trader_thread", None)
+        data_worker = getattr(self, "read_only_market_data_thread", None)
+        paper_active = paper_worker is not None and paper_worker.is_alive()
+        data_active = data_worker is not None and data_worker.is_alive()
+        if not paper_active and not data_active:
+            # Resume data collection automatically; never silently re-arm the
+            # paper engine merely because Android brought the app to foreground.
             Clock.schedule_once(
-                lambda _dt: self.start_auto_paper_trader(), 0.5
+                lambda _dt: self.start_read_only_market_data(), 0.5
             )
         self._schedule_automatic_market_check(delay=0.8, force=False)
         return True
@@ -4276,27 +4281,13 @@ class FuturesAnalyzerApp(App):
                     "{}: {}".format(type(exc).__name__, str(exc)[:160])
                 )
 
-        # Start the paper-only public market stream automatically after Kivy's
-        # UI is initialized. start_auto_paper_trader() repeats every safety gate,
-        # restores persisted state, and refuses emergency/loss halts. It never
-        # submits exchange orders. Scheduling avoids starting worker/UI updates
-        # before the application has completed its startup lifecycle.
+        # Start read-only public market collection automatically after the UI
+        # is initialized. App launch must not start the paper engine or any
+        # trading workflow; the operator can explicitly start that separately.
+        # The collector only receives public trades and persists closed candles.
         Clock.schedule_once(
-            lambda _dt: self.start_auto_paper_trader(), 0.5
+            lambda _dt: self.start_read_only_market_data(), 0.5
         )
-
-        def start_data_if_paper_runner_is_blocked(_dt):
-            paper_worker = getattr(self, "auto_trader_thread", None)
-            if paper_worker is not None and paper_worker.is_alive():
-                return
-            data_worker = getattr(self, "read_only_market_data_thread", None)
-            if data_worker is None or not data_worker.is_alive():
-                # Safety halts must stop execution, not public candle collection.
-                # Restore read-only market data automatically without re-arming
-                # the paper engine or touching any risk state.
-                self.start_read_only_market_data()
-
-        Clock.schedule_once(start_data_if_paper_runner_is_blocked, 1.5)
         # The main screen must restore its public market connection and order
         # book automatically on every fresh app launch; do not require the
         # operator to tap "بررسی اتصال" again.
