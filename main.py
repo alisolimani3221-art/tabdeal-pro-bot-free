@@ -3248,6 +3248,18 @@ class FuturesAnalyzerApp(App):
                         # the continuity gate still blocks use of stale rows.
                         pass
                     self.auto_candle_cache_last_open_time = None
+                    # The analysis window may restart at zero after a confirmed
+                    # gap, but the SQLite archive is intentionally cumulative.
+                    # Publish both counts separately so the UI never implies
+                    # that historical candles were deleted.
+                    durable_total = count_closed_candles(
+                        self.auto_candle_archive_path, symbol, builder.interval_ms
+                    )
+                    self._update_engine_health(
+                        candle_count=0,
+                        durable_candle_count=durable_total,
+                        builder_ready=False,
+                    )
                 elif update.get("accepted") and builder.closed:
                     cached_open_time = builder.closed[-1][0]
                     if cached_open_time != getattr(self, "auto_candle_cache_last_open_time", None):
