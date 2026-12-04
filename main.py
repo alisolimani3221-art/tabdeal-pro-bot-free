@@ -4190,10 +4190,15 @@ class FuturesAnalyzerApp(App):
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
-        worker = getattr(self, "auto_trader_thread", None)
-        if (worker is None or not worker.is_alive()) and getattr(self, "auto_engine", None) is not None:
+        paper_worker = getattr(self, "auto_trader_thread", None)
+        data_worker = getattr(self, "read_only_market_data_thread", None)
+        paper_active = paper_worker is not None and paper_worker.is_alive()
+        data_active = data_worker is not None and data_worker.is_alive()
+        if not paper_active and not data_active:
+            # Resume data collection automatically; never silently re-arm the
+            # paper engine merely because Android brought the app to foreground.
             Clock.schedule_once(
-                lambda _dt: self.start_auto_paper_trader(), 0.5
+                lambda _dt: self.start_read_only_market_data(), 0.5
             )
         self._schedule_automatic_market_check(delay=0.8, force=False)
         return True
