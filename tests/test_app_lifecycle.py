@@ -153,20 +153,22 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.update_auto_status.assert_called_once()
         self.assertIn("RuntimeError", app.startup_error)
 
-    def test_on_start_schedules_automatic_paper_runner_after_safety_initialization(self):
+    def test_on_start_schedules_read_only_data_collection_not_paper_trading(self):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app = LifecycleHarness(self.temp.name)
             app.start_auto_paper_trader = Mock()
+            app.start_read_only_market_data = Mock()
             app.on_start()
 
-        self.assertEqual(clock.schedule_once.call_count, 2)
-        callback, delay = clock.schedule_once.call_args_list[0].args
+        clock.schedule_once.assert_called_once()
+        callback, delay = clock.schedule_once.call_args.args
         self.assertEqual(delay, 0.5)
-        self.assertEqual(clock.schedule_once.call_args_list[1].args[1], 1.5)
         app.start_auto_paper_trader.assert_not_called()
+        app.start_read_only_market_data.assert_not_called()
         callback(0)
-        app.start_auto_paper_trader.assert_called_once_with()
+        app.start_read_only_market_data.assert_called_once_with()
+        app.start_auto_paper_trader.assert_not_called()
         app.on_stop()
 
     def test_confirmed_rearm_schedules_paper_runner_automatically(self):
