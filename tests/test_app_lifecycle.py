@@ -116,7 +116,11 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_pre_kivy_bootstrap_installs_python_and_native_crash_capture(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         install_at = source.index("_install_early_crash_diagnostics()")
+        requests_import_at = source.index("import requests")
+        certifi_import_at = source.index("import certifi")
         first_app_dependency = source.index("from android_tls import")
+        self.assertLess(install_at, requests_import_at)
+        self.assertLess(install_at, certifi_import_at)
         self.assertLess(install_at, first_app_dependency)
         bootstrap = source[source.index("def _install_early_crash_diagnostics"):first_app_dependency]
         self.assertIn("sys.excepthook = _write_early_error", bootstrap)
