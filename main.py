@@ -3833,11 +3833,27 @@ class FuturesAnalyzerApp(App):
                 )
                 self.auto_stop_event.wait(attempt_delay)
 
-        self._update_engine_health(worker_phase="stopped", websocket_connected=False)
-        final_status = (
-            "شبیه‌ساز متوقف شد. هیچ سفارش واقعی ارسال نشده است. "
-            "برای جزئیات، پیام آخر وضعیت موتور را بررسی کنید."
+        # Preserve the reason for a safety halt instead of collapsing every
+        # termination into an unexplained generic STOPPED state.
+        halted = bool(getattr(engine, "halted", False))
+        halt_reason = str(getattr(engine, "halt_reason", "") or "")
+        halt_detail = str(getattr(engine, "halt_detail", "") or "")[:160]
+        final_phase = "halted_by_safety" if halted else "stopped"
+        self._update_engine_health(
+            worker_phase=final_phase,
+            websocket_connected=False,
+            worker_stop_reason=(halt_reason + (": " + halt_detail if halt_detail else "")) if halted else "",
         )
+        if halted:
+            final_status = (
+                "موتور به‌دلیل قفل ایمنی متوقف شد: {}. {} "
+                "قفل ایمنی حفظ شده و هیچ سفارش واقعی ارسال نشده است."
+            ).format(halt_reason or "علت ثبت‌نشده", halt_detail)
+        else:
+            final_status = (
+                "رشتهٔ موتور متوقف شد؛ علت توقف در گزارش سلامت ثبت شده است. "
+                "هیچ سفارش واقعی ارسال نشده است."
+            )
         Clock.schedule_once(
             lambda dt, value=final_status: self.update_auto_status(value), 0
         )
@@ -4234,10 +4250,10 @@ class FuturesAnalyzerApp(App):
             self._start_order_book_polling()
 
     def on_start(self):
-        """Keep unexpected Android startup failures from terminating the Kivy UI."""
+        """Keep unexpected Python startup failures from terminating the Kivy UI."""
         try:
             return self._on_start_unprotected()
-        except Exception as exc:
+        except BaseException as exc:
             detail = traceback.format_exc()
             self.startup_error = "{}: {}".format(type(exc).__name__, str(exc)[:240])
             try:
