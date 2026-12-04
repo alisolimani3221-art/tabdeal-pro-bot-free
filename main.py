@@ -2638,7 +2638,7 @@ class FuturesAnalyzerApp(App):
         self.auto_engine = engine
         self.auto_candle_builder = builder
         self.auto_trader_thread = threading.Thread(
-            target=self._paper_stream_worker,
+            target=self._paper_stream_worker_guarded,
             args=(symbol, builder, engine),
             daemon=True,
         )
@@ -2765,6 +2765,36 @@ class FuturesAnalyzerApp(App):
             return
         with lock:
             health.update(values)
+
+    def _paper_stream_worker_guarded(self, symbol, builder, engine):
+        """Capture unexpected worker-thread failures instead of silently dying."""
+        try:
+            return self._paper_stream_worker(symbol, builder, engine)
+        except BaseException as exc:
+            detail = traceback.format_exc()
+            short_error = "{}: {}".format(type(exc).__name__, str(exc)[:180])
+            try:
+                os.makedirs(self.user_data_dir, exist_ok=True)
+                crash_path = os.path.join(self.user_data_dir, "worker-crash.log")
+                with open(crash_path, "a", encoding="utf-8") as crash_file:
+                    crash_file.write("\\n--- worker crash ---\\n")
+                    crash_file.write(detail)
+                    crash_file.write("\\n")
+            except Exception:
+                pass
+            self.auto_stop_event.set()
+            self._update_engine_health(
+                worker_phase="worker_crashed",
+                websocket_connected=False,
+                last_stream_error=short_error,
+            )
+            Clock.schedule_once(
+                lambda dt, value=short_error: self.update_auto_status(
+                    "خطای پیش‌بینی‌نشده در رشتهٔ موتور ثبت شد؛ موتور برای ایمنی متوقف شد: "
+                    + value + " | گزارش: worker-crash.log"
+                ), 0
+            )
+            return None
 
     def _paper_stream_worker(self, symbol, builder, engine):
         """Reconnect public trade stream and simulate only after gap-free warm-up."""
