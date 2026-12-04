@@ -85,6 +85,49 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(worker.status()["last_error"], "websocket_handshake_timeout")
             self.assertNotIn("timeout", captured.get("options", {}))
 
+    def test_worker_restores_latest_contiguous_archive_automatically(self):
+        from candle_archive import record_closed_candles
+        with tempfile.TemporaryDirectory() as directory:
+            archive = str(Path(directory) / "candles.sqlite3")
+            now_ms = int(time.time() * 1000)
+            last_closed = (now_ms // 60_000 - 1) * 60_000
+            rows = [
+                [last_closed - (12 - index) * 60_000, 100, 102, 99, 101, 4]
+                for index in range(13)
+            ]
+            record_closed_candles(archive, "BTC_USDT", rows)
+            worker = ReadOnlyMarketDataWorker("BTC_USDT", archive)
+            status = worker.status()
+            self.assertEqual(len(worker.builder.closed), 13)
+            self.assertEqual(status["closed_candles"], 13)
+            self.assertEqual(status["durable_candle_count"], 13)
+            self.assertEqual(status["startup_restored_closed_candles"], 13)
+            self.assertEqual(status["startup_latest_closed_open_time_ms"], rows[-1][0])
+            self.assertEqual(status["startup_restore_error"], "")
+            self.assertFalse(worker.builder.is_ready)
+            self.assertFalse(status["live_orders"])
+            self.assertFalse(status["paper_execution"])
+
+    def test_worker_restores_only_newest_contiguous_archive_run(self):
+        from candle_archive import record_closed_candles
+        with tempfile.TemporaryDirectory() as directory:
+            archive = str(Path(directory) / "candles.sqlite3")
+            now_ms = int(time.time() * 1000)
+            last_closed = (now_ms // 60_000 - 1) * 60_000
+            minutes = [minute for minute in range(23) if minute != 10]
+            rows = [
+                [last_closed - (22 - minute) * 60_000, 100, 102, 99, 101, 4]
+                for minute in minutes
+            ]
+            record_closed_candles(archive, "BTC_USDT", rows)
+            worker = ReadOnlyMarketDataWorker("BTC_USDT", archive)
+            # The older run remains in SQLite for diagnostics, but the
+            # indicator builder receives only the newest 12-bar contiguous run.
+            self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 22)
+            self.assertEqual(len(worker.builder.closed), 12)
+            self.assertEqual(worker.builder.closed[0][0], rows[11][0])
+            self.assertFalse(worker.builder.is_ready)
+
     def test_sync_builder_snapshot_reports_restored_history_and_archive_count(self):
         from candle_archive import record_closed_candles
         with tempfile.TemporaryDirectory() as directory:
