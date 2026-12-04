@@ -215,7 +215,7 @@ jobs:
           spec = Path("buildozer.spec").read_text(encoding="utf-8")
           diagnostics = Path("ai_diagnostics.py").read_text(encoding="utf-8")
           workflow_text = Path(".github/workflows/android.yml").read_text(encoding="utf-8")
-workflow_name = next((line for line in workflow_text.splitlines() if line.startswith("name:")), "")
+          workflow_name = next((line for line in workflow_text.splitlines() if line.startswith("name:")), "")
           app_version = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', app, re.M)
           diagnostics_version = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', diagnostics, re.M)
           package_version = re.search(r'^version\s*=\s*(\S+)', spec, re.M)
