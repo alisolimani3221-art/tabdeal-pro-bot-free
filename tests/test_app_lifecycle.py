@@ -23,7 +23,7 @@ APP_CLASS = next(
     if isinstance(node, ast.ClassDef) and node.name == "FuturesAnalyzerApp"
 )
 METHOD_NAMES = {
-    "on_start", "_on_start_unprotected", "on_stop", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
+    "on_start", "_on_start_unprotected", "on_stop", "_paper_stream_worker_guarded", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
     "_persist_paper_engine_state"
 }
 METHOD_NODES = [
@@ -52,6 +52,7 @@ class LifecycleHarness:
 
     on_start = LIFECYCLE_GLOBALS["on_start"]
     _on_start_unprotected = LIFECYCLE_GLOBALS["_on_start_unprotected"]
+    _paper_stream_worker_guarded = LIFECYCLE_GLOBALS["_paper_stream_worker_guarded"]
     on_stop = LIFECYCLE_GLOBALS["on_stop"]
     _stop_auto_worker = LIFECYCLE_GLOBALS["_stop_auto_worker"]
     stop_auto_paper_trader = LIFECYCLE_GLOBALS["stop_auto_paper_trader"]
@@ -152,6 +153,25 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
                       crash_log.read_text(encoding="utf-8"))
         app.update_auto_status.assert_called_once()
         self.assertIn("RuntimeError", app.startup_error)
+
+    def test_unexpected_worker_exception_is_logged_and_reported(self):
+        app = LifecycleHarness(self.temp.name)
+        app.auto_health_lock = threading.RLock()
+        app.auto_health = {}
+        app._paper_stream_worker = Mock(
+            side_effect=RuntimeError("simulated worker thread crash")
+        )
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": Mock()}):
+            app._paper_stream_worker_guarded("BTC_USDT", Mock(), Mock())
+
+        crash_log = Path(self.temp.name) / "worker-crash.log"
+        self.assertTrue(crash_log.is_file())
+        self.assertIn("simulated worker thread crash",
+                      crash_log.read_text(encoding="utf-8"))
+        self.assertEqual(app.auto_health["worker_phase"], "worker_crashed")
+        self.assertTrue(app.auto_stop_event.is_set())
+        app.update_auto_status.assert_called_once()
+        self.assertIn("worker-crash.log", app.update_auto_status.call_args.args[0])
 
     def test_on_start_schedules_automatic_paper_runner_after_safety_initialization(self):
         clock = Mock()
