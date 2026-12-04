@@ -154,6 +154,19 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.update_auto_status.assert_called_once()
         self.assertIn("RuntimeError", app.startup_error)
 
+    def test_on_start_contains_base_exception_and_logs_it(self):
+        app = LifecycleHarness(self.temp.name)
+        app._on_start_unprotected = Mock(
+            side_effect=KeyboardInterrupt("simulated startup interruption")
+        )
+
+        self.assertIsNone(app.on_start())
+        crash_log = Path(self.temp.name) / "startup-crash.log"
+        self.assertTrue(crash_log.is_file())
+        self.assertIn("simulated startup interruption",
+                      crash_log.read_text(encoding="utf-8"))
+        self.assertIn("KeyboardInterrupt", app.startup_error)
+
     def test_unexpected_worker_exception_is_logged_and_reported(self):
         app = LifecycleHarness(self.temp.name)
         app.auto_health_lock = threading.RLock()
