@@ -31,6 +31,7 @@ on:
       - fix/preserve-closed-candles-on-reconnect-20261127
       - fix/v1.60-paper-risk-diagnostics-20261128
       - fix/full-paper-engine-audit-20261201
+      - fix/v1.69-worker-crash-diagnostics-20261204
   push:
     branches:
       - release/v1.49
