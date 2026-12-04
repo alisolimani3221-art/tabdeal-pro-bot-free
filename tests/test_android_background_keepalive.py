@@ -1,33 +1,36 @@
-import configparser
 import pathlib
-import shlex
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from types import SimpleNamespace
+
+from p4a_hook import before_apk_build
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+SERVICE_NAME = "org.tabdeal.futuresanalyzer.MarketKeepService"
+RENDER_MARKER = """    render(
+        'AndroidManifest.tmpl.xml',
+        manifest_path,
+        **render_args)
+"""
 
 
 class AndroidBackgroundKeepaliveTests(unittest.TestCase):
     def test_native_service_is_declared_in_same_app_process(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
-        manifest = (ROOT / "android_manifest_application_arguments.xml").read_text(encoding="utf-8")
         java = (ROOT / "android_src/org/tabdeal/futuresanalyzer/MarketKeepService.java").read_text(encoding="utf-8")
         source = (ROOT / "main.py").read_text(encoding="utf-8")
+        hook = (ROOT / "p4a_hook.py").read_text(encoding="utf-8")
 
         self.assertIn("android.add_src = android_src", spec)
-        self.assertIn("p4a.branch = develop", spec)
-        self.assertIn("p4a.commit = 32994bea648eddf6808477ac91cd74632287a7fe", spec)
-        self.assertIn("--extra-manifest-application-xml", spec)
+        self.assertIn("p4a.branch = v2024.01.21", spec)
+        self.assertNotIn("p4a.branch = develop", spec)
+        self.assertIn("p4a.hook = p4a_hook.py", spec)
         self.assertNotIn("android.extra_manifest_application_arguments =", spec)
-        self.assertIn("org.tabdeal.futuresanalyzer.MarketKeepService", spec)
-        self.assertIn("android:foregroundServiceType=\"specialUse\"", manifest)
-        self.assertIn("PROPERTY_SPECIAL_USE_FGS_SUBTYPE", manifest)
-        self.assertIn("Continuous user-requested read-only futures market monitoring", manifest)
-        self.assertIn("android:exported=\"false\"", manifest)
-        # No android:process override: the native service shares the Kivy app
-        # process, so it protects the already-running Python worker.
-        self.assertNotIn("android:process", manifest)
+        self.assertIn("foregroundServiceType", hook)
+        self.assertIn("PROPERTY_SPECIAL_USE_FGS_SUBTYPE", hook)
         self.assertIn("START_NOT_STICKY", java)
         self.assertIn("FOREGROUND_SERVICE_TYPE_SPECIAL_USE", java)
         self.assertIn("PARTIAL_WAKE_LOCK", java)
@@ -35,27 +38,71 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn('autoclass("android.os.Build$VERSION")', source)
         self.assertNotIn('autoclass("android.os.Build")', source[source.index("    def _start_background_market_service"):source.index("    def on_pause")])
 
-    def test_p4a_application_xml_argument_is_valid_child_element(self):
-        spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
-        config = configparser.ConfigParser()
-        config.read_string(spec)
-        args = shlex.split(config.get("app", "p4a.extra_args"))
+    def test_manifest_hook_patches_build_script_and_injects_after_render(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            dist_dir = pathlib.Path(temp_dir)
+            build_script = dist_dir / "build.py"
+            build_script.write_text(
+                "def _build():\n" + RENDER_MARKER + "\n",
+                encoding="utf-8",
+            )
+            toolchain = SimpleNamespace(_dist=SimpleNamespace(dist_dir=temp_dir))
 
-        self.assertEqual(args[0], "--extra-manifest-application-xml")
-        self.assertEqual(len(args), 2)
-        wrapped = (
-            '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
-            '<application>' + args[1] + '</application></manifest>'
-        )
-        root = ET.fromstring(wrapped)
-        service = root.find("./application/service")
-        self.assertIsNotNone(service)
-        android_ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(
-            service.attrib[android_ns + "name"],
-            "org.tabdeal.futuresanalyzer.MarketKeepService",
-        )
-        self.assertEqual(service.attrib[android_ns + "exported"], "false")
+            before_apk_build(toolchain)
+            patched_once = build_script.read_text(encoding="utf-8")
+            self.assertIn(
+                "Futures Analyzer: add its same-process foreground keepalive service.",
+                patched_once,
+            )
+            self.assertLess(
+                patched_once.index("manifest_path,"),
+                patched_once.index("Futures Analyzer: add its same-process foreground keepalive service."),
+            )
+
+            before_apk_build(toolchain)  # Must be idempotent on retries.
+            self.assertEqual(build_script.read_text(encoding="utf-8"), patched_once)
+
+            manifest_path = dist_dir / "src" / "main" / "AndroidManifest.xml"
+
+            def fake_render(_template, output_path, **_kwargs):
+                output_path = pathlib.Path(output_path)
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_text(
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+                    '<application android:label="Futures Analyzer">'
+                    '<activity android:name="org.kivy.android.PythonActivity" />'
+                    '</application></manifest>',
+                    encoding="utf-8",
+                )
+
+            namespace = {
+                "render": fake_render,
+                "manifest_path": str(manifest_path),
+                "render_args": {},
+            }
+            exec(compile(patched_once, str(build_script), "exec"), namespace)
+            namespace["_build"]()
+
+            root = ET.parse(manifest_path).getroot()
+            app = root.find("application")
+            services = [
+                item for item in app.findall("service")
+                if item.get(ANDROID_NS + "name") == SERVICE_NAME
+            ]
+            self.assertEqual(len(services), 1)
+            service = services[0]
+            self.assertEqual(service.get(ANDROID_NS + "exported"), "false")
+            self.assertEqual(
+                service.get(ANDROID_NS + "foregroundServiceType"),
+                "specialUse",
+            )
+            prop = service.find("property")
+            self.assertIsNotNone(prop)
+            self.assertEqual(
+                prop.get(ANDROID_NS + "name"),
+                "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
+            )
 
     def test_kivy_pause_keeps_worker_and_resume_avoids_duplicate_worker(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
@@ -75,7 +122,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
     def test_closing_ui_keeps_active_market_worker_and_foreground_service(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         stop_start = source.index("    def on_stop(self):")
-        stop_end = source.find("\n\nif __name__ == \"__main__\":", stop_start)
+        stop_end = source.find('\n\nif __name__ == "__main__":', stop_start)
         if stop_end < 0:
             stop_end = len(source)
         stop = source[stop_start:stop_end]
@@ -96,7 +143,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("self._on_start_unprotected()", wrapper)
         self.assertIn("startup-crash.log", wrapper)
         self.assertIn("existing_worker.is_alive()", start)
-        self.assertIn("data_worker = getattr(self, \"read_only_market_data_thread\", None)", start)
+        self.assertIn('data_worker = getattr(self, "read_only_market_data_thread", None)', start)
         self.assertIn("data_worker.is_alive()", start)
         self.assertIn("self._stop_background_market_service()", start)
 

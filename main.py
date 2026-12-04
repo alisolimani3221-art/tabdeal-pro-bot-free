@@ -6,12 +6,66 @@ import re
 import math
 import threading
 import time
+
+# Capture failures that happen BEFORE Kivy creates the App instance. In
+# particular, import-time exceptions previously bypassed build()/on_start()
+# diagnostics and looked like an unexplained Android splash-screen exit.
+_BOOTSTRAP_LOG_HANDLES = []
+def _install_early_crash_diagnostics():
+    candidates = []
+    for key in ("ANDROID_PRIVATE", "ANDROID_ARGUMENT"):
+        value = os.environ.get(key)
+        if value:
+            candidates.append(value)
+    candidates.extend([
+        "/data/user/0/org.tabdeal.futuresanalyzer/files/app",
+        "/data/data/org.tabdeal.futuresanalyzer/files/app",
+    ])
+    for directory in candidates:
+        try:
+            os.makedirs(directory, exist_ok=True)
+            path = os.path.join(directory, "startup-crash.log")
+            handle = open(path, "a", encoding="utf-8", buffering=1)
+            handle.write("\\n--- startup diagnostic session ---\\n")
+            import faulthandler
+            faulthandler.enable(file=handle, all_threads=True)
+            _BOOTSTRAP_LOG_HANDLES.append(handle)
+            break
+        except Exception:
+            continue
+
+    def _write_early_error(kind, value, tb):
+        rendered = "".join(traceback.format_exception(kind, value, tb))
+        for handle in list(_BOOTSTRAP_LOG_HANDLES):
+            try:
+                handle.write("\\nUNHANDLED PYTHON EXCEPTION\\n" + rendered + "\\n")
+                handle.flush()
+            except Exception:
+                pass
+        try:
+            sys.__excepthook__(kind, value, tb)
+        except Exception:
+            pass
+
+    sys.excepthook = _write_early_error
+    if hasattr(threading, "excepthook"):
+        def _write_thread_error(args):
+            _write_early_error(args.exc_type, args.exc_value, args.exc_traceback)
+        threading.excepthook = _write_thread_error
+
+_install_early_crash_diagnostics()
+
+# Install crash hooks before importing third-party packages: import-time native
+# failures in requests/certifi must be captured in startup-crash.log as well.
 import requests
 import certifi
+
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.69"
+APP_VERSION = "1.70"
+# Trigger the full Android regression/build validation for the corrected v1.70 source.
+# Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
 # Validation rerun after aligning diagnostic version.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -2769,7 +2823,38 @@ class FuturesAnalyzerApp(App):
     def _paper_stream_worker_guarded(self, symbol, builder, engine):
         """Capture unexpected worker-thread failures instead of silently dying."""
         try:
-            return self._paper_stream_worker(symbol, builder, engine)
+            result = self._paper_stream_worker(symbol, builder, engine)
+            # Several intentional early returns exist in the worker (manual
+            # stop, stale position protection, unavailable stream dependency).
+            # Publish the terminal phase here so those paths cannot leave a
+            # dead thread displayed as RUNNING or an unexplained STOPPED.
+            halted = bool(getattr(engine, "halted", False))
+            halt_reason = str(getattr(engine, "halt_reason", "") or "")
+            halt_detail = str(getattr(engine, "halt_detail", "") or "")[:160]
+            phase = "halted_by_safety" if halted else "stopped"
+            stop_reason = (
+                halt_reason + (": " + halt_detail if halt_detail else "")
+                if halted else "worker_returned"
+            )
+            self._update_engine_health(
+                worker_phase=phase,
+                websocket_connected=False,
+                worker_stop_reason=stop_reason,
+            )
+            if halted:
+                message = (
+                    "موتور به‌دلیل قفل ایمنی متوقف شد: {}. {} "
+                    "قفل ایمنی حفظ شده است."
+                ).format(halt_reason or "علت ثبت‌نشده", halt_detail)
+            else:
+                message = (
+                    "رشتهٔ موتور پایان یافت؛ علت: {}. "
+                    "برای شروع دوباره، وضعیت و قفل‌های ایمنی بررسی شوند."
+                ).format(stop_reason)
+            Clock.schedule_once(
+                lambda dt, value=message: self.update_auto_status(value), 0
+            )
+            return result
         except BaseException as exc:
             detail = traceback.format_exc()
             short_error = "{}: {}".format(type(exc).__name__, str(exc)[:180])
@@ -3248,6 +3333,18 @@ class FuturesAnalyzerApp(App):
                         # the continuity gate still blocks use of stale rows.
                         pass
                     self.auto_candle_cache_last_open_time = None
+                    # The analysis window may restart at zero after a confirmed
+                    # gap, but the SQLite archive is intentionally cumulative.
+                    # Publish both counts separately so the UI never implies
+                    # that historical candles were deleted.
+                    durable_total = count_closed_candles(
+                        self.auto_candle_archive_path, symbol, builder.interval_ms
+                    )
+                    self._update_engine_health(
+                        candle_count=0,
+                        durable_candle_count=durable_total,
+                        builder_ready=False,
+                    )
                 elif update.get("accepted") and builder.closed:
                     cached_open_time = builder.closed[-1][0]
                     if cached_open_time != getattr(self, "auto_candle_cache_last_open_time", None):
@@ -3833,11 +3930,27 @@ class FuturesAnalyzerApp(App):
                 )
                 self.auto_stop_event.wait(attempt_delay)
 
-        self._update_engine_health(worker_phase="stopped", websocket_connected=False)
-        final_status = (
-            "شبیه‌ساز متوقف شد. هیچ سفارش واقعی ارسال نشده است. "
-            "برای جزئیات، پیام آخر وضعیت موتور را بررسی کنید."
+        # Preserve the reason for a safety halt instead of collapsing every
+        # termination into an unexplained generic STOPPED state.
+        halted = bool(getattr(engine, "halted", False))
+        halt_reason = str(getattr(engine, "halt_reason", "") or "")
+        halt_detail = str(getattr(engine, "halt_detail", "") or "")[:160]
+        final_phase = "halted_by_safety" if halted else "stopped"
+        self._update_engine_health(
+            worker_phase=final_phase,
+            websocket_connected=False,
+            worker_stop_reason=(halt_reason + (": " + halt_detail if halt_detail else "")) if halted else "",
         )
+        if halted:
+            final_status = (
+                "موتور به‌دلیل قفل ایمنی متوقف شد: {}. {} "
+                "قفل ایمنی حفظ شده و هیچ سفارش واقعی ارسال نشده است."
+            ).format(halt_reason or "علت ثبت‌نشده", halt_detail)
+        else:
+            final_status = (
+                "رشتهٔ موتور متوقف شد؛ علت توقف در گزارش سلامت ثبت شده است. "
+                "هیچ سفارش واقعی ارسال نشده است."
+            )
         Clock.schedule_once(
             lambda dt, value=final_status: self.update_auto_status(value), 0
         )
@@ -4234,10 +4347,10 @@ class FuturesAnalyzerApp(App):
             self._start_order_book_polling()
 
     def on_start(self):
-        """Keep unexpected Android startup failures from terminating the Kivy UI."""
+        """Keep unexpected Python startup failures from terminating the Kivy UI."""
         try:
             return self._on_start_unprotected()
-        except Exception as exc:
+        except BaseException as exc:
             detail = traceback.format_exc()
             self.startup_error = "{}: {}".format(type(exc).__name__, str(exc)[:240])
             try:

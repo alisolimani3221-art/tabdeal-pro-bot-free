@@ -112,6 +112,22 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+
+    def test_pre_kivy_bootstrap_installs_python_and_native_crash_capture(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        install_at = source.index("_install_early_crash_diagnostics()")
+        requests_import_at = source.index("import requests")
+        certifi_import_at = source.index("import certifi")
+        first_app_dependency = source.index("from android_tls import")
+        self.assertLess(install_at, requests_import_at)
+        self.assertLess(install_at, certifi_import_at)
+        self.assertLess(install_at, first_app_dependency)
+        bootstrap = source[source.index("def _install_early_crash_diagnostics"):first_app_dependency]
+        self.assertIn("sys.excepthook = _write_early_error", bootstrap)
+        self.assertIn("threading.excepthook = _write_thread_error", bootstrap)
+        self.assertIn("faulthandler.enable(file=handle, all_threads=True)", bootstrap)
+        self.assertIn("startup-crash.log", bootstrap)
+
     def test_start_stop_restart_recovers_persisted_emergency_halt(self):
         first = LifecycleHarness(self.temp.name)
         first.on_start()
@@ -154,6 +170,38 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.update_auto_status.assert_called_once()
         self.assertIn("RuntimeError", app.startup_error)
 
+    def test_on_start_contains_base_exception_and_logs_it(self):
+        app = LifecycleHarness(self.temp.name)
+        app._on_start_unprotected = Mock(
+            side_effect=KeyboardInterrupt("simulated startup interruption")
+        )
+
+        self.assertIsNone(app.on_start())
+        crash_log = Path(self.temp.name) / "startup-crash.log"
+        self.assertTrue(crash_log.is_file())
+        self.assertIn("simulated startup interruption",
+                      crash_log.read_text(encoding="utf-8"))
+        self.assertIn("KeyboardInterrupt", app.startup_error)
+
+    def test_worker_normal_early_return_publishes_terminal_state(self):
+        app = LifecycleHarness(self.temp.name)
+        app.auto_health_lock = threading.RLock()
+        app.auto_health = {}
+        app._paper_stream_worker = Mock(return_value=None)
+        engine = Mock()
+        engine.halted = True
+        engine.halt_reason = "DAILY_MAX_LOSS"
+        engine.halt_detail = "daily limit reached"
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            app._paper_stream_worker_guarded("BTC_USDT", Mock(), engine)
+
+        self.assertEqual(app.auto_health["worker_phase"], "halted_by_safety")
+        self.assertEqual(app.auto_health["worker_stop_reason"],
+                         "DAILY_MAX_LOSS: daily limit reached")
+        clock.schedule_once.assert_called_once()
+        self.assertIn("DAILY_MAX_LOSS", clock.schedule_once.call_args.args[0].__defaults__[0])
+
     def test_unexpected_worker_exception_is_logged_and_reported(self):
         app = LifecycleHarness(self.temp.name)
         app.auto_health_lock = threading.RLock()
@@ -161,8 +209,16 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app._paper_stream_worker = Mock(
             side_effect=RuntimeError("simulated worker thread crash")
         )
-        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": Mock()}):
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app._paper_stream_worker_guarded("BTC_USDT", Mock(), Mock())
+
+        # UI updates are deliberately marshalled onto Kivy's main thread.
+        # Execute the scheduled callback as the event loop would.
+        clock.schedule_once.assert_called_once()
+        callback, delay = clock.schedule_once.call_args.args
+        self.assertEqual(delay, 0)
+        callback(0)
 
         crash_log = Path(self.temp.name) / "worker-crash.log"
         self.assertTrue(crash_log.is_file())

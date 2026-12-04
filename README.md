@@ -2,7 +2,11 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current development status (1.69)
+## Current development status (1.70)
+- Active validation branch: `fix/v1.70-stability-candle-stop-diagnostics-20261204`. App/build/diagnostics version is 1.70 (Android versionCode 170).
+- Version 1.69 adds guarded logging for unexpected Python paper-worker exceptions. Version 1.70 preserves Python startup failures that derive from BaseException, reports a safety halt distinctly from a generic STOPPED state, and exposes the durable archived-candle count when the contiguous analysis window resets.
+- The archived candle total is historical storage only; it is never substituted for the contiguous candle window required by indicators or the 23-candle entry gate. A confirmed data gap still requires fresh contiguous warm-up because no validated public historical kline endpoint is available.
+- These source changes do not prove that a native Android process crash is fixed. Native crashes (for example a Java/native signal termination) require the device's Android logcat/FATAL EXCEPTION report. A signed APK is not considered ready until CI, artifact, signing certificate, packaged fonts, and on-device launch are verified.
 - Active validation branch: `fix/v1.66-recoverable-data-gap-worker-20261202`. App version in `main.py`, `ai_diagnostics.py`, and `buildozer.spec` is 1.66 (Android versionCode 166), and the Android workflow display name is v1.66.
 - Version 1.68 added a guarded Kivy `on_start` lifecycle boundary. Version 1.69 adds a guarded paper-worker thread boundary: unexpected Python worker failures are written to `worker-crash.log` and surfaced in diagnostics. Native Android process crashes still require device logcat evidence. Device acceptance is still required.
 - A signed APK is not considered released until the build, certificate fingerprint, packaged fonts, and uploaded artifact are all verified.
@@ -51,3 +55,8 @@ Pass AES-GCM block mode and padding as scalar PyJNIus varargs (`setBlockModes("G
 ## Version 1.33 – read-only account API connection hardening
 
 The account reader now uses a dedicated verified TLS session on Android, synchronizes the signed-request timestamp against Tabdeal's public futures server-time endpoint, and includes a 10-second receive window. Account access remains GET-only; no order placement or withdrawal endpoints are used. The CI tests validate signing and server-time parsing; a real Android device test is still required.
+
+
+### Worker crash reporting regression test
+
+Worker-thread error messages are marshalled to Kivy's main thread with `Clock.schedule_once`; lifecycle tests execute the scheduled callback explicitly so they verify both thread-safe dispatch and the user-visible diagnostic.
