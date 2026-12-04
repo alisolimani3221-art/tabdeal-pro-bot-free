@@ -8,6 +8,54 @@ import threading
 import time
 import requests
 import certifi
+
+# Capture failures that happen BEFORE Kivy creates the App instance. In
+# particular, import-time exceptions previously bypassed build()/on_start()
+# diagnostics and looked like an unexplained Android splash-screen exit.
+_BOOTSTRAP_LOG_HANDLES = []
+def _install_early_crash_diagnostics():
+    candidates = []
+    for key in ("ANDROID_PRIVATE", "ANDROID_ARGUMENT"):
+        value = os.environ.get(key)
+        if value:
+            candidates.append(value)
+    candidates.extend([
+        "/data/user/0/org.tabdeal.futuresanalyzer/files/app",
+        "/data/data/org.tabdeal.futuresanalyzer/files/app",
+    ])
+    for directory in candidates:
+        try:
+            os.makedirs(directory, exist_ok=True)
+            path = os.path.join(directory, "startup-crash.log")
+            handle = open(path, "a", encoding="utf-8", buffering=1)
+            handle.write("\\n--- startup diagnostic session ---\\n")
+            import faulthandler
+            faulthandler.enable(file=handle, all_threads=True)
+            _BOOTSTRAP_LOG_HANDLES.append(handle)
+            break
+        except Exception:
+            continue
+
+    def _write_early_error(kind, value, tb):
+        rendered = "".join(traceback.format_exception(kind, value, tb))
+        for handle in list(_BOOTSTRAP_LOG_HANDLES):
+            try:
+                handle.write("\\nUNHANDLED PYTHON EXCEPTION\\n" + rendered + "\\n")
+                handle.flush()
+            except Exception:
+                pass
+        try:
+            sys.__excepthook__(kind, value, tb)
+        except Exception:
+            pass
+
+    sys.excepthook = _write_early_error
+    if hasattr(threading, "excepthook"):
+        def _write_thread_error(args):
+            _write_early_error(args.exc_type, args.exc_value, args.exc_traceback)
+        threading.excepthook = _write_thread_error
+
+_install_early_crash_diagnostics()
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
