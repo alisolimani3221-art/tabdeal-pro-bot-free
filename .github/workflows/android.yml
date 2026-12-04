@@ -1,3 +1,4 @@
+# v1.71.1: rerun CI after aligning the diagnostic-version regression assertion.
 name: Tabdeal Futures CI and signed APK build (v1.71)
 # v1.57: validate Android same-process foreground keepalive and preserve the existing paper-only market worker. Live orders remain disabled.
 # v1.60: regression coverage includes deterministic read-only WebSocket handshake timeout handling.
