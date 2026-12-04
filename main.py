@@ -60,10 +60,36 @@ _install_early_crash_diagnostics()
 import requests
 import certifi
 
+# After the Android Python runtime is available, mirror early diagnostics to
+# app-specific external storage so the owner can retrieve the log with a phone
+# file manager (Android/data/<package>/files/startup-crash.log), without ADB.
+try:
+    from jnius import autoclass as _early_autoclass
+    _python_activity = _early_autoclass("org.kivy.android.PythonActivity")
+    _activity = _python_activity.mActivity
+    _external_dir = _activity.getExternalFilesDir(None)
+    if _external_dir is not None:
+        _external_log_path = str(_external_dir.getAbsolutePath()) + "/startup-crash.log"
+        _external_log = open(_external_log_path, "a", encoding="utf-8", buffering=1)
+        _external_log.write("\\n--- external startup diagnostic session ---\\n")
+        _BOOTSTRAP_LOG_HANDLES.append(_external_log)
+        try:
+            import faulthandler as _early_faulthandler
+            _early_faulthandler.enable(file=_external_log, all_threads=True)
+        except Exception:
+            pass
+except Exception as _external_log_error:
+    for _handle in list(_BOOTSTRAP_LOG_HANDLES):
+        try:
+            _handle.write("\\nEXTERNAL LOG SETUP FAILED: " + repr(_external_log_error) + "\\n")
+            _handle.flush()
+        except Exception:
+            pass
+
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.70"
+APP_VERSION = "1.71"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
