@@ -122,7 +122,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
     def test_closing_ui_keeps_active_market_worker_and_foreground_service(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         stop_start = source.index("    def on_stop(self):")
-        stop_end = source.find('\\n\\nif __name__ == "__main__":', stop_start)
+        stop_end = source.find('\n\nif __name__ == "__main__":', stop_start)
         if stop_end < 0:
             stop_end = len(source)
         stop = source[stop_start:stop_end]
@@ -135,10 +135,10 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("self._persist_paper_engine_state(engine)", preserve)
 
         start_start = source.index("    def _on_start_unprotected(self):")
-        start_end = source.index("\\n    def ", start_start + 10)
+        start_end = source.index("\n    def ", start_start + 10)
         start = source[start_start:start_end]
         wrapper_start = source.index("    def on_start(self):")
-        wrapper_end = source.index("\\n    def ", wrapper_start + 10)
+        wrapper_end = source.index("\n    def ", wrapper_start + 10)
         wrapper = source[wrapper_start:wrapper_end]
         self.assertIn("self._on_start_unprotected()", wrapper)
         self.assertIn("startup-crash.log", wrapper)
