@@ -1,3 +1,4 @@
+# v1.71 diagnostic build: keep reported app version aligned with the signed package.
 """Privacy-safe, read-only diagnostics context for the in-app Groq assistant."""
 
 import time
