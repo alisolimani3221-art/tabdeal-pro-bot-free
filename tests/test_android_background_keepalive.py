@@ -1,29 +1,31 @@
 import pathlib
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from types import SimpleNamespace
+
+from p4a_hook import before_apk_build
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+SERVICE_NAME = "org.tabdeal.futuresanalyzer.MarketKeepService"
 
 
 class AndroidBackgroundKeepaliveTests(unittest.TestCase):
     def test_native_service_is_declared_in_same_app_process(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
-        manifest = (ROOT / "android_manifest_application_arguments.xml").read_text(encoding="utf-8")
         java = (ROOT / "android_src/org/tabdeal/futuresanalyzer/MarketKeepService.java").read_text(encoding="utf-8")
         source = (ROOT / "main.py").read_text(encoding="utf-8")
+        hook = (ROOT / "p4a_hook.py").read_text(encoding="utf-8")
 
         self.assertIn("android.add_src = android_src", spec)
-        # Keep the known stable python-for-android release instead of the
-        # develop branch that caused the v1.70 Android startup regression.
         self.assertIn("p4a.branch = v2024.01.21", spec)
         self.assertNotIn("p4a.branch = develop", spec)
-        self.assertIn("android.extra_manifest_application_arguments = android_manifest_application_arguments.xml", spec)
-        self.assertRegex(manifest, r"""android:foregroundServiceType\s*=\s*['"]specialUse['"]""")
-        self.assertIn("PROPERTY_SPECIAL_USE_FGS_SUBTYPE", manifest)
-        self.assertIn("Continuous user-requested read-only futures market monitoring", manifest)
-        self.assertRegex(manifest, r"""android:exported\s*=\s*['"]false['"]""")
-        self.assertNotIn("android:process", manifest)
+        self.assertIn("p4a.hook = p4a_hook.py", spec)
+        self.assertNotIn("android.extra_manifest_application_arguments =", spec)
+        self.assertIn("foregroundServiceType", hook)
+        self.assertIn("PROPERTY_SPECIAL_USE_FGS_SUBTYPE", hook)
         self.assertIn("START_NOT_STICKY", java)
         self.assertIn("FOREGROUND_SERVICE_TYPE_SPECIAL_USE", java)
         self.assertIn("PARTIAL_WAKE_LOCK", java)
@@ -31,20 +33,45 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn('autoclass("android.os.Build$VERSION")', source)
         self.assertNotIn('autoclass("android.os.Build")', source[source.index("    def _start_background_market_service"):source.index("    def on_pause")])
 
-    def test_external_manifest_argument_is_a_valid_application_child(self):
-        spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
-        manifest = (ROOT / "android_manifest_application_arguments.xml").read_text(encoding="utf-8")
-        self.assertIn("android.extra_manifest_application_arguments = android_manifest_application_arguments.xml", spec)
-        wrapped = (
-            '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
-            '<application>' + manifest + '</application></manifest>'
-        )
-        root = ET.fromstring(wrapped)
-        service = root.find("./application/service")
-        self.assertIsNotNone(service)
-        android_ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(service.attrib[android_ns + "name"], "org.tabdeal.futuresanalyzer.MarketKeepService")
-        self.assertEqual(service.attrib[android_ns + "exported"], "false")
+    def test_manifest_hook_injects_one_valid_service_before_gradle(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manifest_dir = pathlib.Path(temp_dir) / "src" / "main"
+            manifest_dir.mkdir(parents=True)
+            manifest_path = manifest_dir / "AndroidManifest.xml"
+            manifest_path.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+                '<application android:label="Futures Analyzer">'
+                '<activity android:name="org.kivy.android.PythonActivity" />'
+                '</application></manifest>',
+                encoding="utf-8",
+            )
+            toolchain = SimpleNamespace(
+                _dist=SimpleNamespace(dist_dir=temp_dir)
+            )
+
+            before_apk_build(toolchain)
+            before_apk_build(toolchain)  # Must be idempotent on retries.
+
+            root = ET.parse(manifest_path).getroot()
+            app = root.find("application")
+            services = [
+                item for item in app.findall("service")
+                if item.get(ANDROID_NS + "name") == SERVICE_NAME
+            ]
+            self.assertEqual(len(services), 1)
+            service = services[0]
+            self.assertEqual(service.get(ANDROID_NS + "exported"), "false")
+            self.assertEqual(
+                service.get(ANDROID_NS + "foregroundServiceType"),
+                "specialUse",
+            )
+            prop = service.find("property")
+            self.assertIsNotNone(prop)
+            self.assertEqual(
+                prop.get(ANDROID_NS + "name"),
+                "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
+            )
 
     def test_kivy_pause_keeps_worker_and_resume_avoids_duplicate_worker(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
@@ -64,7 +91,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
     def test_closing_ui_keeps_active_market_worker_and_foreground_service(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         stop_start = source.index("    def on_stop(self):")
-        stop_end = source.find("\n\nif __name__ == \"__main__\":", stop_start)
+        stop_end = source.find("\n\nif __name__ == "__main__":", stop_start)
         if stop_end < 0:
             stop_end = len(source)
         stop = source[stop_start:stop_end]
