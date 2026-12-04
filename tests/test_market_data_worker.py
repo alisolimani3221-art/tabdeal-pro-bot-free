@@ -125,7 +125,7 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             # indicator builder receives only the newest 12-bar contiguous run.
             self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 22)
             self.assertEqual(len(worker.builder.closed), 12)
-            self.assertEqual(worker.builder.closed[0][0], rows[11][0])
+            self.assertEqual(worker.builder.closed[0][0], rows[10][0])
             self.assertFalse(worker.builder.is_ready)
 
     def test_sync_builder_snapshot_reports_restored_history_and_archive_count(self):
