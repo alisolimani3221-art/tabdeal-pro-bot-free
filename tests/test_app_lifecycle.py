@@ -23,7 +23,7 @@ APP_CLASS = next(
     if isinstance(node, ast.ClassDef) and node.name == "FuturesAnalyzerApp"
 )
 METHOD_NAMES = {
-    "on_start", "_on_start_unprotected", "on_stop", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
+    "on_start", "_on_start_unprotected", "on_resume", "on_stop", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
     "_persist_paper_engine_state"
 }
 METHOD_NODES = [
@@ -51,6 +51,7 @@ class LifecycleHarness:
     """Exercise the real lifecycle method bodies without creating a Kivy window."""
 
     on_start = LIFECYCLE_GLOBALS["on_start"]
+    on_resume = LIFECYCLE_GLOBALS["on_resume"]
     _on_start_unprotected = LIFECYCLE_GLOBALS["_on_start_unprotected"]
     on_stop = LIFECYCLE_GLOBALS["on_stop"]
     _stop_auto_worker = LIFECYCLE_GLOBALS["_stop_auto_worker"]
@@ -171,6 +172,24 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.start_auto_paper_trader.assert_not_called()
         app.on_stop()
 
+    def test_on_resume_restarts_data_collection_without_rearming_paper_runner(self):
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            app = LifecycleHarness(self.temp.name)
+            app.start_auto_paper_trader = Mock()
+            app.start_read_only_market_data = Mock()
+            app._schedule_automatic_market_check = Mock()
+            self.assertTrue(app.on_resume())
+
+        clock.schedule_once.assert_called_once()
+        callback, delay = clock.schedule_once.call_args.args
+        self.assertEqual(delay, 0.5)
+        callback(0)
+        app.start_read_only_market_data.assert_called_once_with()
+        app.start_auto_paper_trader.assert_not_called()
+        app._schedule_automatic_market_check.assert_called_once_with(
+            delay=0.8, force=False
+        )
     def test_confirmed_rearm_schedules_paper_runner_automatically(self):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
