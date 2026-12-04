@@ -2,9 +2,9 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current development status (1.68)
+## Current development status (1.69)
 - Active validation branch: `fix/v1.66-recoverable-data-gap-worker-20261202`. App version in `main.py`, `ai_diagnostics.py`, and `buildozer.spec` is 1.66 (Android versionCode 166), and the Android workflow display name is v1.66.
-- Version 1.68 adds a guarded Kivy `on_start` lifecycle boundary: unexpected Android/native startup exceptions are written to `startup-crash.log` and surfaced in diagnostics instead of being allowed to terminate the main UI. Device acceptance is still required.
+- Version 1.68 added a guarded Kivy `on_start` lifecycle boundary. Version 1.69 adds a guarded paper-worker thread boundary: unexpected Python worker failures are written to `worker-crash.log` and surfaced in diagnostics. Native Android process crashes still require device logcat evidence. Device acceptance is still required.
 - A signed APK is not considered released until the build, certificate fingerprint, packaged fonts, and uploaded artifact are all verified.
 - The app reads active futures symbols and current REST order-book snapshots from Tabdeal. The read-only market scan has verified snapshots for all 96 active futures symbols; these are not candles and do not generate technical signals.
 - Order-book parsing rejects empty, malformed, crossed, non-finite and unverified-market responses. The tested REST snapshot path is used; an unverified WebSocket depth format is not assumed.
