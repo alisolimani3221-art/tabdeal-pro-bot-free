@@ -1,4 +1,4 @@
-name: Tabdeal Futures CI and signed APK build (v1.69)
+name: Tabdeal Futures CI and signed APK build (v1.70)
 # v1.57: validate Android same-process foreground keepalive and preserve the existing paper-only market worker. Live orders remain disabled.
 # v1.60: regression coverage includes deterministic read-only WebSocket handshake timeout handling.
 # v1.65: persist verified candles immediately on normal minute rollover.
@@ -62,6 +62,7 @@ on:
       - fix/v1.66-recoverable-data-gap-worker-20261202
       - release/v1.67-candidate-20261203
       - fix/v1.68-startup-lifecycle-guard-20261203\n      - fix/v1.69-worker-crash-diagnostics-20261204
+      - fix/v1.70-stability-candle-stop-diagnostics-20261204
       # Isolated v1.53 staged-warmup regression verification branch.
     paths:
       - 'main.py'
