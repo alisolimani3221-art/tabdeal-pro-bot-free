@@ -55,12 +55,12 @@ def before_apk_build(toolchain):
             raise RuntimeError("Duplicate MarketKeepService declarations")
         return
 
-    if not re.search(r"</application\\s*>", original):
+    if "</application>" not in original:
         raise RuntimeError("Could not locate application closing tag")
 
     updated, count = re.subn(
-        r"</application\\s*>",
-        SERVICE_XML + "\\n</application>",
+        "</application>",
+        SERVICE_XML + "\n</application>",
         original,
         count=1,
     )
