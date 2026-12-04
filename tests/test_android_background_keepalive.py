@@ -1,6 +1,4 @@
-import configparser
 import pathlib
-import shlex
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -16,17 +14,15 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
 
         self.assertIn("android.add_src = android_src", spec)
-        self.assertIn("p4a.branch = develop", spec)
-        self.assertIn("p4a.commit = 32994bea648eddf6808477ac91cd74632287a7fe", spec)
-        self.assertIn("--extra-manifest-application-xml", spec)
-        self.assertNotIn("android.extra_manifest_application_arguments =", spec)
-        self.assertIn("org.tabdeal.futuresanalyzer.MarketKeepService", spec)
+        # Keep the known stable python-for-android release instead of the
+        # develop branch that caused the v1.70 Android startup regression.
+        self.assertIn("p4a.branch = v2024.01.21", spec)
+        self.assertNotIn("p4a.branch = develop", spec)
+        self.assertIn("android.extra_manifest_application_arguments = android_manifest_application_arguments.xml", spec)
         self.assertIn("android:foregroundServiceType=\"specialUse\"", manifest)
         self.assertIn("PROPERTY_SPECIAL_USE_FGS_SUBTYPE", manifest)
         self.assertIn("Continuous user-requested read-only futures market monitoring", manifest)
         self.assertIn("android:exported=\"false\"", manifest)
-        # No android:process override: the native service shares the Kivy app
-        # process, so it protects the already-running Python worker.
         self.assertNotIn("android:process", manifest)
         self.assertIn("START_NOT_STICKY", java)
         self.assertIn("FOREGROUND_SERVICE_TYPE_SPECIAL_USE", java)
@@ -35,26 +31,19 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn('autoclass("android.os.Build$VERSION")', source)
         self.assertNotIn('autoclass("android.os.Build")', source[source.index("    def _start_background_market_service"):source.index("    def on_pause")])
 
-    def test_p4a_application_xml_argument_is_valid_child_element(self):
+    def test_external_manifest_argument_is_a_valid_application_child(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
-        config = configparser.ConfigParser()
-        config.read_string(spec)
-        args = shlex.split(config.get("app", "p4a.extra_args"))
-
-        self.assertEqual(args[0], "--extra-manifest-application-xml")
-        self.assertEqual(len(args), 2)
+        manifest = (ROOT / "android_manifest_application_arguments.xml").read_text(encoding="utf-8")
+        self.assertIn("android.extra_manifest_application_arguments = android_manifest_application_arguments.xml", spec)
         wrapped = (
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
-            '<application>' + args[1] + '</application></manifest>'
+            '<application>' + manifest + '</application></manifest>'
         )
         root = ET.fromstring(wrapped)
         service = root.find("./application/service")
         self.assertIsNotNone(service)
         android_ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(
-            service.attrib[android_ns + "name"],
-            "org.tabdeal.futuresanalyzer.MarketKeepService",
-        )
+        self.assertEqual(service.attrib[android_ns + "name"], "org.tabdeal.futuresanalyzer.MarketKeepService")
         self.assertEqual(service.attrib[android_ns + "exported"], "false")
 
     def test_kivy_pause_keeps_worker_and_resume_avoids_duplicate_worker(self):
@@ -96,7 +85,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("self._on_start_unprotected()", wrapper)
         self.assertIn("startup-crash.log", wrapper)
         self.assertIn("existing_worker.is_alive()", start)
-        self.assertIn("data_worker = getattr(self, \"read_only_market_data_thread\", None)", start)
+        self.assertIn('data_worker = getattr(self, "read_only_market_data_thread", None)', start)
         self.assertIn("data_worker.is_alive()", start)
         self.assertIn("self._stop_background_market_service()", start)
 
