@@ -112,6 +112,18 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+
+    def test_pre_kivy_bootstrap_installs_python_and_native_crash_capture(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        install_at = source.index("_install_early_crash_diagnostics()")
+        first_app_dependency = source.index("from android_tls import")
+        self.assertLess(install_at, first_app_dependency)
+        bootstrap = source[source.index("def _install_early_crash_diagnostics"):first_app_dependency]
+        self.assertIn("sys.excepthook = _write_early_error", bootstrap)
+        self.assertIn("threading.excepthook = _write_thread_error", bootstrap)
+        self.assertIn("faulthandler.enable(file=handle, all_threads=True)", bootstrap)
+        self.assertIn("startup-crash.log", bootstrap)
+
     def test_start_stop_restart_recovers_persisted_emergency_halt(self):
         first = LifecycleHarness(self.temp.name)
         first.on_start()
