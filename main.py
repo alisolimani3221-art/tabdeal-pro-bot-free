@@ -11,7 +11,7 @@ import certifi
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.69"
+APP_VERSION = "1.70"
 # Release candidate: durable candle recovery and paper-only engine validation.
 # Validation rerun after aligning diagnostic version.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
