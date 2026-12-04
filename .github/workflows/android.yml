@@ -602,6 +602,9 @@ jobs:
         run: |
           set -euo pipefail
           source "$RUNNER_TEMP/tabdeal-signing/signing.env"
+          # Buildozer prints its environment on failure; register signing passwords for log redaction first.
+          printf '::add-mask::%s\n' "$STORE_PASSWORD"
+          printf '::add-mask::%s\n' "$KEY_PASSWORD"
           export P4A_RELEASE_KEYSTORE="$RUNNER_TEMP/tabdeal-signing/tabdeal-release.p12"
           export P4A_RELEASE_KEYSTORE_PASSWD="$STORE_PASSWORD"
           export P4A_RELEASE_KEYALIAS="$KEY_ALIAS"
