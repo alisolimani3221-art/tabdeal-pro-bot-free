@@ -55,3 +55,8 @@ Pass AES-GCM block mode and padding as scalar PyJNIus varargs (`setBlockModes("G
 ## Version 1.33 – read-only account API connection hardening
 
 The account reader now uses a dedicated verified TLS session on Android, synchronizes the signed-request timestamp against Tabdeal's public futures server-time endpoint, and includes a 10-second receive window. Account access remains GET-only; no order placement or withdrawal endpoints are used. The CI tests validate signing and server-time parsing; a real Android device test is still required.
+
+
+### Worker crash reporting regression test
+
+Worker-thread error messages are marshalled to Kivy's main thread with `Clock.schedule_once`; lifecycle tests execute the scheduled callback explicitly so they verify both thread-safe dispatch and the user-visible diagnostic.
