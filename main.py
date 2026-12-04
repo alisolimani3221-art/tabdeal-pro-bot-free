@@ -6,8 +6,6 @@ import re
 import math
 import threading
 import time
-import requests
-import certifi
 
 # Capture failures that happen BEFORE Kivy creates the App instance. In
 # particular, import-time exceptions previously bypassed build()/on_start()
@@ -56,6 +54,12 @@ def _install_early_crash_diagnostics():
         threading.excepthook = _write_thread_error
 
 _install_early_crash_diagnostics()
+
+# Install crash hooks before importing third-party packages: import-time native
+# failures in requests/certifi must be captured in startup-crash.log as well.
+import requests
+import certifi
+
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
