@@ -2770,7 +2770,38 @@ class FuturesAnalyzerApp(App):
     def _paper_stream_worker_guarded(self, symbol, builder, engine):
         """Capture unexpected worker-thread failures instead of silently dying."""
         try:
-            return self._paper_stream_worker(symbol, builder, engine)
+            result = self._paper_stream_worker(symbol, builder, engine)
+            # Several intentional early returns exist in the worker (manual
+            # stop, stale position protection, unavailable stream dependency).
+            # Publish the terminal phase here so those paths cannot leave a
+            # dead thread displayed as RUNNING or an unexplained STOPPED.
+            halted = bool(getattr(engine, "halted", False))
+            halt_reason = str(getattr(engine, "halt_reason", "") or "")
+            halt_detail = str(getattr(engine, "halt_detail", "") or "")[:160]
+            phase = "halted_by_safety" if halted else "stopped"
+            stop_reason = (
+                halt_reason + (": " + halt_detail if halt_detail else "")
+                if halted else "worker_returned"
+            )
+            self._update_engine_health(
+                worker_phase=phase,
+                websocket_connected=False,
+                worker_stop_reason=stop_reason,
+            )
+            if halted:
+                message = (
+                    "موتور به‌دلیل قفل ایمنی متوقف شد: {}. {} "
+                    "قفل ایمنی حفظ شده است."
+                ).format(halt_reason or "علت ثبت‌نشده", halt_detail)
+            else:
+                message = (
+                    "رشتهٔ موتور پایان یافت؛ علت: {}. "
+                    "برای شروع دوباره، وضعیت و قفل‌های ایمنی بررسی شوند."
+                ).format(stop_reason)
+            Clock.schedule_once(
+                lambda dt, value=message: self.update_auto_status(value), 0
+            )
+            return result
         except BaseException as exc:
             detail = traceback.format_exc()
             short_error = "{}: {}".format(type(exc).__name__, str(exc)[:180])
