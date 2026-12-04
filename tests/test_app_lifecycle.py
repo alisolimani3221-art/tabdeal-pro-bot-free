@@ -193,8 +193,16 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app._paper_stream_worker = Mock(
             side_effect=RuntimeError("simulated worker thread crash")
         )
-        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": Mock()}):
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app._paper_stream_worker_guarded("BTC_USDT", Mock(), Mock())
+
+        # UI updates are deliberately marshalled onto Kivy's main thread.
+        # Execute the scheduled callback as the event loop would.
+        clock.schedule_once.assert_called_once()
+        callback, delay = clock.schedule_once.call_args.args
+        self.assertEqual(delay, 0)
+        callback(0)
 
         crash_log = Path(self.temp.name) / "worker-crash.log"
         self.assertTrue(crash_log.is_file())
