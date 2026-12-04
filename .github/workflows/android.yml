@@ -62,7 +62,8 @@ on:
       - fix/v1.65-persist-rollover-candles-20261202
       - fix/v1.66-recoverable-data-gap-worker-20261202
       - release/v1.67-candidate-20261203
-      - fix/v1.68-startup-lifecycle-guard-20261203\n      - fix/v1.69-worker-crash-diagnostics-20261204
+      - fix/v1.68-startup-lifecycle-guard-20261203
+      - fix/v1.69-worker-crash-diagnostics-20261204
       - fix/v1.70-stability-candle-stop-diagnostics-20261204
       # Isolated v1.53 staged-warmup regression verification branch.
     paths:
