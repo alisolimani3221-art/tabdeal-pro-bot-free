@@ -167,6 +167,25 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
                       crash_log.read_text(encoding="utf-8"))
         self.assertIn("KeyboardInterrupt", app.startup_error)
 
+    def test_worker_normal_early_return_publishes_terminal_state(self):
+        app = LifecycleHarness(self.temp.name)
+        app.auto_health_lock = threading.RLock()
+        app.auto_health = {}
+        app._paper_stream_worker = Mock(return_value=None)
+        engine = Mock()
+        engine.halted = True
+        engine.halt_reason = "DAILY_MAX_LOSS"
+        engine.halt_detail = "daily limit reached"
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            app._paper_stream_worker_guarded("BTC_USDT", Mock(), engine)
+
+        self.assertEqual(app.auto_health["worker_phase"], "halted_by_safety")
+        self.assertEqual(app.auto_health["worker_stop_reason"],
+                         "DAILY_MAX_LOSS: daily limit reached")
+        clock.schedule_once.assert_called_once()
+        self.assertIn("DAILY_MAX_LOSS", clock.schedule_once.call_args.args[0].__defaults__[0])
+
     def test_unexpected_worker_exception_is_logged_and_reported(self):
         app = LifecycleHarness(self.temp.name)
         app.auto_health_lock = threading.RLock()
