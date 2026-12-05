@@ -2433,7 +2433,7 @@ class FuturesAnalyzerApp(App):
                 "این کار فقط توقف اضطراریِ قابل‌بازیابی موتور آزمایشی را پس از بررسی دوباره ایمنی بازآماده می‌کند.\n"
                 "توقف سقف زیان تجمعی، موقعیت باز، درخواست معلق یا توقف مبهم قابل بازنشانی نیست.\n"
                 "سرمایه مجازی و تاریخچه حفظ می‌شوند؛ هیچ سفارش واقعی ارسال یا فعال نمی‌شود.\n"
-                "پس از تأیید، شبیه‌ساز آزمایشی به‌صورت خودکار راه‌اندازی می‌شود."
+                "پس از تأیید، موتور خاموش می‌ماند؛ برای اجرا باید جداگانه دکمه شروع را بزنید."
             )
         label = Label(
             text=assistant_rtl_text(explanation), font_name=FONT_NAME,
@@ -2462,7 +2462,6 @@ class FuturesAnalyzerApp(App):
                 return
             rearmed = False
             paper_rearmed = False
-            start_after_rearm = False
             try:
                 # Re-read both durable states at confirmation time; the popup
                 # may have remained open while another lifecycle event changed them.
@@ -2511,10 +2510,10 @@ class FuturesAnalyzerApp(App):
                     raise RuntimeError("no eligible persisted halt remains to re-arm")
                 ensure_paper_runner_ready(guard, session)
                 self.update_auto_status(
-                    "توقف قابل‌بازیابی با تأیید شما بازآماده شد؛ راه‌اندازی خودکار شبیه‌ساز آزمایشی در حال انجام است. "
+                    "توقف قابل‌بازیابی با تأیید شما برداشته شد؛ موتور همچنان خاموش است. "
+                    "برای اجرا باید جداگانه دکمه شروع را بزنید. "
                     "سرمایه و تاریخچه حفظ شده‌اند و هیچ سفارش واقعی ارسال نمی‌شود."
                 )
-                start_after_rearm = True
             except Exception as exc:
                 # If any post-rearm readiness check fails, restore the
                 # persistent emergency stop before reporting failure. Never
@@ -2538,8 +2537,6 @@ class FuturesAnalyzerApp(App):
                     "بازآماده‌سازی انجام نشد؛ تلاش برای حفظ قفل ایمنی انجام شد: " + detail
                 )
             popup.dismiss()
-            if start_after_rearm:
-                self._schedule_rearmed_paper_runner()
 
         confirm.bind(on_press=confirm_rearm)
         popup.open()
