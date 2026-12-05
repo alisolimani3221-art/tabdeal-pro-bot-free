@@ -3642,6 +3642,11 @@ class FuturesAnalyzerApp(App):
                             return
                     now = time.monotonic()
                     market_status = coordinator.status(now=now)
+                    # Keep per-symbol candle/timeframe diagnostics live even
+                    # while no fresh analysis candidate exists. Without this
+                    # heartbeat, the report can retain the startup 0/0/0
+                    # snapshot after the shared builder has accumulated bars.
+                    self._update_engine_health(per_symbol_health=market_status)
                     # The socket watchdog observes the whole broadcast, so a
                     # busy secondary market must not hide silence on the market
                     # backing the one open paper position.
