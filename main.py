@@ -2314,7 +2314,9 @@ class FuturesAnalyzerApp(App):
         )
         self.read_only_market_data_thread = thread
         thread.start()
-        keepalive_started = self._start_background_market_service()
+        keepalive_started = (
+            self._start_background_market_service() if start_keepalive else False
+        )
         message = (
             "پایش فقط داده برای {} شروع شد. قفل معاملات دست‌نخورده است؛ "
             "فقط معاملات عمومی بازار دریافت و کندل‌های بسته ذخیره می‌شوند."
