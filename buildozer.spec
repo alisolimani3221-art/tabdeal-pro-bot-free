@@ -8,7 +8,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,ttf,txt
 source.include_patterns = assets/*.ttf,assets/*.txt
 
-version = 1.71
+version = 1.72
 requirements = python3,kivy,requests,websocket-client==1.8.0,certifi,arabic-reshaper==3.0.0,python-bidi==0.4.2,future==1.0.0
 
 orientation = portrait
@@ -19,14 +19,14 @@ android.permissions = INTERNET, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_U
 android.api = 35
 android.minapi = 24
 android.archs = arm64-v8a
-android.numeric_version = 171
+android.numeric_version = 172
 android.allow_backup = False
 android.release_artifact = apk
 
-p4a.branch = v2024.01.21
+p4a.branch = develop
 android.add_src = android_src
-p4a.hook = p4a_hook.py
-# p4a.extra_args = --extra-manifest-application-xml "<service android:name=\"org.tabdeal.futuresanalyzer.MarketKeepService\" android:exported=\"false\" android:foregroundServiceType=\"specialUse\"><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Continuous user-requested read-only futures market monitoring while the app is backgrounded\" /></service>"
+p4a.commit = 32994bea648eddf6808477ac91cd74632287a7fe
+p4a.extra_args = --extra-manifest-application-xml "<service android:name=\"org.tabdeal.futuresanalyzer.MarketKeepService\" android:exported=\"false\" android:foregroundServiceType=\"specialUse\"><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Continuous user-requested read-only futures market monitoring while the app is backgrounded\" /></service>"
 android.accept_sdk_license = True
 
 [buildozer]
