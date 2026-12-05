@@ -2237,6 +2237,14 @@ class FuturesAnalyzerApp(App):
 
     def start_read_only_market_data(self):
         """Start public candle collection without touching any paper-trading gate."""
+        paper_thread = getattr(self, "auto_trader_thread", None)
+        if paper_thread is not None and paper_thread.is_alive():
+            self.update_auto_status(
+                "پایش فقط داده شروع نشد؛ شبیه‌ساز آزمایشی در حال اجراست و همان "
+                "جریان معاملات عمومی را دریافت می‌کند. برای جلوگیری از اتصال "
+                "تکراری، پایش جداگانه فعال نشد."
+            )
+            return
         thread = getattr(self, "read_only_market_data_thread", None)
         if thread is not None and thread.is_alive():
             self.update_auto_status("پایش فقط داده از قبل فعال است؛ هیچ معامله‌ای اجرا نمی‌شود.")
