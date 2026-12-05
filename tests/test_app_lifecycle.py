@@ -24,7 +24,7 @@ APP_CLASS = next(
 )
 METHOD_NAMES = {
     "on_start", "_on_start_unprotected", "on_stop", "_paper_stream_worker_guarded", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
-    "_persist_paper_engine_state"
+    "_persist_paper_engine_state", "start_read_only_market_data"
 }
 METHOD_NODES = [
     node for node in APP_CLASS.body
@@ -61,6 +61,7 @@ class LifecycleHarness:
     _schedule_rearmed_paper_runner = LIFECYCLE_GLOBALS["_schedule_rearmed_paper_runner"]
     request_rearm_paper_runner = LIFECYCLE_GLOBALS["request_rearm_paper_runner"]
     _persist_paper_engine_state = LIFECYCLE_GLOBALS["_persist_paper_engine_state"]
+    start_read_only_market_data = LIFECYCLE_GLOBALS["start_read_only_market_data"]
 
     def _stop_background_market_service(self):
         # Native Android service calls are intentionally stubbed in this
@@ -522,6 +523,18 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(app.auto_health["health_state"], "ACTIVE")
         self.assertEqual(app.auto_health["selected_symbol_trade_count"], 7)
         app.update_auto_status.assert_called_once()
+
+    def test_read_only_collector_does_not_open_duplicate_stream_with_paper_runner(self):
+        app = LifecycleHarness(self.temp.name)
+        active_paper_thread = Mock()
+        active_paper_thread.is_alive.return_value = True
+        app.auto_trader_thread = active_paper_thread
+
+        app.start_read_only_market_data()
+
+        app.update_auto_status.assert_called_once()
+        self.assertIn("اتصال تکراری", app.update_auto_status.call_args.args[0])
+        self.assertIsNone(getattr(app, "read_only_market_data_thread", None))
 
     def test_start_gate_blocks_worker_when_runtime_lock_is_not_held(self):
         app = LifecycleHarness(self.temp.name)
