@@ -1,5 +1,5 @@
-# v1.72: restore the last known-good Android packaging toolchain for startup isolation.
-name: Tabdeal Futures CI and signed APK build (v1.72)
+# v1.73: isolate UI startup from background workers to diagnose launch exits.
+name: Tabdeal Futures CI and signed APK build (v1.73)
 # v1.57: validate Android same-process foreground keepalive and preserve the existing paper-only market worker. Live orders remain disabled.
 # v1.60: regression coverage includes deterministic read-only WebSocket handshake timeout handling.
 # v1.65: persist verified candles immediately on normal minute rollover.
@@ -67,6 +67,7 @@ on:
       - fix/v1.69-worker-crash-diagnostics-20261204
       - fix/v1.70-stability-candle-stop-diagnostics-20261204
       - fix/v1.71-external-startup-diagnostics-20261204
+      - fix/v1.73-safe-ui-startup-20261205
       # Isolated v1.53 staged-warmup regression verification branch.
     paths:
       - 'main.py'
