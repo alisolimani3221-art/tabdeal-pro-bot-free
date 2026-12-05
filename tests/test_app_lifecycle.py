@@ -24,7 +24,7 @@ APP_CLASS = next(
 )
 METHOD_NAMES = {
     "on_start", "_on_start_unprotected", "on_stop", "_paper_stream_worker_guarded", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
-    "_persist_paper_engine_state"
+    "_persist_paper_engine_state", "_start_staged_readonly_worker", "_record_staged_start_error"
 }
 METHOD_NODES = [
     node for node in APP_CLASS.body
@@ -61,6 +61,8 @@ class LifecycleHarness:
     _schedule_rearmed_paper_runner = LIFECYCLE_GLOBALS["_schedule_rearmed_paper_runner"]
     request_rearm_paper_runner = LIFECYCLE_GLOBALS["request_rearm_paper_runner"]
     _persist_paper_engine_state = LIFECYCLE_GLOBALS["_persist_paper_engine_state"]
+    _start_staged_readonly_worker = LIFECYCLE_GLOBALS["_start_staged_readonly_worker"]
+    _record_staged_start_error = LIFECYCLE_GLOBALS["_record_staged_start_error"]
 
     def _stop_background_market_service(self):
         # Native Android service calls are intentionally stubbed in this
