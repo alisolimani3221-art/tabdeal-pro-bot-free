@@ -2184,7 +2184,7 @@ class FuturesAnalyzerApp(App):
         history_button.bind(on_press=lambda _button: self.open_paper_trade_history())
         body.add_widget(history_button)
         rearm_button = Button(
-            markup=True, text=fa("بازآماده‌سازی قفل آزمایش"),
+            markup=True, text=fa("بازنشانی قفل توقف اضطراری"),
             font_name=FONT_NAME, size_hint_y=None, height=dp(42),
         )
         rearm_button.bind(on_press=lambda _button: self.request_rearm_paper_runner())
@@ -2426,6 +2426,7 @@ class FuturesAnalyzerApp(App):
                 "روز UTC جدید شروع شده و قفل زیان روزانه اکنون قابل بازبینی است.\n"
                 "بازآماده‌سازی فقط پس از کنترل دوباره سقف زیان تجمعی و نبود موقعیت باز انجام می‌شود.\n"
                 "اگر سقف زیان تجمعی هم فعال باشد، قفل حفظ خواهد شد.\n"
+                "این مرحله موتور را روشن نمی‌کند؛ شروع فقط با دکمه جداگانه انجام می‌شود.\n"
                 "سرمایه مجازی و تاریخچه حفظ می‌شوند؛ هیچ سفارش واقعی ارسال نمی‌شود."
             )
         else:
@@ -2443,13 +2444,13 @@ class FuturesAnalyzerApp(App):
         body.add_widget(label)
         buttons = BoxLayout(orientation="horizontal", spacing=dp(8),
                             size_hint_y=None, height=dp(46))
-        confirm = Button(markup=True, text=fa("تأیید بازآماده‌سازی"),
+        confirm = Button(markup=True, text=fa("تأیید بازنشانی قفل"),
                          font_name=FONT_NAME)
         cancel = Button(markup=True, text=fa("انصراف"), font_name=FONT_NAME)
         buttons.add_widget(confirm)
         buttons.add_widget(cancel)
         body.add_widget(buttons)
-        popup = Popup(title=fa_plain("تأیید بازآماده‌سازی ایمنی"),
+        popup = Popup(title=fa_plain("تأیید بازنشانی قفل توقف"),
                       title_font=FONT_NAME, content=body,
                       size_hint=(0.94, 0.55), auto_dismiss=False)
         cancel.bind(on_press=popup.dismiss)
