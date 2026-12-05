@@ -274,7 +274,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         callback(0)
         app.start_auto_paper_trader.assert_called_once_with()
 
-    def test_confirmed_rearm_callback_rearms_and_schedules_runner(self):
+    def test_confirmed_rearm_callback_clears_halt_without_starting_runner(self):
         buttons = []
         session = Mock()
         session.snapshot.return_value = {
@@ -316,7 +316,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
         session.rearm_after_operator_stop.assert_called_once_with()
         readiness.assert_called_once_with(guard, session)
-        app._schedule_rearmed_paper_runner.assert_called_once_with()
+        app._schedule_rearmed_paper_runner.assert_not_called()
+        self.assertIn("دکمه شروع", app.update_auto_status.call_args.args[0])
 
     def test_failed_rearm_readiness_rolls_back_halt_and_never_starts(self):
         buttons = []
