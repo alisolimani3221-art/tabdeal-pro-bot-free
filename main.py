@@ -4361,14 +4361,12 @@ class FuturesAnalyzerApp(App):
         Clock.schedule_once(run_check, max(0.1, float(delay)))
 
     def on_resume(self):
-        # Resume the order-book timer after returning from Android background.
-        # The stream worker itself is restarted only if Android ended it.
+        # Resume only already-verified order-book polling. Do not duplicate or
+        # automatically restart the staged read-only worker after Activity
+        # recreation; its lifecycle is reported separately for diagnostics.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
-        # Safe-start diagnostic release: do not spawn market or paper workers
-        # automatically during Activity recreation. The operator can start them
-        # from the UI after confirming the home screen remains stable.
         return True
 
     def _start_order_book_polling_if_verified(self):
