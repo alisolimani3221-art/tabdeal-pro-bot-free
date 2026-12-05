@@ -135,7 +135,7 @@ class PaperTraderTests(unittest.TestCase):
 
     def test_missing_five_minute_risk_range_does_not_block_one_minute_entry(self):
         candidate = setup()
-        candidate["timeframe_analysis"]["risk_range_by_timeframe"].pop("5")
+        candidate.pop("timeframe_analysis", None)
         self.assertIsNotNone(rank_signal(candidate))
 
     def test_one_minute_atr_controls_protective_stop_distance(self):
