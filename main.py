@@ -4474,7 +4474,7 @@ class FuturesAnalyzerApp(App):
             os.makedirs(self.user_data_dir, exist_ok=True)
             with open(os.path.join(self.user_data_dir, "worker-crash.log"),
                       "a", encoding="utf-8") as stream:
-                stream.write(detail + "\\n")
+                stream.write(detail + "\n")
         except Exception:
             pass
         try:
