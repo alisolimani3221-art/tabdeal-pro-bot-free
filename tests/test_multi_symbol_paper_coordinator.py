@@ -238,6 +238,7 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         coordinator = self.make_coordinator()
         state = coordinator.states["BTC_USDT"]
         state["builder"].is_ready = True
+        state["builder"].status = lambda: {"ready": True, "closed_candles": 23}
         state["last_trade_monotonic"] = 10
         state["latest_technical"] = {
             "signal": "BULLISH",
