@@ -238,7 +238,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         # The coordinator is constructed inside the background worker, after
         # start_auto_paper_trader() has already returned to the Kivy event loop.
         # Reading a bare local name here raises NameError and closes the app.
-        self.assertNotIn("coordinator.status()", start_method)
+        self.assertNotRegex(start_method, r"(?<![A-Za-z0-9_])coordinator\\.status\\(")
         self.assertIn(
             'active_coordinator = getattr(self, "auto_multi_symbol_coordinator", None)',
             start_method,
