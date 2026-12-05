@@ -2509,7 +2509,7 @@ class FuturesAnalyzerApp(App):
                         self.auto_engine = paper_engine
                         paper_rearmed = True
                     elif paper_engine.halt_reason == "DATA_GAP":
-                        # Keep halted until fresh continuous multi-timeframe history is rebuilt.
+                        # Keep halted until fresh contiguous one-minute history is rebuilt.
                         self.auto_engine = paper_engine
                         paper_rearmed = True
                     else:
@@ -2746,25 +2746,15 @@ class FuturesAnalyzerApp(App):
                 selected_history = active_coordinator.status().get(symbol, {})
             except Exception:
                 selected_history = {}
-        timeframe_counts = selected_history.get("timeframe_closed_candles", {})
-        five_count = min(int(timeframe_counts.get("5", 0) or 0), 3)
-        fifteen_count = min(int(timeframe_counts.get("15", 0) or 0), 2)
         if selected_history.get("market_history_ready") is True:
-            if (selected_history.get("multi_timeframe_agreement") is True
-                    and selected_history.get("one_minute_entry_trigger") is True):
-                warmup_text = (
-                    "تاریخچه ۱/۵/۱۵ دقیقه آماده است؛ جهت ۵m/۱۵m و ماشهٔ ۱m تأیید شده‌اند."
-                )
-            else:
-                warmup_text = (
-                    "تاریخچه آماده است: ۱m {}/۲۳، ۵m {}/۳، ۱۵m {}/۲؛ "
-                    "منتظر هم‌جهتی ۵m/۱۵m و ماشهٔ ورود ۱m هستیم."
-                ).format(retained_count, five_count, fifteen_count)
+            warmup_text = (
+                "تاریخچهٔ پیوستهٔ یک‌دقیقه‌ای آماده است؛ ورود فقط با سیگنال کندل بستهٔ ۱m بررسی می‌شود."
+            )
         else:
             warmup_text = (
-                "گرم‌سازی چندبازه‌ای: ۱m {}/۲۳، ۵m {}/۳، ۱۵m {}/۲؛ "
-                "تا تکمیل تاریخچه و تأیید جهت، ورود آزمایشی قفل است."
-            ).format(retained_count, five_count, fifteen_count)
+                "گرم‌سازی یک‌دقیقه‌ای: {}/۲۳ کندل بسته و پیوسته؛ "
+                "تا تکمیل تاریخچه، ورود آزمایشی قفل است."
+            ).format(retained_count)
         status_text = (
             "در حال اتصال به جریان معاملات " + symbol + ".\n"
             "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ ریسک هر معامله: حداکثر ۰٫۵٪؛ "
