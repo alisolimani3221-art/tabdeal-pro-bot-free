@@ -2717,6 +2717,10 @@ class FuturesAnalyzerApp(App):
         # No other market is assumed to arrive on this socket.
         self.auto_engine = engine
         self.auto_candle_builder = builder
+        # The stream worker creates its MultiSymbolPaperCoordinator asynchronously.
+        # Clear any coordinator left by a previous run; the UI start callback must
+        # never reference the worker's local variable before that worker is ready.
+        self.auto_multi_symbol_coordinator = None
         self.auto_trader_thread = threading.Thread(
             target=self._paper_stream_worker_guarded,
             args=(symbol, builder, engine),
@@ -2727,7 +2731,16 @@ class FuturesAnalyzerApp(App):
         # Android 12+ restricts starting foreground services from background.
         keepalive_started = self._start_background_market_service()
         retained_count = min(builder.status()["closed_candles"], 23)
-        selected_history = coordinator.status().get(symbol, {})
+        # The worker may not have finished constructing its coordinator yet.
+        # Startup status is informational only: never let a missing asynchronous
+        # object raise on Kivy's UI thread and close the whole application.
+        active_coordinator = getattr(self, "auto_multi_symbol_coordinator", None)
+        selected_history = {}
+        if active_coordinator is not None:
+            try:
+                selected_history = active_coordinator.status().get(symbol, {})
+            except Exception:
+                selected_history = {}
         timeframe_counts = selected_history.get("timeframe_closed_candles", {})
         five_count = min(int(timeframe_counts.get("5", 0) or 0), 3)
         fifteen_count = min(int(timeframe_counts.get("15", 0) or 0), 2)
