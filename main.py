@@ -4449,25 +4449,48 @@ class FuturesAnalyzerApp(App):
                     "{}: {}".format(type(exc).__name__, str(exc)[:160])
                 )
 
-        # v1.73 safe-start isolation:
-        # Keep launch limited to the Kivy UI and local diagnostics. The previous
-        # startup path launched the paper stream, a fallback read-only stream,
-        # and a REST connectivity scan within 1.5 seconds of each other. This
-        # diagnostic build intentionally starts none of them automatically.
-        # No exchange orders are possible in this release. User-triggered
-        # controls remain available after the home screen is stable.
+        # v1.74 staged startup:
+        # Keep the paper engine and REST scan disabled. Once the UI has been
+        # idle for 8 seconds, start only the public read-only candle worker.
+        # The worker is launched without the Android keepalive service so this
+        # stage isolates its websocket/thread path from native service startup.
         self._safe_start_mode = True
         try:
             if getattr(self, "connection", None) is not None:
                 self.connection.text = fa(
-                    "برنامه در حالت شروع ایمن اجرا شد؛ برای اتصال بازار، بررسی اتصال را دستی بزنید."
+                    "برنامه پایدار اجرا شد؛ پایش فقط داده پس از مکث کوتاه آغاز می‌شود."
                 )
             if getattr(self, "analysis", None) is not None:
                 self.analysis.text = fa(
-                    "شروع خودکار موتور و جریان بازار در این نسخهٔ تشخیصی غیرفعال است."
+                    "موتور معاملات و بررسی خودکار REST همچنان غیرفعال است؛ پایش کندل فقط‌خواندنی فعال می‌شود."
                 )
+            Clock.schedule_once(
+                lambda _dt: self._start_staged_readonly_worker(), 8.0
+            )
+        except Exception as exc:
+            self._record_staged_start_error(exc)
+
+    def _record_staged_start_error(self, exc):
+        detail = "{}: {}".format(type(exc).__name__, str(exc)[:240])
+        try:
+            os.makedirs(self.user_data_dir, exist_ok=True)
+            with open(os.path.join(self.user_data_dir, "worker-crash.log"),
+                      "a", encoding="utf-8") as stream:
+                stream.write(detail + "\\n")
         except Exception:
             pass
+        try:
+            self.update_auto_status("شروع پایش داده ناموفق بود: " + detail)
+        except Exception:
+            pass
+
+    def _start_staged_readonly_worker(self):
+        if not getattr(self, "_safe_start_mode", False):
+            return
+        try:
+            self.start_read_only_market_data(start_keepalive=False)
+        except BaseException as exc:
+            self._record_staged_start_error(exc)
 
     def on_stop(self):
         # on_stop can run when the Activity closes even though the user only
