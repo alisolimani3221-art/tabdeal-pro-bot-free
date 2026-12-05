@@ -2215,7 +2215,7 @@ class FuturesAnalyzerApp(App):
                       title_font=FONT_NAME, content=body,
                       size_hint=(0.96, 0.78), auto_dismiss=False)
         self.auto_popup = popup
-        start_button.bind(on_press=lambda _button: self.start_auto_paper_trader())
+        start_button.bind(on_press=self._on_start_paper_trader_pressed)
         stop_button.bind(on_press=lambda _button: self.stop_auto_paper_trader())
         data_start_button.bind(on_press=lambda _button: self.start_read_only_market_data())
         data_stop_button.bind(on_press=lambda _button: self.stop_read_only_market_data())
@@ -2544,6 +2544,28 @@ class FuturesAnalyzerApp(App):
         confirm.bind(on_press=confirm_rearm)
         popup.open()
 
+    def _on_start_paper_trader_pressed(self, _button=None):
+        """Keep unexpected start-handler failures inside the app and preserve a diagnostic."""
+        try:
+            self.start_auto_paper_trader()
+        except BaseException as exc:
+            detail = traceback.format_exc()
+            try:
+                os.makedirs(self.user_data_dir, exist_ok=True)
+                with open(os.path.join(self.user_data_dir, "worker-crash.log"),
+                          "a", encoding="utf-8") as stream:
+                    stream.write("\\n[START_BUTTON] " + detail + "\\n")
+            except Exception:
+                pass
+            try:
+                self.update_auto_status(
+                    "شروع موتور انجام نشد؛ برنامه باز می‌ماند. خطا: "
+                    + type(exc).__name__ + ": " + str(exc)[:180]
+                    + " | گزارش: worker-crash.log"
+                )
+            except Exception:
+                pass
+
     def start_auto_paper_trader(self):
         """Start a one-symbol, foreground-only paper simulation; never live orders."""
         # Do not reset live telemetry when the operator taps Start again
@@ -2727,7 +2749,10 @@ class FuturesAnalyzerApp(App):
         # Android 12+ restricts starting foreground services from background.
         keepalive_started = self._start_background_market_service()
         retained_count = min(builder.status()["closed_candles"], 23)
-        selected_history = coordinator.status().get(symbol, {})
+        # The multi-symbol coordinator is constructed inside the worker thread,
+        # after this UI callback returns. Never reference its local worker variable
+        # here; doing so raised NameError on every successful start-button tap.
+        selected_history = {}
         timeframe_counts = selected_history.get("timeframe_closed_candles", {})
         five_count = min(int(timeframe_counts.get("5", 0) or 0), 3)
         fifteen_count = min(int(timeframe_counts.get("15", 0) or 0), 2)
