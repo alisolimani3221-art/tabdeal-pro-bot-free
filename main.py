@@ -3814,7 +3814,7 @@ class FuturesAnalyzerApp(App):
                                 engine.halt_reason or "نامشخص", engine.halt_detail or "بدون جزئیات"
                             )
                         message_text = (
-                            engine_state_text + " | {}\\nسیگنال آخر: {} | قیمت: {:.8g}\\n"
+                            engine_state_text + " | {}\nسیگنال آخر: {} | قیمت: {:.8g}\\n"
                             "آخرین داده: {:.0f} ثانیه قبل | سرمایه مجازی: {:.4f} USDT | معاملات بسته: {}\\n"
                             "وضعیت ورود: {}\\nحداکثر ریسک هر معامله ۰٫۵٪؛ اهرم حداکثر ۳ برابر.\\n{}"
                         ).format(technical["symbol"], technical["signal"], technical["price"], age,
