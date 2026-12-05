@@ -3751,7 +3751,7 @@ class FuturesAnalyzerApp(App):
                         if self.auto_stop_event.is_set():
                             return
                         # Recover DATA_GAP only after the selected market has
-                        # rebuilt the full contiguous 1m/5m/15m history window.
+                        # rebuilt the required contiguous one-minute history window.
                         if engine.halted and engine.halt_reason == "DATA_GAP":
                             selected_history = coordinator.status(now=now).get(symbol, {})
                             if (engine.position is not None
@@ -3805,10 +3805,18 @@ class FuturesAnalyzerApp(App):
                                 app.close()
                             except Exception:
                                 pass
+                        engine_state_text = (
+                            "موتور آزمایشی متوقف است؛ علت: {} | جزئیات: {}"
+                            if engine.halted else "موتور آزمایشی فعال است"
+                        )
+                        if engine.halted:
+                            engine_state_text = engine_state_text.format(
+                                engine.halt_reason or "نامشخص", engine.halt_detail or "بدون جزئیات"
+                            )
                         message_text = (
-                            "شبیه‌ساز فعال | {}\nسیگنال آخر: {} | قیمت: {:.8g}\n"
-                            "آخرین داده: {:.0f} ثانیه قبل | سرمایه مجازی: {:.4f} USDT | معاملات بسته: {}\n"
-                            "وضعیت ورود: {}\nحداکثر ریسک هر معامله ۰٫۵٪؛ اهرم حداکثر ۳ برابر.\n{}"
+                            engine_state_text + " | {}\\nسیگنال آخر: {} | قیمت: {:.8g}\\n"
+                            "آخرین داده: {:.0f} ثانیه قبل | سرمایه مجازی: {:.4f} USDT | معاملات بسته: {}\\n"
+                            "وضعیت ورود: {}\\nحداکثر ریسک هر معامله ۰٫۵٪؛ اهرم حداکثر ۳ برابر.\\n{}"
                         ).format(technical["symbol"], technical["signal"], technical["price"], age,
                                  result["equity"], result["closed_trades"],
                                  diagnose_signal(technical), event_text)
