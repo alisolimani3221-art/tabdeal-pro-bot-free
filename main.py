@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.75"
+APP_VERSION = "1.76"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -131,7 +131,6 @@ from orderbook_poller import fetch_order_book_snapshot
 from risk_analysis import analyze_klines, calculate_position_risk, recommend_leverage
 from market_format import format_market_value
 from market_candles import TradeCandleBuilder
-from multi_timeframe import analyze_multi_timeframe
 from candle_history import (load_candle_cache, save_candle_cache,
                             validate_closed_candles, archive_candle_cache)
 from candle_archive import (record_closed_candles, count_closed_candles,
@@ -2510,7 +2509,7 @@ class FuturesAnalyzerApp(App):
                         self.auto_engine = paper_engine
                         paper_rearmed = True
                     elif paper_engine.halt_reason == "DATA_GAP":
-                        # Keep halted until fresh continuous multi-timeframe history is rebuilt.
+                        # Keep halted until fresh contiguous one-minute history is rebuilt.
                         self.auto_engine = paper_engine
                         paper_rearmed = True
                     else:
@@ -2747,25 +2746,15 @@ class FuturesAnalyzerApp(App):
                 selected_history = active_coordinator.status().get(symbol, {})
             except Exception:
                 selected_history = {}
-        timeframe_counts = selected_history.get("timeframe_closed_candles", {})
-        five_count = min(int(timeframe_counts.get("5", 0) or 0), 3)
-        fifteen_count = min(int(timeframe_counts.get("15", 0) or 0), 2)
         if selected_history.get("market_history_ready") is True:
-            if (selected_history.get("multi_timeframe_agreement") is True
-                    and selected_history.get("one_minute_entry_trigger") is True):
-                warmup_text = (
-                    "تاریخچه ۱/۵/۱۵ دقیقه آماده است؛ جهت ۵m/۱۵m و ماشهٔ ۱m تأیید شده‌اند."
-                )
-            else:
-                warmup_text = (
-                    "تاریخچه آماده است: ۱m {}/۲۳، ۵m {}/۳، ۱۵m {}/۲؛ "
-                    "منتظر هم‌جهتی ۵m/۱۵m و ماشهٔ ورود ۱m هستیم."
-                ).format(retained_count, five_count, fifteen_count)
+            warmup_text = (
+                "تاریخچهٔ پیوستهٔ یک‌دقیقه‌ای آماده است؛ ورود فقط با سیگنال کندل بستهٔ ۱m بررسی می‌شود."
+            )
         else:
             warmup_text = (
-                "گرم‌سازی چندبازه‌ای: ۱m {}/۲۳، ۵m {}/۳، ۱۵m {}/۲؛ "
-                "تا تکمیل تاریخچه و تأیید جهت، ورود آزمایشی قفل است."
-            ).format(retained_count, five_count, fifteen_count)
+                "گرم‌سازی یک‌دقیقه‌ای: {}/۲۳ کندل بسته و پیوسته؛ "
+                "تا تکمیل تاریخچه، ورود آزمایشی قفل است."
+            ).format(retained_count)
         status_text = (
             "در حال اتصال به جریان معاملات " + symbol + ".\n"
             "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ ریسک هر معامله: حداکثر ۰٫۵٪؛ "
@@ -3014,13 +3003,10 @@ class FuturesAnalyzerApp(App):
                     else secondary_candle_cache.builder_for(market)
                 ),
                 max_snapshot_age=30.0,
-                # Higher-timeframe close structure sets the 5m/15m bias;
-                # a closed 1m SMA10/RSI trigger times entry. The 1m label itself
-                # may be neutral, and candle body color never overrides rising
-                # or falling higher-timeframe close structure.
-                analyze_with_context=lambda candles, now_ms: analyze_multi_timeframe(
-                    candles, now_ms,
-                    lambda rows: analyze_klines(rows, max_missing_intervals=0),
+                # Paper entries use closed 1-minute candles only. Higher
+                # timeframes remain display/context data, never entry gates.
+                analyze_with_context=lambda candles, now_ms: analyze_klines(
+                    candles, max_missing_intervals=0
                 ),
             )
         except Exception as coordinator_exc:
@@ -3765,7 +3751,7 @@ class FuturesAnalyzerApp(App):
                         if self.auto_stop_event.is_set():
                             return
                         # Recover DATA_GAP only after the selected market has
-                        # rebuilt the full contiguous 1m/5m/15m history window.
+                        # rebuilt the required contiguous one-minute history window.
                         if engine.halted and engine.halt_reason == "DATA_GAP":
                             selected_history = coordinator.status(now=now).get(symbol, {})
                             if (engine.position is not None
@@ -3819,8 +3805,16 @@ class FuturesAnalyzerApp(App):
                                 app.close()
                             except Exception:
                                 pass
+                        engine_state_text = (
+                            "موتور آزمایشی متوقف است؛ علت: {} | جزئیات: {}"
+                            if engine.halted else "موتور آزمایشی فعال است"
+                        )
+                        if engine.halted:
+                            engine_state_text = engine_state_text.format(
+                                engine.halt_reason or "نامشخص", engine.halt_detail or "بدون جزئیات"
+                            )
                         message_text = (
-                            "شبیه‌ساز فعال | {}\nسیگنال آخر: {} | قیمت: {:.8g}\n"
+                            engine_state_text + " | {}\nسیگنال آخر: {} | قیمت: {:.8g}\n"
                             "آخرین داده: {:.0f} ثانیه قبل | سرمایه مجازی: {:.4f} USDT | معاملات بسته: {}\n"
                             "وضعیت ورود: {}\nحداکثر ریسک هر معامله ۰٫۵٪؛ اهرم حداکثر ۳ برابر.\n{}"
                         ).format(technical["symbol"], technical["signal"], technical["price"], age,

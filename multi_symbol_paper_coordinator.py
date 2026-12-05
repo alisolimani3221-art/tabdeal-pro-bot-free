@@ -10,7 +10,6 @@ import threading
 import time
 
 from market_candles import TradeCandleBuilder
-from multi_timeframe import TRADE_TIMEFRAMES_MINUTES, aggregate_closed_timeframes
 
 
 _SYMBOL_RE = re.compile(r"[A-Z0-9]+_USDT")
@@ -316,58 +315,29 @@ class MultiSymbolPaperCoordinator:
                 received = state["last_trade_monotonic"]
                 age = None if received is None else current - received
                 snapshot = state["latest_technical"]
-                timeframe = (
-                    snapshot.get("timeframe_analysis")
-                    if isinstance(snapshot, dict) else None
-                )
-                timeframe = timeframe if isinstance(timeframe, dict) else {}
-                # Derive actual 1m/5m/15m closed-bar progress from the
-                # selected builder even before an analysis snapshot exists.
-                one_minute_closed = builder_status.get("closed_candles", 0)
-                timeframe_counts = {"1": one_minute_closed, "5": 0, "15": 0}
-                try:
-                    latest_market_time = getattr(state["builder"], "last_timestamp_ms", None)
-                    if type(latest_market_time) is int and latest_market_time > 0:
-                        aggregated = aggregate_closed_timeframes(
-                            state["builder"].candles_for_analysis(),
-                            latest_market_time,
-                        )
-                        timeframe_counts["5"] = len(aggregated[5])
-                        timeframe_counts["15"] = len(aggregated[15])
-                    else:
-                        # Test doubles or legacy builders may expose only the
-                        # latest analyzed timeframe counters.
-                        raw_counts = timeframe.get("closed_candles")
-                        if isinstance(raw_counts, dict):
-                            for key in ("5", "15"):
-                                value = raw_counts.get(key)
-                                if type(value) is int and value >= 0:
-                                    timeframe_counts[key] = value
-                except (AttributeError, TypeError, ValueError, OverflowError):
-                    pass
                 snapshot_fresh = bool(
                     snapshot is not None and age is not None
                     and 0 <= age <= self.max_snapshot_age
                 )
-                timeframe_ready = bool(
-                    type(timeframe_counts["1"]) is int and timeframe_counts["1"] >= 23
-                    and timeframe_counts["5"] >= 3
-                    and timeframe_counts["15"] >= 1
-                )
-                fifteen_minute_confirmation_ready = timeframe_counts["15"] >= 2
-                market_history_ready = bool(
-                    builder_status.get("ready") is True
-                    and timeframe_ready and fifteen_minute_confirmation_ready
-                )
-                timeframe_agreement = timeframe.get("agreement") is True
-                timeframe_entry_trigger = timeframe.get("entry_trigger") is True
+                one_minute_closed = builder_status.get("closed_candles", 0)
                 one_minute_signal = (
                     snapshot.get("signal") if isinstance(snapshot, dict) else None
                 )
-                one_minute_ready = (
+                one_minute_ready = bool(
                     type(one_minute_closed) is int and one_minute_closed >= 23
                     and one_minute_signal in ("BULLISH", "BEARISH")
                 )
+                # Only contiguous, validated 1m history is required for entry.
+                # 5m/15m counters remain zero-valued compatibility fields.
+                timeframe_counts = {"1": one_minute_closed, "5": 0, "15": 0}
+                market_history_ready = bool(
+                    builder_status.get("ready") is True
+                    and type(one_minute_closed) is int and one_minute_closed >= 23
+                )
+                timeframe_ready = False
+                fifteen_minute_confirmation_ready = False
+                timeframe_agreement = False
+                timeframe_entry_trigger = one_minute_ready
                 result[symbol] = {
                     "accepted_trades": state["accepted_trades"],
                     "rejected_trades": state["rejected_trades"],
@@ -380,9 +350,7 @@ class MultiSymbolPaperCoordinator:
                     "one_minute_entry_trigger": timeframe_entry_trigger,
                     "timeframe_closed_candles": timeframe_counts,
                     "entry_ready": bool(
-                        snapshot_fresh and market_history_ready
-                        and timeframe_agreement and timeframe_entry_trigger
-                        and one_minute_ready
+                        snapshot_fresh and market_history_ready and one_minute_ready
                     ),
                     "last_analysis_error": state["last_analysis_error"],
                     "builder": builder_status,
