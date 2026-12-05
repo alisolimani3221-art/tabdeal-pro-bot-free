@@ -23,9 +23,10 @@ android.numeric_version = 172
 android.allow_backup = False
 android.release_artifact = apk
 
+# Keep the exact python-for-android revision and manifest injection used by the user-confirmed v1.63 APK.
 p4a.branch = develop
-android.add_src = android_src
 p4a.commit = 32994bea648eddf6808477ac91cd74632287a7fe
+android.add_src = android_src
 p4a.extra_args = --extra-manifest-application-xml "<service android:name=\"org.tabdeal.futuresanalyzer.MarketKeepService\" android:exported=\"false\" android:foregroundServiceType=\"specialUse\"><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Continuous user-requested read-only futures market monitoring while the app is backgrounded\" /></service>"
 android.accept_sdk_license = True
 
