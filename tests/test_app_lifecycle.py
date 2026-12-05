@@ -229,7 +229,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.update_auto_status.assert_called_once()
         self.assertIn("worker-crash.log", app.update_auto_status.call_args.args[0])
 
-    def test_on_start_keeps_ui_in_safe_mode_without_spawning_workers(self):
+    def test_on_start_delays_only_readonly_worker_until_ui_is_stable(self):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app = LifecycleHarness(self.temp.name)
@@ -237,10 +237,15 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app.start_read_only_market_data = Mock()
             app.on_start()
 
-        self.assertEqual(clock.schedule_once.call_count, 0)
+        clock.schedule_once.assert_called_once()
+        callback, delay = clock.schedule_once.call_args.args
+        self.assertEqual(delay, 8.0)
         self.assertTrue(app._safe_start_mode)
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
+        callback(0)
+        app.start_read_only_market_data.assert_called_once_with(start_keepalive=False)
+        app.start_auto_paper_trader.assert_not_called()
         app.on_stop()
 
     def test_confirmed_rearm_schedules_paper_runner_automatically(self):
