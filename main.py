@@ -4364,12 +4364,9 @@ class FuturesAnalyzerApp(App):
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
-        worker = getattr(self, "auto_trader_thread", None)
-        if (worker is None or not worker.is_alive()) and getattr(self, "auto_engine", None) is not None:
-            Clock.schedule_once(
-                lambda _dt: self.start_auto_paper_trader(), 0.5
-            )
-        self._schedule_automatic_market_check(delay=0.8, force=False)
+        # Safe-start diagnostic release: do not spawn market or paper workers
+        # automatically during Activity recreation. The operator can start them
+        # from the UI after confirming the home screen remains stable.
         return True
 
     def _start_order_book_polling_if_verified(self):
@@ -4450,33 +4447,25 @@ class FuturesAnalyzerApp(App):
                     "{}: {}".format(type(exc).__name__, str(exc)[:160])
                 )
 
-        # Start the paper-only public market stream automatically after Kivy's
-        # UI is initialized. start_auto_paper_trader() repeats every safety gate,
-        # restores persisted state, and refuses emergency/loss halts. It never
-        # submits exchange orders. Scheduling avoids starting worker/UI updates
-        # before the application has completed its startup lifecycle.
-        Clock.schedule_once(
-            lambda _dt: self.start_auto_paper_trader(), 0.5
-        )
-
-        def start_data_if_paper_runner_is_blocked(_dt):
-            paper_worker = getattr(self, "auto_trader_thread", None)
-            if paper_worker is not None and paper_worker.is_alive():
-                return
-            data_worker = getattr(self, "read_only_market_data_thread", None)
-            if data_worker is None or not data_worker.is_alive():
-                # Safety halts must stop execution, not public candle collection.
-                # Restore read-only market data automatically without re-arming
-                # the paper engine or touching any risk state.
-                self.start_read_only_market_data()
-
-        Clock.schedule_once(start_data_if_paper_runner_is_blocked, 1.5)
-        # The main screen must restore its public market connection and order
-        # book automatically on every fresh app launch; do not require the
-        # operator to tap "بررسی اتصال" again.
-        auto_check = getattr(self, "_schedule_automatic_market_check", None)
-        if callable(auto_check):
-            auto_check(delay=1.2, force=True)
+        # v1.73 safe-start isolation:
+        # Keep launch limited to the Kivy UI and local diagnostics. The previous
+        # startup path launched the paper stream, a fallback read-only stream,
+        # and a REST connectivity scan within 1.5 seconds of each other. This
+        # diagnostic build intentionally starts none of them automatically.
+        # No exchange orders are possible in this release. User-triggered
+        # controls remain available after the home screen is stable.
+        self._safe_start_mode = True
+        try:
+            if getattr(self, "connection", None) is not None:
+                self.connection.text = fa(
+                    "برنامه در حالت شروع ایمن اجرا شد؛ برای اتصال بازار، بررسی اتصال را دستی بزنید."
+                )
+            if getattr(self, "analysis", None) is not None:
+                self.analysis.text = fa(
+                    "شروع خودکار موتور و جریان بازار در این نسخهٔ تشخیصی غیرفعال است."
+                )
+        except Exception:
+            pass
 
     def on_stop(self):
         # on_stop can run when the Activity closes even though the user only
