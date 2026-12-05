@@ -133,14 +133,15 @@ class PaperTraderTests(unittest.TestCase):
         snapshot = prepare_live_market_snapshot(original, 100.5)
         self.assertIsNone(rank_signal(snapshot))
 
-    def test_missing_five_minute_risk_range_blocks_entry(self):
+    def test_missing_five_minute_risk_range_does_not_block_one_minute_entry(self):
         candidate = setup()
         candidate["timeframe_analysis"]["risk_range_by_timeframe"].pop("5")
         self.assertIsNotNone(rank_signal(candidate))
 
-    def test_five_minute_recent_range_controls_protective_stop_distance(self):
+    def test_one_minute_atr_controls_protective_stop_distance(self):
         candidate = setup()
-        candidate["atr14"] = 0.2
+        candidate.pop("timeframe_analysis", None)
+        candidate["atr14"] = 2.0
         engine = PaperTradingEngine()
         result = engine.process_scan([candidate])
         self.assertEqual(result["events"][0]["event"], "OPENED")
@@ -149,18 +150,18 @@ class PaperTraderTests(unittest.TestCase):
         self.assertAlmostEqual(position["entry"] - position["stop"], 6.0)
         self.assertAlmostEqual(position["target"] - position["entry"], 12.0)
 
-    def test_early_five_minute_bias_is_rejected_until_fifteen_minute_confirmation(self):
+    def test_early_five_minute_bias_does_not_block_one_minute_entry(self):
         candidate = setup()
         candidate["timeframe_analysis"]["closed_candles"]["15"] = 1
         candidate["timeframe_analysis"]["signals"]["15"] = "BEARISH"
         candidate["timeframe_analysis"]["15m_confirmation_ready"] = False
-        self.assertIsNone(rank_signal(candidate))
+        self.assertIsNotNone(rank_signal(candidate))
 
-    def test_two_closed_fifteen_minute_bars_are_enough_for_paper_entry(self):
+    def test_fifteen_minute_bars_are_not_required_for_paper_entry(self):
         candidate = setup()
-        candidate["timeframe_analysis"]["closed_candles"]["15"] = 2
-        candidate["timeframe_analysis"]["signals"]["15"] = "BULLISH"
-        candidate["timeframe_analysis"]["15m_confirmation_ready"] = True
+        candidate["timeframe_analysis"]["closed_candles"]["15"] = 0
+        candidate["timeframe_analysis"]["signals"]["15"] = "BEARISH"
+        candidate["timeframe_analysis"]["15m_confirmation_ready"] = False
         self.assertIsNotNone(rank_signal(candidate))
 
     def test_one_minute_neutral_label_does_not_override_five_and_fifteen_bias(self):
