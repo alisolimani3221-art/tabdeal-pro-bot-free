@@ -2235,7 +2235,7 @@ class FuturesAnalyzerApp(App):
         else:
             self.update_auto_status("قفل انحصاری اجرای برنامه در حافظه داخلی برقرار است؛ شبیه‌ساز فقط آزمایشی است و سفارش واقعی ارسال نمی‌کند.")
 
-    def start_read_only_market_data(self):
+    def start_read_only_market_data(self, start_keepalive=True):
         """Start public candle collection without touching any paper-trading gate."""
         thread = getattr(self, "read_only_market_data_thread", None)
         if thread is not None and thread.is_alive():
