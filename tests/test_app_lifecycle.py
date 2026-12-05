@@ -63,8 +63,6 @@ class LifecycleHarness:
     _persist_paper_engine_state = LIFECYCLE_GLOBALS["_persist_paper_engine_state"]
 
     def _stop_background_market_service(self):
-        # Native Android service calls are intentionally stubbed in this
-        # platform-neutral lifecycle harness.
         return True
 
     def _start_background_market_service(self):
@@ -112,7 +110,6 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-
     def test_pre_kivy_bootstrap_installs_python_and_native_crash_capture(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         install_at = source.index("_install_early_crash_diagnostics()")
@@ -131,21 +128,16 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_start_stop_restart_recovers_persisted_emergency_halt(self):
         first = LifecycleHarness(self.temp.name)
         first.on_start()
-
         self.assertTrue(first.runtime_lock_ready)
         self.assertTrue(first.runtime_guard.held)
         self.assertIsNotNone(first.coordinator_session)
         first.coordinator_session.emergency_stop("lifecycle integration test")
         first.on_stop()
         self.assertFalse(first.runtime_guard.held)
-
-        # A fresh app instance must reload the durable halt and fail closed.
         second = LifecycleHarness(self.temp.name)
         second.on_start()
         self.assertTrue(second.runtime_lock_ready)
         self.assertTrue(second.runtime_guard.held)
-        # Keep the validated session available for guarded diagnostics/re-arm UI,
-        # but the persisted halt must still block the paper runner.
         self.assertIsNotNone(second.coordinator_session)
         self.assertTrue(second.coordinator_session.snapshot()["halted"])
         self.assertIn("PaperRunnerGateError", second.coordinator_session_error)
@@ -156,31 +148,21 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_on_start_contains_unexpected_native_startup_failure_and_logs_it(self):
         app = LifecycleHarness(self.temp.name)
-        app._stop_background_market_service = Mock(
-            side_effect=RuntimeError("simulated native service startup failure")
-        )
-
-        # A platform/native startup exception must not escape Kivy's lifecycle
-        # callback and close the main screen.
+        app._stop_background_market_service = Mock(side_effect=RuntimeError("simulated native service startup failure"))
         self.assertIsNone(app.on_start())
         crash_log = Path(self.temp.name) / "startup-crash.log"
         self.assertTrue(crash_log.is_file())
-        self.assertIn("simulated native service startup failure",
-                      crash_log.read_text(encoding="utf-8"))
+        self.assertIn("simulated native service startup failure", crash_log.read_text(encoding="utf-8"))
         app.update_auto_status.assert_called_once()
         self.assertIn("RuntimeError", app.startup_error)
 
     def test_on_start_contains_base_exception_and_logs_it(self):
         app = LifecycleHarness(self.temp.name)
-        app._on_start_unprotected = Mock(
-            side_effect=KeyboardInterrupt("simulated startup interruption")
-        )
-
+        app._on_start_unprotected = Mock(side_effect=KeyboardInterrupt("simulated startup interruption"))
         self.assertIsNone(app.on_start())
         crash_log = Path(self.temp.name) / "startup-crash.log"
         self.assertTrue(crash_log.is_file())
-        self.assertIn("simulated startup interruption",
-                      crash_log.read_text(encoding="utf-8"))
+        self.assertIn("simulated startup interruption", crash_log.read_text(encoding="utf-8"))
         self.assertIn("KeyboardInterrupt", app.startup_error)
 
     def test_worker_normal_early_return_publishes_terminal_state(self):
@@ -195,10 +177,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app._paper_stream_worker_guarded("BTC_USDT", Mock(), engine)
-
         self.assertEqual(app.auto_health["worker_phase"], "halted_by_safety")
-        self.assertEqual(app.auto_health["worker_stop_reason"],
-                         "DAILY_MAX_LOSS: daily limit reached")
+        self.assertEqual(app.auto_health["worker_stop_reason"], "DAILY_MAX_LOSS: daily limit reached")
         clock.schedule_once.assert_called_once()
         self.assertIn("DAILY_MAX_LOSS", clock.schedule_once.call_args.args[0].__defaults__[0])
 
@@ -206,24 +186,17 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app = LifecycleHarness(self.temp.name)
         app.auto_health_lock = threading.RLock()
         app.auto_health = {}
-        app._paper_stream_worker = Mock(
-            side_effect=RuntimeError("simulated worker thread crash")
-        )
+        app._paper_stream_worker = Mock(side_effect=RuntimeError("simulated worker thread crash"))
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app._paper_stream_worker_guarded("BTC_USDT", Mock(), Mock())
-
-        # UI updates are deliberately marshalled onto Kivy's main thread.
-        # Execute the scheduled callback as the event loop would.
         clock.schedule_once.assert_called_once()
         callback, delay = clock.schedule_once.call_args.args
         self.assertEqual(delay, 0)
         callback(0)
-
         crash_log = Path(self.temp.name) / "worker-crash.log"
         self.assertTrue(crash_log.is_file())
-        self.assertIn("simulated worker thread crash",
-                      crash_log.read_text(encoding="utf-8"))
+        self.assertIn("simulated worker thread crash", crash_log.read_text(encoding="utf-8"))
         self.assertEqual(app.auto_health["worker_phase"], "worker_crashed")
         self.assertTrue(app.auto_stop_event.is_set())
         app.update_auto_status.assert_called_once()
@@ -234,17 +207,9 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         start_at = source.index("    def start_auto_paper_trader(self):")
         end_at = source.index("\n    def _stop_auto_worker", start_at)
         start_method = source[start_at:end_at]
-
-        # The coordinator is constructed inside the background worker, after
-        # start_auto_paper_trader() has already returned to the Kivy event loop.
-        # Reading a bare local name here raises NameError and closes the app.
-        self.assertNotRegex(start_method, r"(?<![A-Za-z0-9_])coordinator\\.status\\(")
-        self.assertIn(
-            'active_coordinator = getattr(self, "auto_multi_symbol_coordinator", None)',
-            start_method,
-        )
+        self.assertNotRegex(start_method, r"(?<![A-Za-z0-9_])coordinator\.status\(")
+        self.assertIn('active_coordinator = getattr(self, "auto_multi_symbol_coordinator", None)', start_method)
         self.assertIn("self.auto_multi_symbol_coordinator = None", start_method)
-
 
     def test_on_start_keeps_ui_in_safe_mode_without_spawning_workers(self):
         clock = Mock()
@@ -253,7 +218,6 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app.start_auto_paper_trader = Mock()
             app.start_read_only_market_data = Mock()
             app.on_start()
-
         self.assertEqual(clock.schedule_once.call_count, 0)
         self.assertTrue(app._safe_start_mode)
         app.start_auto_paper_trader.assert_not_called()
@@ -266,7 +230,6 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app = LifecycleHarness(self.temp.name)
             app.start_auto_paper_trader = Mock()
             app._schedule_rearmed_paper_runner()
-
         clock.schedule_once.assert_called_once()
         callback, delay = clock.schedule_once.call_args.args
         self.assertEqual(delay, 0.5)
@@ -277,43 +240,23 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_confirmed_rearm_callback_rearms_and_schedules_runner(self):
         buttons = []
         session = Mock()
-        session.snapshot.return_value = {
-            "halted": True,
-            "halt_reason": "operator emergency stop",
-            "intents": {},
-        }
+        session.snapshot.return_value = {"halted": True, "halt_reason": "operator emergency stop", "intents": {}}
         guard = Mock(held=True)
         app = LifecycleHarness(self.temp.name)
         app.runtime_guard = guard
         app.coordinator_session = session
         app.auto_trader_thread = None
         app._schedule_rearmed_paper_runner = Mock()
-
         def make_button(**kwargs):
             button = FakeButton(**kwargs)
             buttons.append(button)
             return button
-
         readiness = Mock()
-        globals_patch = {
-            "BoxLayout": Mock(return_value=Mock()),
-            "Label": Mock(),
-            "Button": make_button,
-            "Popup": FakePopup,
-            "dp": lambda value: value,
-            "FONT_NAME": "test-font",
-            "assistant_rtl_text": lambda value: value,
-            "fa": lambda value: value,
-            "fa_plain": lambda value: value,
-            "ensure_paper_runner_ready": readiness,
-        }
+        globals_patch = {"BoxLayout": Mock(return_value=Mock()), "Label": Mock(), "Button": make_button, "Popup": FakePopup, "dp": lambda value: value, "FONT_NAME": "test-font", "assistant_rtl_text": lambda value: value, "fa": lambda value: value, "fa_plain": lambda value: value, "ensure_paper_runner_ready": readiness}
         with patch.dict(LIFECYCLE_GLOBALS, globals_patch):
             app.request_rearm_paper_runner()
             self.assertEqual(len(buttons), 2)
-            # The callback resolves module globals when pressed, so keep the
-            # injected readiness/UI dependencies patched for the full action.
             buttons[0].press()
-
         session.rearm_after_operator_stop.assert_called_once_with()
         readiness.assert_called_once_with(guard, session)
         app._schedule_rearmed_paper_runner.assert_called_once_with()
@@ -321,40 +264,22 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_failed_rearm_readiness_rolls_back_halt_and_never_starts(self):
         buttons = []
         session = Mock()
-        session.snapshot.return_value = {
-            "halted": True,
-            "halt_reason": "operator emergency stop",
-            "intents": {},
-        }
+        session.snapshot.return_value = {"halted": True, "halt_reason": "operator emergency stop", "intents": {}}
         guard = Mock(held=True)
         app = LifecycleHarness(self.temp.name)
         app.runtime_guard = guard
         app.coordinator_session = session
         app.auto_trader_thread = None
         app._schedule_rearmed_paper_runner = Mock()
-
         def make_button(**kwargs):
             button = FakeButton(**kwargs)
             buttons.append(button)
             return button
-
         readiness = Mock(side_effect=RuntimeError("readiness rejected"))
-        globals_patch = {
-            "BoxLayout": Mock(return_value=Mock()),
-            "Label": Mock(),
-            "Button": make_button,
-            "Popup": FakePopup,
-            "dp": lambda value: value,
-            "FONT_NAME": "test-font",
-            "assistant_rtl_text": lambda value: value,
-            "fa": lambda value: value,
-            "fa_plain": lambda value: value,
-            "ensure_paper_runner_ready": readiness,
-        }
+        globals_patch = {"BoxLayout": Mock(return_value=Mock()), "Label": Mock(), "Button": make_button, "Popup": FakePopup, "dp": lambda value: value, "FONT_NAME": "test-font", "assistant_rtl_text": lambda value: value, "fa": lambda value: value, "fa_plain": lambda value: value, "ensure_paper_runner_ready": readiness}
         with patch.dict(LIFECYCLE_GLOBALS, globals_patch):
             app.request_rearm_paper_runner()
             buttons[0].press()
-
         session.rearm_after_operator_stop.assert_called_once_with()
         readiness.assert_called_once_with(guard, session)
         session.emergency_stop.assert_called_once_with("operator emergency stop")
@@ -365,13 +290,11 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         guard = Mock()
         guard.start.return_value = False
         guard.error = "simulated flock failure"
-
         with patch.dict(LIFECYCLE_GLOBALS, {"AppRuntimeGuard": Mock(return_value=guard)}) as patched:
             session_factory = Mock()
             patched["TradeCoordinatorSession"] = session_factory
             app = LifecycleHarness(self.temp.name)
             app.on_start()
-
         self.assertFalse(app.runtime_lock_ready)
         session_factory.assert_not_called()
         self.assertIsNone(app.coordinator_session)
@@ -381,29 +304,17 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app = LifecycleHarness(self.temp.name)
         app.on_start()
         self.assertTrue(app.runtime_guard.held)
-
         class StuckWorker:
             alive = True
-
-            def is_alive(self):
-                return self.alive
-
-            def join(self, timeout):
-                self.join_timeout = timeout
-
+            def is_alive(self): return self.alive
+            def join(self, timeout): self.join_timeout = timeout
         worker = StuckWorker()
         socket = Mock()
         app.auto_trader_thread = worker
         app.auto_ws = socket
-
         app.on_stop()
-        # A live, explicitly active monitor is retained by the same-process
-        # foreground service when the Activity closes or moves away.
         socket.close.assert_not_called()
         self.assertTrue(app.runtime_guard.held)
-
-        # Once the worker is actually stopped, shutdown must close its socket
-        # and release the app-wide lock.
         worker.alive = False
         app.on_stop()
         socket.close.assert_called_once_with()
@@ -412,37 +323,18 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_emergency_stop_closes_and_persists_even_when_worker_is_still_alive(self):
         app = LifecycleHarness(self.temp.name)
         engine = PaperTradingEngine(capital=8)
-        engine.process_scan([{
-            "symbol": "AAA_USDT", "price": 100, "sma10": 99, "sma20": 98,
-            "rsi14": 56, "atr14": 0.8, "signal": "BULLISH",
-            "closed_candles": 23, "candle_open_time": 60_000,
-            "timeframe_analysis": {"ready": True, "agreement": True,
-            "direction": "BULLISH", "entry_trigger": True,
-            "15m_confirmation_ready": True,
-            "entry_trigger_direction": "BULLISH", "required_minutes": [1, 5, 15],
-            "closed_candles": {"1": 1439, "5": 288, "15": 96},
-            "signals": {
-                "1": "BULLISH", "5": "BULLISH", "15": "BULLISH"},
-            "risk_range_by_timeframe": {"5": 1.6}},
-        }])
+        engine.process_scan([{"symbol": "AAA_USDT", "price": 100, "sma10": 99, "sma20": 98, "rsi14": 56, "atr14": 0.8, "signal": "BULLISH", "closed_candles": 23, "candle_open_time": 60000, "timeframe_analysis": {"ready": True, "agreement": True, "direction": "BULLISH", "entry_trigger": True, "15m_confirmation_ready": True, "entry_trigger_direction": "BULLISH", "required_minutes": [1, 5, 15], "closed_candles": {"1": 1439, "5": 288, "15": 96}, "signals": {"1": "BULLISH", "5": "BULLISH", "15": "BULLISH"}, "risk_range_by_timeframe": {"5": 1.6}}}])
         self.assertIsNotNone(engine.position)
-
         class SlowWorker:
-            def __init__(self):
-                self.join_calls = []
-            def is_alive(self):
-                return True
-            def join(self, timeout):
-                self.join_calls.append(timeout)
-
+            def __init__(self): self.join_calls = []
+            def is_alive(self): return True
+            def join(self, timeout): self.join_calls.append(timeout)
         worker = SlowWorker()
         socket = Mock()
         app.auto_engine = engine
         app.auto_trader_thread = worker
         app.auto_ws = socket
-
         app.stop_auto_paper_trader()
-
         self.assertTrue(app.auto_stop_event.is_set())
         socket.close.assert_called_once_with()
         self.assertEqual(worker.join_calls, [0.0, 3.0])
@@ -455,11 +347,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             recovered = PaperTradingEngine.restore_state(json.load(state_file))
         self.assertTrue(recovered.halted)
         self.assertIsNone(recovered.position)
-        blocked = recovered.process_scan([{
-            "symbol": "AAA_USDT", "price": 101, "sma10": 99, "sma20": 98,
-            "rsi14": 56, "atr14": 0.8, "signal": "BULLISH",
-            "closed_candles": 21, "candle_open_time": 120_000,
-        }])
+        blocked = recovered.process_scan([{"symbol": "AAA_USDT", "price": 101, "sma10": 99, "sma20": 98, "rsi14": 56, "atr14": 0.8, "signal": "BULLISH", "closed_candles": 21, "candle_open_time": 120000}])
         self.assertTrue(blocked["halted"])
         self.assertEqual(blocked["halt_reason"], "EMERGENCY_STOP")
         self.assertEqual(blocked["events"], [])
@@ -467,9 +355,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_worker_distinguishes_process_restore_from_brief_websocket_reconnect(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        self.assertIn(
-            'recovered_open_symbol = (engine.position.get("symbol")', source
-        )
+        self.assertIn('recovered_open_symbol = (engine.position.get("symbol")', source)
         self.assertIn("startup_recovered_open_symbol = recovered_open_symbol", source)
         self.assertIn("nonlocal startup_recovered_open_symbol, reconnect_force_close_symbol", source)
         self.assertIn("startup_recovery = startup_recovered_open_symbol == symbol", source)
@@ -478,6 +364,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("position_recovery_requires_flatten(", source)
         self.assertIn("effective_position_risk_gap(", source)
         self.assertIn("coordinator.reconcile_tick(", source)
+
     def test_paper_trade_history_displays_persisted_utc_entry_and_exit_times(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         self.assertIn('trade.get("entry_time_utc")', source)
@@ -499,7 +386,6 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("position market stale; protective gap close failed", source)
         self.assertIn("شبیه‌ساز متوقف شد", source)
 
-
     def test_websocket_close_callback_records_close_reason_for_diagnostics(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("            def on_close(ws, close_status_code, close_message):")
@@ -515,9 +401,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         worker.is_alive.return_value = True
         app.auto_trader_thread = worker
         app.auto_health = {"health_state": "ACTIVE", "selected_symbol_trade_count": 7}
-
         app.start_auto_paper_trader()
-
         self.assertEqual(app.auto_health["health_state"], "ACTIVE")
         self.assertEqual(app.auto_health["selected_symbol_trade_count"], 7)
         app.update_auto_status.assert_called_once()
@@ -526,9 +410,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app = LifecycleHarness(self.temp.name)
         app.runtime_guard = Mock(held=False)
         app.coordinator_session = Mock()
-
         app.start_auto_paper_trader()
-
         app.update_auto_status.assert_called_once()
         self.assertIn("شروع شبیه‌ساز مسدود شد", app.update_auto_status.call_args.args[0])
         self.assertIsNone(app.auto_trader_thread)
@@ -538,34 +420,22 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.on_start()
         self.assertIsNotNone(app.coordinator_session)
         app.on_stop()
-
-        recovered = TradeCoordinatorSession(
-            os.path.join(self.temp.name, "trade-state.json"),
-            max_open_positions=1,
-        )
+        recovered = TradeCoordinatorSession(os.path.join(self.temp.name, "trade-state.json"), max_open_positions=1)
         snapshot = recovered.snapshot()
         self.assertIs(snapshot["halted"], False)
         self.assertEqual(snapshot["intents"], {})
-
 
     def test_concurrent_paper_state_persistence_is_serialized_and_atomic(self):
         app = LifecycleHarness(self.temp.name)
         engine = PaperTradingEngine(capital=8)
         errors = []
-
         def persist_many():
             try:
-                for _ in range(25):
-                    app._persist_paper_engine_state(engine)
-            except Exception as exc:
-                errors.append(exc)
-
+                for _ in range(25): app._persist_paper_engine_state(engine)
+            except Exception as exc: errors.append(exc)
         workers = [threading.Thread(target=persist_many) for _ in range(8)]
-        for worker in workers:
-            worker.start()
-        for worker in workers:
-            worker.join(timeout=5.0)
-
+        for worker in workers: worker.start()
+        for worker in workers: worker.join(timeout=5.0)
         self.assertTrue(all(not worker.is_alive() for worker in workers))
         self.assertEqual(errors, [])
         state_path = os.path.join(self.temp.name, "paper-engine-state.json")
@@ -574,30 +444,14 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(restored.cash, engine.cash)
         self.assertFalse(os.path.exists(state_path + ".tmp"))
 
-
-
     def test_shutdown_persists_open_paper_position_for_tick_recovery(self):
         app = LifecycleHarness(self.temp.name)
         app.on_start()
         engine = PaperTradingEngine(capital=8)
-        engine.process_scan([{
-            "symbol": "AAA_USDT", "price": 100, "sma10": 99, "sma20": 98,
-            "rsi14": 56, "atr14": 0.8, "signal": "BULLISH",
-            "closed_candles": 23, "candle_open_time": 60_000,
-            "timeframe_analysis": {"ready": True, "agreement": True,
-            "direction": "BULLISH", "entry_trigger": True,
-            "15m_confirmation_ready": True,
-            "entry_trigger_direction": "BULLISH", "required_minutes": [1, 5, 15],
-            "closed_candles": {"1": 1439, "5": 288, "15": 96},
-            "signals": {
-                "1": "BULLISH", "5": "BULLISH", "15": "BULLISH"},
-            "risk_range_by_timeframe": {"5": 1.6}},
-        }])
+        engine.process_scan([{"symbol": "AAA_USDT", "price": 100, "sma10": 99, "sma20": 98, "rsi14": 56, "atr14": 0.8, "signal": "BULLISH", "closed_candles": 23, "candle_open_time": 60000, "timeframe_analysis": {"ready": True, "agreement": True, "direction": "BULLISH", "entry_trigger": True, "15m_confirmation_ready": True, "entry_trigger_direction": "BULLISH", "required_minutes": [1, 5, 15], "closed_candles": {"1": 1439, "5": 288, "15": 96}, "signals": {"1": "BULLISH", "5": "BULLISH", "15": "BULLISH"}, "risk_range_by_timeframe": {"5": 1.6}}}])
         self.assertIsNotNone(engine.position)
         app.auto_engine = engine
-
         app.on_stop()
-
         state_path = os.path.join(self.temp.name, "paper-engine-state.json")
         with open(state_path, "r", encoding="utf-8") as state_file:
             recovered = PaperTradingEngine.restore_state(json.load(state_file))
@@ -610,12 +464,10 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         first.on_start()
         self.assertIsNotNone(first.coordinator_session)
         self.assertFalse(first.coordinator_session.snapshot()["halted"])
-
         first.stop_auto_paper_trader()
         self.assertTrue(first.coordinator_session.snapshot()["halted"])
         first.on_stop()
         self.assertFalse(first.runtime_guard.held)
-
         restarted = LifecycleHarness(self.temp.name)
         restarted.on_start()
         self.assertIsNotNone(restarted.coordinator_session)
@@ -626,25 +478,17 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         restarted.on_stop()
         self.assertFalse(restarted.runtime_guard.held)
 
-
     def test_shutdown_persistence_failure_latches_durable_coordinator_halt(self):
         app = LifecycleHarness(self.temp.name)
         app.on_start()
         self.assertIsNotNone(app.coordinator_session)
         app.auto_engine = Mock()
-        app._persist_paper_engine_state = Mock(
-            side_effect=OSError("simulated disk write failure")
-        )
-
+        app._persist_paper_engine_state = Mock(side_effect=OSError("simulated disk write failure"))
         app.on_stop()
-
         state = app.coordinator_session.snapshot()
         self.assertTrue(state["halted"])
         self.assertIn("persistence", state["halt_reason"].lower())
-        self.assertTrue(any(
-            "ذخیره" in str(call.args[0]) or "persist" in str(call.args[0]).lower()
-            for call in app.update_auto_status.call_args_list
-        ))
+        self.assertTrue(any("ذخیره" in str(call.args[0]) or "persist" in str(call.args[0]).lower() for call in app.update_auto_status.call_args_list))
         self.assertFalse(app.runtime_guard.held)
 
 
