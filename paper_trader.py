@@ -202,7 +202,7 @@ def prepare_live_market_snapshot(technical, live_price):
 
 
 def rank_signal(technical):
-    """Validate a 1m entry trigger against 5m/15m structure and 5m risk range."""
+    """Validate a paper-entry setup using closed one-minute candles only."""
     if not isinstance(technical, dict):
         return None
     signal = technical.get("signal")
@@ -215,40 +215,6 @@ def rank_signal(technical):
     if (isinstance(candle_open_time, bool) or
             not isinstance(candle_open_time, int) or candle_open_time <= 0):
         return None
-
-    # A paper entry must carry explicit, complete higher-timeframe evidence.
-    # The 1m categorical label may be NEUTRAL; the closed 1m trigger is checked
-    # below against SMA10/RSI while 5m and 15m close structure set the direction.
-    timeframe = technical.get("timeframe_analysis")
-    if not isinstance(timeframe, dict):
-        return None
-    if (timeframe.get("ready") is not True
-            or timeframe.get("agreement") is not True
-            or timeframe.get("entry_trigger") is not True
-            or timeframe.get("15m_confirmation_ready") is not True
-            or timeframe.get("direction") != signal
-            or timeframe.get("entry_trigger_direction") != signal):
-        return None
-    counts = timeframe.get("closed_candles")
-    if not isinstance(counts, dict):
-        return None
-    for key, minimum in (("1", 23), ("5", 3), ("15", 2)):
-        value = counts.get(key)
-        if type(value) is not int or value < minimum:
-            return None
-    signals = timeframe.get("signals")
-    if (not isinstance(signals, dict)
-            or signals.get("5") != signal
-            or signals.get("15") != signal):
-        return None
-    ranges = timeframe.get("risk_range_by_timeframe")
-    if not isinstance(ranges, dict):
-        return None
-    try:
-        five_minute_range = _positive(ranges.get("5"), "five-minute risk range")
-    except (TypeError, ValueError, OverflowError):
-        return None
-
     symbol = str(technical.get("symbol", "")).strip().upper()
     if not re.fullmatch(r"[A-Z0-9]+_?USDT", symbol):
         return None
@@ -280,53 +246,23 @@ def rank_signal(technical):
     score = trend_strength * 10.0 + momentum_strength - volatility_pct * 0.5
     if not math.isfinite(score):
         return None
-    # Use the larger of 1m ATR and recent completed 5m true range so stops
-    # are not accidentally tightened to noisy one-minute fluctuations.
-    management_range = max(atr, five_minute_range)
     return {
         "symbol": symbol, "side": signal, "price": price,
-        "risk_range": management_range, "signal_atr": atr, "rsi": rsi,
+        "risk_range": atr, "signal_atr": atr, "rsi": rsi,
         "candle_open_time": candle_open_time,
         "volatility_pct": volatility_pct, "score": score,
-        "management_timeframe": "5m",
     }
 
 
 def diagnose_signal(technical):
-    """Explain the 1m trigger and 5m/15m confirmation gates."""
+    """Explain one-minute-only eligibility without consulting other timeframes."""
     if not isinstance(technical, dict):
         return "داده تحلیل نامعتبر است"
-    timeframe = technical.get("timeframe_analysis")
-    if not isinstance(timeframe, dict):
-        return "تأیید چندبازه‌ای ۱، ۵ و ۱۵ دقیقه موجود نیست؛ ورود قفل است"
-    counts = timeframe.get("closed_candles", {})
-    if not isinstance(counts, dict):
-        counts = {}
-    if timeframe.get("ready") is not True:
-        one = counts.get("1", 0)
-        five = counts.get("5", 0)
-        fifteen = counts.get("15", 0)
-        return (
-            "گرم‌سازی چندبازه‌ای: ۱ دقیقه {} از ۲۳، ۵ دقیقه {} از ۳، "
-            "۱۵ دقیقه {} از ۲ کندل بسته‌شده"
-        ).format(one, five, fifteen)
-    if timeframe.get("15m_confirmation_ready") is not True:
-        return "برای تأیید جهت بازار، هنوز دو کندل بسته‌شدهٔ ۱۵ دقیقه‌ای کامل نشده است"
-    if timeframe.get("agreement") is not True:
-        signals = timeframe.get("signals", {})
-        if isinstance(signals, dict):
-            return "جهت ساختار قیمت ۵ و ۱۵ دقیقه همسو نیست؛ ورود تا تأیید هم‌جهتی قفل است"
-        return "تأیید ساختار ۵ و ۱۵ دقیقه معتبر نیست؛ ورود قفل است"
-    if timeframe.get("entry_trigger") is not True:
-        if technical.get("signal") == "NEUTRAL":
-            return "ماشهٔ ورود یک‌دقیقه‌ای هنوز جهت روشن ندارد؛ ورود مسدود است"
-        return "جهت ۵ و ۱۵ دقیقه تأیید شده؛ منتظر ماشهٔ ورود یک‌دقیقه‌ای (بسته‌شدن و RSI) هستیم"
-
     signal = technical.get("signal")
     if signal == "NEUTRAL":
-        return "ماشهٔ ورود یک‌دقیقه‌ای هنوز جهت روشن ندارد؛ ورود مسدود است"
+        return "روند کندل‌های یک‌دقیقه‌ای هنوز جهت روشن ندارد؛ ورود مسدود است"
     if signal not in ("BULLISH", "BEARISH"):
-        return "جهت سیگنال چندبازه‌ای قابل‌شناسایی نیست"
+        return "جهت سیگنال یک‌دقیقه‌ای قابل‌شناسایی نیست"
     count = technical.get("closed_candles")
     if type(count) is not int or count < 23:
         return "داده کافی نیست: حداقل ۲۳ کندل بسته‌شدهٔ یک‌دقیقه‌ای لازم است"
@@ -344,12 +280,8 @@ def diagnose_signal(technical):
         _positive(technical["sma20"], "sma20")
         rsi = float(technical["rsi14"])
         atr = _positive(technical["atr14"], "one-minute atr14")
-        ranges = timeframe.get("risk_range_by_timeframe")
-        if not isinstance(ranges, dict):
-            raise ValueError("missing five-minute risk range")
-        _positive(ranges.get("5"), "five-minute risk range")
     except (KeyError, TypeError, ValueError, OverflowError):
-        return "یکی از شاخص‌های قیمت، میانگین، RSI، ATR یا دامنهٔ ریسک ۵ دقیقه نامعتبر است"
+        return "یکی از شاخص‌های قیمت، میانگین، RSI یا ATR یک‌دقیقه‌ای نامعتبر است"
     if not math.isfinite(rsi) or not 0 <= rsi <= 100:
         return "مقدار RSI نامعتبر است"
     volatility = atr / price * 100.0
@@ -365,7 +297,7 @@ def diagnose_signal(technical):
             return "ورود فروش رد شد: بسته‌شدن کندل یک‌دقیقه‌ای باید پایین‌تر از SMA10 باشد"
         if not 30 < rsi < 50:
             return "ورود فروش رد شد: RSI یک‌دقیقه‌ای باید بیشتر از ۳۰ و کمتر از ۵۰ باشد"
-    return "تأیید شده: جهت ۵ و ۱۵ دقیقه و ماشهٔ یک‌دقیقه‌ای کامل است؛ مدیریت حد ضرر/هدف بر پایهٔ دامنهٔ ۵ دقیقه انجام می‌شود"
+    return "شرایط سیگنال یک‌دقیقه‌ای تأیید شده؛ ورود آزمایشی مجاز است"
 
 
 class PaperTradingEngine:
