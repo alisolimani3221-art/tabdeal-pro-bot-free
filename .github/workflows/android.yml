@@ -79,6 +79,7 @@ on:
       - fix/v1.79-remove-30s-forced-paper-exit-20261206
       - fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206
       - fix/v1.81-per-symbol-candle-watermark-20261206
+      - fix/v1.82-market-history-recovery-20261206
       # Isolated v1.53 staged-warmup regression verification branch.
     paths:
       - 'main.py'
