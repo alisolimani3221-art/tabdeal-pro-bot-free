@@ -1,6 +1,7 @@
 import ast
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import threading
@@ -39,6 +40,7 @@ METHOD_NODES = [
 ]
 LIFECYCLE_GLOBALS = {
     "os": os,
+    "re": re,
     "json": json,
     "threading": threading,
     "traceback": traceback,
