@@ -1,6 +1,7 @@
 import unittest
 
 from multi_symbol_paper_coordinator import MultiSymbolPaperCoordinator
+from market_candles import TradeCandleBuilder
 
 
 class FakeBuilder:
@@ -107,6 +108,31 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         coordinator = self.make_coordinator()
         with self.assertRaisesRegex(ValueError, "subscribed"):
             coordinator.finalize_due(180_000, symbol="SOL_USDT")
+
+    def test_fast_secondary_market_cannot_finalize_selected_market_early(self):
+        coordinator = MultiSymbolPaperCoordinator(
+            ("BTC_USDT", "ETH_USDT"), analyze, prepare,
+            builder_factory=TradeCandleBuilder,
+        )
+        btc_open = 100 * 60_000 + 10_000
+        eth_fast = 101 * 60_000 + 45_000
+        btc_later_same_minute = 100 * 60_000 + 50_000
+
+        self.assertTrue(coordinator.on_trade(
+            self.trade("BTC_USDT", timestamp_ms=btc_open), received_at=10
+        )["accepted"])
+        self.assertTrue(coordinator.on_trade(
+            self.trade("ETH_USDT", timestamp_ms=eth_fast), received_at=11
+        )["accepted"])
+
+        coordinator.finalize_due(eth_fast, symbol="ETH_USDT")
+        btc_later = coordinator.on_trade(
+            self.trade("BTC_USDT", timestamp_ms=btc_later_same_minute), received_at=12
+        )
+        self.assertTrue(btc_later["accepted"])
+        btc_builder = coordinator.states["BTC_USDT"]["builder"]
+        self.assertEqual(btc_builder.current["open_time"], 100 * 60_000)
+        self.assertEqual(len(btc_builder.closed), 0)
 
     def test_contextual_analyzer_receives_exchange_event_timestamp(self):
         received = []
