@@ -468,12 +468,41 @@ class TradeCandleBuilder:
         return rows
 
     def status(self):
+        contiguous = self._contiguous_closed_tail_count()
+        usable_closed = contiguous if self._fresh_contiguous_required else len(self.closed)
+        forming_open = (
+            self.current.get("open_time") if isinstance(self.current, dict) else None
+        )
+        last_closed_open = self.closed[-1][0] if self.closed else None
+        forming_adjacent = bool(
+            forming_open is not None and last_closed_open is not None
+            and forming_open == last_closed_open + self.interval_ms
+        )
+        blockers = []
+        if usable_closed < MIN_ANALYSIS_CANDLES:
+            blockers.append("insufficient_contiguous_closed_candles")
+        if self.current is None:
+            blockers.append("missing_forming_candle")
+        elif self.closed and not forming_adjacent:
+            blockers.append("forming_candle_not_adjacent")
+        if self.discard_next_close:
+            blockers.append("first_partial_candle_pending")
+        if self._resume_bucket is not None:
+            blockers.append("reconnect_continuity_check_pending")
+        if self._reconnect_warmup_pending:
+            blockers.append("reconnect_warmup_pending")
         return {"symbol": self.symbol, "closed_candles": len(self.closed),
                 "has_forming_candle": self.current is not None,
+                "forming_open_time_ms": forming_open,
+                "last_closed_open_time_ms": last_closed_open,
+                "forming_adjacent": forming_adjacent,
                 "monitor_ready": self.monitor_ready,
                 "analysis_required_candles": MIN_ANALYSIS_CANDLES,
-                "contiguous_closed_candles": self._contiguous_closed_tail_count(),
+                "contiguous_closed_candles": contiguous,
+                "usable_closed_candles": usable_closed,
                 "fresh_contiguous_required": self._fresh_contiguous_required,
+                "discard_next_close": self.discard_next_close,
+                "ready_blockers": blockers,
                 "ready": self.is_ready, "gaps": self.gaps,
                 "reconnect_check_pending": self._resume_bucket is not None,
                 "reconnect_warmup_pending": self._reconnect_warmup_pending,
