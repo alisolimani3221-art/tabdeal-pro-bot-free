@@ -2743,7 +2743,15 @@ class FuturesAnalyzerApp(App):
         self.market_monitor_intent_path = os.path.join(
             self.user_data_dir, "market-monitor-intent.json"
         )
-        save_market_monitor_intent(self.market_monitor_intent_path, symbol, mode="paper")
+        try:
+            save_market_monitor_intent(self.market_monitor_intent_path, symbol, mode="paper")
+        except Exception as intent_error:
+            # Keep the current foreground session usable, but make the lost
+            # lifecycle persistence visible rather than silently claiming recovery.
+            self.update_auto_status(
+                "ذخیرهٔ درخواست ادامهٔ پایش ناموفق بود: "
+                + type(intent_error).__name__
+            )
         self.auto_trader_thread.start()
         # Start the foreground service while the Activity is visibly active;
         # Android 12+ restricts starting foreground services from background.
