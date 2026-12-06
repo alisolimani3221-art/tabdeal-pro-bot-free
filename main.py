@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.78"
+APP_VERSION = "1.79"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -3905,26 +3905,11 @@ class FuturesAnalyzerApp(App):
                 while not watchdog_stop.wait(5.0):
                     if self.auto_stop_event.is_set():
                         return
-                    position = engine.position
-                    if isinstance(position, dict):
-                        position_symbol = position.get("symbol")
-                        position_market = coordinator.status().get(position_symbol, {})
-                        position_age = position_market.get("last_trade_age_seconds")
-                        if (not isinstance(position_age, (int, float))
-                                or position_age > 30.0):
-                            reconnect_force_close_symbol = position_symbol
-                            Clock.schedule_once(
-                                lambda dt, market=position_symbol, age=position_age: self.update_auto_status(
-                                    "داده نماد دارای موقعیت باز ({}) بیش از ۳۰ ثانیه تازه نیست؛ "
-                                    "برای حفاظت، اتصال بازنشانی می‌شود و موقعیت در اولین قیمت تازه همان نماد بسته خواهد شد. "
-                                    "سن آخرین داده: {}.".format(market, "ناموجود" if age is None else int(age))
-                                ), 0
-                            )
-                            try:
-                                app.close()
-                            except Exception:
-                                pass
-                            return
+                    # Do not close a paper position merely because its market
+                    # has been quiet for 30 seconds. The stream-wide watchdog
+                    # below reconnects transport; on the first fresh tick,
+                    # candle continuity decides whether the gap is recoverable.
+                    # Normal stop/target checks still run on that fresh tick.
                     if stream_watchdog.is_stale():
                         silent_for = stream_watchdog.seconds_since_valid_trade()
                         Clock.schedule_once(
