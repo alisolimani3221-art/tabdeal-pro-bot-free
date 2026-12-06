@@ -3026,11 +3026,11 @@ class FuturesAnalyzerApp(App):
             subscribed_symbols=list(subscription_symbols),
             per_symbol_health=coordinator.status(),
         )
-        market_event_watermark_ms = None
-
-        def finalize_market_candles(watermark_ms):
-            """Advance closes only from the validated market-wide event-time watermark."""
-            finalized = coordinator.finalize_due(watermark_ms, grace_ms=30_000)
+        def finalize_market_candles(watermark_ms, event_symbol):
+            """Finalize only the market whose own fresh trade advanced this watermark."""
+            finalized = coordinator.finalize_due(
+                watermark_ms, grace_ms=30_000, symbol=event_symbol
+            )
             selected_result = finalized.get(symbol, {})
             if selected_result.get("finalized") and builder.closed:
                 try:
@@ -3151,7 +3151,7 @@ class FuturesAnalyzerApp(App):
             def on_message(ws, message):
                 nonlocal last_processed_bucket, last_progress_count
                 nonlocal last_status_update, received_messages, valid_messages, control_messages, retry_attempt
-                nonlocal startup_recovered_open_symbol, reconnect_force_close_symbol, market_event_watermark_ms
+                nonlocal startup_recovered_open_symbol, reconnect_force_close_symbol
                 received_messages += 1
                 self._update_engine_health(received_messages=received_messages)
                 # This socket is a market-wide broadcast. Parse each event's
@@ -3222,13 +3222,9 @@ class FuturesAnalyzerApp(App):
                     return
                 event_timestamp_ms = parsed.get("timestamp_ms")
                 if isinstance(event_timestamp_ms, int) and not isinstance(event_timestamp_ms, bool):
-                    market_event_watermark_ms = (
-                        event_timestamp_ms if market_event_watermark_ms is None
-                        else max(market_event_watermark_ms, event_timestamp_ms)
-                    )
-                    # A fresh subscribed-market trade advances the broadcast watermark.
-                    # The 30-second grace tolerates cross-symbol delivery reordering.
-                    finalize_market_candles(market_event_watermark_ms)
+                    # Never let another symbol's faster clock finalize this market's
+                    # forming candle. Each symbol advances only its own event-time watermark.
+                    finalize_market_candles(event_timestamp_ms, event_symbol)
                 if event_symbol != symbol:
                     counts = dict(
                         getattr(self, "auto_health", {}).get(
