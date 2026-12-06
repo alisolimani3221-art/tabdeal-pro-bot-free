@@ -3,7 +3,7 @@
 import math
 
 
-MAX_CONTINUOUS_RECONNECT_SECONDS = 30.0
+MAX_CONTINUOUS_RECONNECT_SECONDS = 300.0
 
 
 def reconnect_age_requires_flatten(age_seconds):
