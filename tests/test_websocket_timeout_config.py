@@ -33,10 +33,14 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertTrue(calls, "paper runner must start its WebSocketApp")
         kwargs = {kw.arg: kw.value for kw in calls[0].keywords}
         self.assertNotIn("timeout", kwargs)
-        self.assertEqual(ast.literal_eval(kwargs["ping_interval"]), 20)
-        # Allow a longer pong response window to avoid false disconnects on
-        # Android/mobile networks while retaining the explicit watchdog.
+        # websocket-client rejects ping intervals that are not greater than
+        # the pong timeout; keep a 10s margin for Android radio-resume delays.
+        self.assertEqual(ast.literal_eval(kwargs["ping_interval"]), 40)
         self.assertEqual(ast.literal_eval(kwargs["ping_timeout"]), 30)
+        self.assertGreater(
+            ast.literal_eval(kwargs["ping_interval"]),
+            ast.literal_eval(kwargs["ping_timeout"]),
+        )
         self.assertEqual(ast.literal_eval(kwargs["reconnect"]), 0)
         self.assertIn("sslopt", kwargs)
         self.assertIn("tabdeal_websocket_ssl_options", ast.unparse(kwargs["sslopt"]))
