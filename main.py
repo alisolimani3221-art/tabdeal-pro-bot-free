@@ -3090,8 +3090,7 @@ class FuturesAnalyzerApp(App):
 
             def on_open(ws):
                 nonlocal connected_once, last_processed_bucket, total_reconnects
-                nonlocal reconnect_force_close_symbol, market_event_watermark_ms
-                market_event_watermark_ms = None
+                nonlocal reconnect_force_close_symbol
                 socket_diagnostics["opened"] = True
                 market_connection_state["opened_at"] = time.monotonic()
                 stream_watchdog.connected()
