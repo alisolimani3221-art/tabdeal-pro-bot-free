@@ -4449,6 +4449,9 @@ class FuturesAnalyzerApp(App):
         )
 
     def on_resume(self):
+        # Safe-start diagnostic release: do not launch a fresh monitor merely
+        # because the Activity resumed. Restore only a previously persisted,
+        # explicit paper-monitor intent if Android ended its worker.
         # Resume order-book polling and restore the user's existing paper monitor
         # if Android ended its worker while the Activity was backgrounded.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
