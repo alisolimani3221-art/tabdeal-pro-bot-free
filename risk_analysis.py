@@ -141,16 +141,19 @@ def analyze_klines(candles, interval_ms=CANDLE_INTERVAL_MS, max_missing_interval
 
 
 def analyze_live_one_minute(candles):
-    """Analyze the live 1m stream, allowing one explicitly bounded reconnect gap.
+    """Analyze only the latest 23 closed 1m candles plus the forming candle.
 
-    TradeCandleBuilder retains history only for a short reconnect gap of at
-    most two missing minute intervals. The indicator layer must use the same
-    policy; larger or multiple gaps remain rejected by analyze_klines.
+    Older cached/reconnect gaps outside the active decision window must not
+    poison current analysis. A gap inside the latest 23 closed candles remains
+    a hard rejection; no entry is allowed until a fresh contiguous window exists.
     """
+    if not isinstance(candles, (list, tuple)):
+        return analyze_klines(candles, interval_ms=CANDLE_INTERVAL_MS,
+                              max_missing_intervals=0)
+    rows = list(candles[-24:])
     return analyze_klines(
-        candles, interval_ms=CANDLE_INTERVAL_MS, max_missing_intervals=2
+        rows, interval_ms=CANDLE_INTERVAL_MS, max_missing_intervals=0
     )
-
 
 def calculate_position_risk(capital, risk_percent, entry_price, stop_percent,
                             leverage=1.0, reward_risk=2.0,
