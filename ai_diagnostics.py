@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.81"
+APP_VERSION = "1.83"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -172,19 +172,70 @@ def _engine_health(app, worker_alive):
                 "1m: {}/23 (only contiguous 1m candles required)"
             ).format(min(one_minute_count, 23))
     progress = []
+    readiness = []
     if isinstance(per_symbol, dict):
         for market in sorted(per_symbol):
             status = per_symbol.get(market)
             builder_status = status.get("builder") if isinstance(status, dict) else None
             counts = status.get("timeframe_closed_candles") if isinstance(status, dict) else None
             counts = counts if isinstance(counts, dict) else {}
-            one = builder_status.get("closed_candles") if isinstance(builder_status, dict) else counts.get("1")
+            one = (
+                builder_status.get(
+                    "contiguous_closed_candles",
+                    builder_status.get("closed_candles", counts.get("1")),
+                )
+                if isinstance(builder_status, dict) else counts.get("1")
+            )
             if type(one) is int and one >= 0:
                 progress.append("{} 1m={}/23".format(market, min(one, 23)))
+            if isinstance(builder_status, dict):
+                blockers = builder_status.get("ready_blockers")
+                blockers = blockers if isinstance(blockers, list) else []
+                usable = builder_status.get("usable_closed_candles", one)
+                ready = builder_status.get("ready") is True
+                analysis_error = status.get("last_analysis_error") if isinstance(status, dict) else None
+                detail = "{}: ready={}, contiguous={}, usable={}, forming={}, adjacent={}, blockers={}".format(
+                    market, ready, one, usable,
+                    builder_status.get("has_forming_candle"),
+                    builder_status.get("forming_adjacent"),
+                    ",".join(str(item) for item in blockers) or "none",
+                )
+                if analysis_error:
+                    detail += ", analysis_error=" + str(analysis_error)[:120]
+                readiness.append(detail)
     result["per_symbol_candle_progress"] = " | ".join(progress[:5]) if progress else "not recorded"
+    result["per_symbol_readiness"] = " | ".join(readiness[:5]) if readiness else "not recorded"
     result["health_state"] = state
     result["thread_alive"] = bool(worker_alive)
     return result
+
+
+def build_worker_status_line(app):
+    """Describe worker liveness separately from verified market-stream health."""
+    worker_thread = getattr(app, "auto_trader_thread", None)
+    worker_alive = bool(worker_thread is not None and worker_thread.is_alive())
+    if not worker_alive:
+        return "STOPPED"
+
+    health = _engine_health(app, worker_alive)
+    state_labels = {
+        "ACTIVE": "فعال",
+        "WARMING_UP": "در حال تکمیل تاریخچه کندل",
+        "WAITING_FOR_FIRST_SCAN": "آماده تحلیل؛ در انتظار اسکن",
+        "SCAN_STALE": "اسکن قدیمی",
+        "SELECTED_SYMBOL_STALE": "داده نماد انتخابی قدیمی",
+        "WAITING_FOR_SELECTED_SYMBOL_TRADE": "در انتظار معامله نماد انتخابی",
+        "CONNECTING_OR_DISCONNECTED": "در حال اتصال یا اتصال قطع",
+        "BLOCKED_BY_SAFETY": "مسدود با قفل ایمنی",
+        "WORKER_STOPPED": "متوقف",
+    }
+    state = health.get("health_state", "UNKNOWN")
+    state_text = state_labels.get(state, state)
+    socket_text = "متصل" if health.get("websocket_connected") else "قطع/درحال اتصال"
+    phase = str(health.get("worker_phase") or "نامشخص")[:64]
+    return "ALIVE؛ سلامت جریان: {}؛ WebSocket: {}؛ مرحله: {}".format(
+        state_text, socket_text, phase
+    )
 
 
 def _read_only_market_data_health(app):
@@ -393,6 +444,7 @@ def build_engine_health_report_lines(app):
         "بازه هر کندل (ثانیه): " + value("candle_interval_seconds", "60"),
         "پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: " + value("timeframe_history_progress", "در انتظار داده"),
         "پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
+        "علت دقیق آماده‌نبودن کندل‌ساز هر نماد: " + value("per_symbol_readiness", "ثبت نشده"),
         "نمادهای تحت پایش موتور: " + (
             "، ".join(health.get("subscribed_symbols", []))
             if isinstance(health.get("subscribed_symbols"), list) and health.get("subscribed_symbols")

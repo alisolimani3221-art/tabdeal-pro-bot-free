@@ -11,8 +11,9 @@ from collections import deque
 
 MIN_MONITOR_CANDLES = 5
 MIN_ANALYSIS_CANDLES = 23
-# A brief reconnect gap may retain older closed bars, but only after one full
-# post-reconnect candle closes. Larger gaps still force a complete warm-up.
+# A brief reconnect gap may retain older closed bars for diagnostics, but
+# analysis waits for 23 fully observed contiguous post-reconnect candles.
+# Larger gaps still force a complete warm-up.
 MAX_RETAINED_RECONNECT_MISSING_MINUTES = 2
 
 
@@ -49,6 +50,7 @@ class TradeCandleBuilder:
         # is forming, but that bucket itself is incomplete and must be dropped.
         self._restored_partial_bucket = False
         self._preserve_history_after_partial = False
+        self._fresh_contiguous_required = False
 
     @staticmethod
     def _positive(value, name):
@@ -111,10 +113,10 @@ class TradeCandleBuilder:
                 # Reject it conservatively so reconnect replay cannot double-count.
                 return self._reject("out_of_order")
             # Keep a short reconnect discontinuity explicit rather than
-            # throwing away an otherwise useful indicator window. The first
-            # resumed bucket is partial and is dropped; analysis stays blocked
-            # until one complete post-reconnect candle has closed. At most two
-            # missing minute bars are tolerated; larger gaps fail closed.
+            # throwing away older diagnostic history. The first resumed
+            # bucket is partial and is dropped; entry analysis remains blocked
+            # until 23 fully observed contiguous post-reconnect candles exist.
+            # At most two missing minute bars are tolerated; larger gaps fail closed.
             reference_bucket = self.closed[-1][0] if self.closed else self._resume_bucket
             missing_minutes = max(
                 0, (bucket - reference_bucket) // self.interval_ms - 1
@@ -133,6 +135,7 @@ class TradeCandleBuilder:
                     risk_gap_detected = False
                     self._preserve_history_after_partial = True
                     self._restored_partial_bucket = True
+                    self._fresh_contiguous_required = True
                     self.discard_next_close = False
                     self._reconnect_warmup_pending = True
                 else:
@@ -144,11 +147,12 @@ class TradeCandleBuilder:
                     self._reconnect_warmup_pending = False
                     self._restored_partial_bucket = False
                     self._preserve_history_after_partial = False
+                    self._fresh_contiguous_required = False
                     self.discard_next_close = True
             else:
                 # The resumed bucket is incomplete even when no whole minute
-                # was missed. Drop it at rollover, retain closed bars, and wait
-                # for the next fully observed minute before enabling analysis.
+                # was missed. Drop it at rollover, retain old bars for diagnostics,
+                # and rebuild the 23-candle contiguous analysis window.
                 if self.closed:
                     self._preserve_history_after_partial = True
                     self._restored_partial_bucket = True
@@ -205,9 +209,10 @@ class TradeCandleBuilder:
                     # 1m indicator window; higher timeframes still use only
                     # complete epoch-aligned buckets.
                     self._preserve_history_after_partial = False
+                    self._fresh_contiguous_required = True
                     self.last_reset_reason = "reconnect_partial_bucket_discarded_history_retained"
-                    # Keep the recovery gate closed until the next full bucket
-                    # has itself closed and been appended.
+                    # Keep the recovery gate closed until 23 contiguous full
+                    # post-reconnect buckets have closed and been appended.
                     self._reconnect_warmup_pending = True
                 else:
                     if self.closed:
@@ -221,7 +226,7 @@ class TradeCandleBuilder:
                     self._reconnect_warmup_pending = False
             elif not self.discard_next_close:
                 self.closed.append(self._as_row(self.current))
-                # One complete post-reconnect candle has now been retained.
+                # One complete candle has joined the fresh contiguous tail.
                 self._reconnect_warmup_pending = False
             else:
                 self.discard_next_close = False
@@ -326,6 +331,7 @@ class TradeCandleBuilder:
         self._resume_bucket = self.closed[-1][0]
         self._resume_last_timestamp_ms = self._resume_bucket + self.interval_ms - 1
         self._reconnect_warmup_pending = False
+        self._fresh_contiguous_required = False
         return len(self.closed)
 
     def reset_after_reconnect(self):
@@ -382,6 +388,7 @@ class TradeCandleBuilder:
         self.discard_next_close = True
         self._restored_partial_bucket = False
         self._preserve_history_after_partial = False
+        self._fresh_contiguous_required = False
 
     @staticmethod
     def _new_candle(bucket, price, quantity, timestamp):
@@ -422,25 +429,80 @@ class TradeCandleBuilder:
                 "candles": MIN_MONITOR_CANDLES, "signal": None,
                 "trade_allowed": False}
 
+    def _contiguous_closed_tail_count(self):
+        """Count only the newest uninterrupted run of fully closed candles."""
+        rows = list(self.closed)
+        if not rows:
+            return 0
+        count = 1
+        for index in range(len(rows) - 1, 0, -1):
+            if rows[index][0] - rows[index - 1][0] != self.interval_ms:
+                break
+            count += 1
+        return count
+
     @property
     def is_ready(self):
-        # Keep technical signals/entries gated until 23 closed candles and a
-        # live forming candle are present; analyze_klines excludes that last row.
-        return (len(self.closed) >= MIN_ANALYSIS_CANDLES and self.current is not None
+        # Retained pre-gap candles are useful for diagnostics, but cannot be
+        # mixed into the active indicator window. Require 23 consecutive
+        # post-gap closed candles plus the current forming candle.
+        contiguous = self._contiguous_closed_tail_count()
+        usable_closed = contiguous if self._fresh_contiguous_required else len(self.closed)
+        forming_is_adjacent = (
+            self.current is not None and bool(self.closed)
+            and self.current["open_time"] == self.closed[-1][0] + self.interval_ms
+        )
+        return (usable_closed >= MIN_ANALYSIS_CANDLES and forming_is_adjacent
                 and not self.discard_next_close and not self._reconnect_warmup_pending)
 
     def candles_for_analysis(self):
-        """Return chronological closed candles plus current forming candle."""
+        """Return only a safe analysis window plus the current forming candle."""
         rows = list(self.closed)
+        if self._fresh_contiguous_required:
+            # After a confirmed reconnect gap, older retained bars are archival
+            # only. Feed indicators exclusively the newest uninterrupted run.
+            contiguous = self._contiguous_closed_tail_count()
+            rows = rows[-contiguous:] if contiguous else []
         if self.current is not None:
             rows.append(self._as_row(self.current))
         return rows
 
     def status(self):
+        contiguous = self._contiguous_closed_tail_count()
+        usable_closed = contiguous if self._fresh_contiguous_required else len(self.closed)
+        forming_open = (
+            self.current.get("open_time") if isinstance(self.current, dict) else None
+        )
+        last_closed_open = self.closed[-1][0] if self.closed else None
+        forming_adjacent = bool(
+            forming_open is not None and last_closed_open is not None
+            and forming_open == last_closed_open + self.interval_ms
+        )
+        blockers = []
+        if usable_closed < MIN_ANALYSIS_CANDLES:
+            blockers.append("insufficient_contiguous_closed_candles")
+        if self.current is None:
+            blockers.append("missing_forming_candle")
+        elif self.closed and not forming_adjacent:
+            blockers.append("forming_candle_not_adjacent")
+        if self.discard_next_close:
+            blockers.append("first_partial_candle_pending")
+        if self._resume_bucket is not None:
+            blockers.append("reconnect_continuity_check_pending")
+        if self._reconnect_warmup_pending:
+            blockers.append("reconnect_warmup_pending")
         return {"symbol": self.symbol, "closed_candles": len(self.closed),
                 "has_forming_candle": self.current is not None,
+                "forming_open_time_ms": forming_open,
+                "last_closed_open_time_ms": last_closed_open,
+                "forming_adjacent": forming_adjacent,
                 "monitor_ready": self.monitor_ready,
                 "analysis_required_candles": MIN_ANALYSIS_CANDLES,
+                "contiguous_closed_candles": contiguous,
+                "usable_closed_candles": usable_closed,
+                "fresh_contiguous_required": self._fresh_contiguous_required,
+                "discard_next_close": self.discard_next_close,
+                "ready_blockers": blockers,
                 "ready": self.is_ready, "gaps": self.gaps,
                 "reconnect_check_pending": self._resume_bucket is not None,
                 "reconnect_warmup_pending": self._reconnect_warmup_pending,

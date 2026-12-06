@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.81"
+APP_VERSION = "1.83"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -148,7 +148,8 @@ from market_data_worker import ReadOnlyMarketDataWorker
 from openai_assistant import analyze_with_openai
 from ai_diagnostics import (build_ai_diagnostic_context,
                              build_engine_health_report_lines,
-                             build_orderbook_health_report_lines)
+                             build_orderbook_health_report_lines,
+                             build_worker_status_line)
 from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
 from app_runtime_guard import AppRuntimeGuard
 from trade_coordinator_session import TradeCoordinatorSession
@@ -165,6 +166,10 @@ from paper_gap_policy import (
     MAX_CONTINUOUS_RECONNECT_SECONDS,
     position_recovery_requires_flatten, effective_position_risk_gap,
     paper_halt_requires_worker_stop, paper_halt_should_preserve_existing_lock,
+)
+from market_monitor_intent import (
+    save_market_monitor_intent, load_market_monitor_intent,
+    clear_market_monitor_intent,
 )
 
 # Resolve the bundled font from both the app directory and Kivy resources.
@@ -1882,7 +1887,6 @@ class FuturesAnalyzerApp(App):
         report.bind(minimum_height=report.setter("height"))
 
         results = getattr(self, "last_diagnostic_results", {}) or {}
-        auto_running = bool(self.auto_trader_thread and self.auto_trader_thread.is_alive())
         font_status = "OK: " + str(FONT_PATH) if FONT_PATH else "MISSING: Persian font"
         latin_status = "OK: " + str(LATIN_FONT_PATH) if LATIN_FONT_PATH else "MISSING: Latin font"
         depth_status = "OK" if results.get("bids") and results.get("asks") else "NOT VERIFIED"
@@ -1954,7 +1958,7 @@ class FuturesAnalyzerApp(App):
             "آخرین خطای دریافت خودکار دفتر سفارش: " + str(getattr(self, "orderbook_last_error", "") or "ندارد")[:180],
             "تعداد ردیف خرید: " + str(len(results.get("bids", []))),
             "تعداد ردیف فروش: " + str(len(results.get("asks", []))),
-            "رشته پس‌زمینه معامله‌گر: " + ("ALIVE (سلامت جریان تأیید نشده)" if auto_running else "STOPPED"),
+            "رشته پس‌زمینه معامله‌گر: " + build_worker_status_line(self),
             "وضعیت پایدار هماهنگ‌کننده: " + coordinator_status,
             "وضعیت پایدار موتور آزمایشی: " + paper_state_status,
             "آخرین وضعیت موتور: " + str(getattr(self, "auto_worker_status", "هنوز گزارشی از موتور ثبت نشده"))[:240],
@@ -2733,6 +2737,21 @@ class FuturesAnalyzerApp(App):
             args=(symbol, builder, engine),
             daemon=True,
         )
+        # Persist only an explicit paper-mode request. A later Activity/process
+        # recreation may restore this monitor, but the normal safety gate and
+        # persisted position reconciliation still run before any paper scan.
+        self.market_monitor_intent_path = os.path.join(
+            self.user_data_dir, "market-monitor-intent.json"
+        )
+        try:
+            save_market_monitor_intent(self.market_monitor_intent_path, symbol, mode="paper")
+        except Exception as intent_error:
+            # Keep the current foreground session usable, but make the lost
+            # lifecycle persistence visible rather than silently claiming recovery.
+            self.update_auto_status(
+                "ذخیرهٔ درخواست ادامهٔ پایش ناموفق بود: "
+                + type(intent_error).__name__
+            )
         self.auto_trader_thread.start()
         # Start the foreground service while the Activity is visibly active;
         # Android 12+ restricts starting foreground services from background.
@@ -2787,6 +2806,13 @@ class FuturesAnalyzerApp(App):
 
     def stop_auto_paper_trader(self):
         """Halt the paper engine immediately; worker joining is best-effort cleanup."""
+        # An explicit operator stop cancels automatic lifecycle restoration.
+        try:
+            clear_market_monitor_intent(os.path.join(
+                self.user_data_dir, "market-monitor-intent.json"
+            ))
+        except OSError:
+            pass
         # First prevent new stream work and close the socket. Do not make the
         # simulated-position close conditional on the worker's join timeout:
         # emergency_close() serializes with process_scan() using the engine lock.
@@ -2878,6 +2904,13 @@ class FuturesAnalyzerApp(App):
                 worker_stop_reason=stop_reason,
             )
             if halted:
+                if halt_reason != "DATA_GAP":
+                    try:
+                        clear_market_monitor_intent(os.path.join(
+                            self.user_data_dir, "market-monitor-intent.json"
+                        ))
+                    except OSError:
+                        pass
                 message = (
                     "موتور به‌دلیل قفل ایمنی متوقف شد: {}. {} "
                     "قفل ایمنی حفظ شده است."
@@ -3641,12 +3674,16 @@ class FuturesAnalyzerApp(App):
                         if remaining > 0.0 and scan_stop.wait(remaining):
                             return
                     now = time.monotonic()
+                    # This is a completed periodic evaluation even when the
+                    # 23-candle gate correctly yields no entry candidates.
+                    # Refresh the diagnostic heartbeat here so an intentional
+                    # warm-up is never misreported as a dead/stale scan thread.
+                    last_scan = now
                     market_status = coordinator.status(now=now)
-                    # Keep per-symbol candle/timeframe diagnostics live even
-                    # while no fresh analysis candidate exists. Without this
-                    # heartbeat, the report can retain the startup 0/0/0
-                    # snapshot after the shared builder has accumulated bars.
-                    self._update_engine_health(per_symbol_health=market_status)
+                    self._update_engine_health(
+                        last_scan_at=last_scan,
+                        per_symbol_health=market_status,
+                    )
                     # The socket watchdog observes the whole broadcast, so a
                     # busy secondary market must not hide a prolonged silence on
                     # the market backing the open paper position. Use the same
@@ -3931,8 +3968,11 @@ class FuturesAnalyzerApp(App):
                 # websocket-client 1.8.0 has no run_forever(timeout=...) argument;
                 # ping/pong plus the validated-trade watchdog provide liveness.
                 app.run_forever(
-                    ping_interval=20,
-                    ping_timeout=10,
+                    # websocket-client requires ping_interval > ping_timeout.
+                    # A 40s interval with a 30s pong deadline leaves a valid
+                    # 10s response margin, including Android radio-resume delays.
+                    ping_interval=40,
+                    ping_timeout=30,
                     reconnect=0,
                     sslopt=tabdeal_websocket_ssl_options(certifi.where()),
                 )
@@ -4373,15 +4413,60 @@ class FuturesAnalyzerApp(App):
 
         Clock.schedule_once(run_check, max(0.1, float(delay)))
 
+    def _resume_paper_monitor_if_requested(self):
+        """Restore only a previously user-started paper monitor after safety checks."""
+        self._monitor_resume_pending = False
+        path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        intent = load_market_monitor_intent(path)
+        if not intent or intent.get("mode") != "paper":
+            return False
+        worker = getattr(self, "auto_trader_thread", None)
+        if worker is not None and worker.is_alive():
+            return True
+        symbol = intent["symbol"]
+        if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
+            clear_market_monitor_intent(path)
+            return False
+        self.current_symbol = symbol
+        spinner = getattr(self, "symbol_spinner", None)
+        if spinner is not None:
+            try:
+                spinner.text = symbol
+            except Exception:
+                pass
+        self.update_auto_status(
+            "درخواست قبلی پایش آزمایشی بازیابی شد؛ کنترل‌های ایمنی و تاریخچه دوباره بررسی می‌شوند."
+        )
+        self.start_auto_paper_trader()
+        return bool(
+            getattr(self, "auto_trader_thread", None) is not None
+            and self.auto_trader_thread.is_alive()
+        )
+
+    def _schedule_paper_monitor_resume(self, delay=1.0):
+        if getattr(self, "_monitor_resume_pending", False):
+            return
+        path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        if load_market_monitor_intent(path) is None:
+            return
+        self._monitor_resume_pending = True
+        Clock.schedule_once(
+            lambda _dt: self._resume_paper_monitor_if_requested(),
+            max(0.2, float(delay)),
+        )
+
     def on_resume(self):
-        # Resume the order-book timer after returning from Android background.
-        # The stream worker itself is restarted only if Android ended it.
+        # Safe-start diagnostic release: do not launch a fresh monitor merely
+        # because the Activity resumed. Restore only a previously persisted,
+        # explicit paper-monitor intent if Android ended its worker.
+        # Resume order-book polling and restore the user's existing paper monitor
+        # if Android ended its worker while the Activity was backgrounded.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
-        # Safe-start diagnostic release: do not spawn market or paper workers
-        # automatically during Activity recreation. The operator can start them
-        # from the UI after confirming the home screen remains stable.
+        worker = getattr(self, "auto_trader_thread", None)
+        if worker is None or not worker.is_alive():
+            self._schedule_paper_monitor_resume(delay=0.8)
         return True
 
     def _start_order_book_polling_if_verified(self):
@@ -4470,6 +4555,9 @@ class FuturesAnalyzerApp(App):
         # No exchange orders are possible in this release. User-triggered
         # controls remain available after the home screen is stable.
         self._safe_start_mode = True
+        # Do not start a new monitor on a fresh install. Restore only a durable
+        # paper-monitor intent created by an earlier explicit user start.
+        self._schedule_paper_monitor_resume(delay=1.5)
         try:
             if getattr(self, "connection", None) is not None:
                 self.connection.text = fa(
