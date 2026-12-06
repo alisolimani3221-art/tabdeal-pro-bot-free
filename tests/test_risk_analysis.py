@@ -139,27 +139,22 @@ class RiskAnalysisTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bounded gap"):
             analyze_klines(rows, max_missing_intervals=0)
 
-    def test_live_one_minute_analysis_matches_short_reconnect_retention_policy(self):
-        rows = candles()
-        for index in range(21, len(rows)):
+    def test_live_one_minute_analysis_checks_only_latest_23_closed_candles(self):
+        rows = candles(56)
+        # A gap older than the active 23-candle decision window is irrelevant.
+        for index in range(6, len(rows)):
             rows[index][0] += 60_000
+        rows[5][0] += 60_000
         result = analyze_live_one_minute(rows)
-        self.assertEqual(result["gap_count"], 1)
-        self.assertEqual(result["missing_intervals"], 1)
+        self.assertEqual(result["closed_candles"], 23)
+        self.assertEqual(result["gap_count"], 0)
 
-        rows = candles()
-        for index in range(21, len(rows)):
-            rows[index][0] += 3 * 60_000
-        with self.assertRaisesRegex(ValueError, "bounded gap"):
-            analyze_live_one_minute(rows)
-
-        rows = candles()
-        for index in range(21, len(rows)):
+        rows = candles(56)
+        # A gap inside the latest 23 closed candles must still block analysis.
+        for index in range(41, len(rows)):
             rows[index][0] += 60_000
-        rows[30][0] += 60_000
-        for index in range(31, len(rows)):
-            rows[index][0] += 60_000
-        with self.assertRaisesRegex(ValueError, "bounded gap"):
+        rows[40][0] += 60_000
+        with self.assertRaisesRegex(ValueError, "gap-free"):
             analyze_live_one_minute(rows)
 
     def test_analysis_rejects_multiple_or_large_gaps_even_in_tolerant_mode(self):
