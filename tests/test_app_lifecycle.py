@@ -12,6 +12,10 @@ from app_runtime_guard import AppRuntimeGuard
 from paper_runner_gate import ensure_paper_runner_ready
 from paper_trader import PaperTradingEngine
 from trade_coordinator_session import TradeCoordinatorSession
+from market_monitor_intent import (
+    save_market_monitor_intent, load_market_monitor_intent,
+    clear_market_monitor_intent,
+)
 
 
 # Load the actual lifecycle method bodies from main.py without importing Kivy.
@@ -24,7 +28,9 @@ APP_CLASS = next(
 )
 METHOD_NAMES = {
     "on_start", "_on_start_unprotected", "on_stop", "_paper_stream_worker_guarded", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
-    "_persist_paper_engine_state", "start_read_only_market_data"
+    "_persist_paper_engine_state", "start_read_only_market_data",
+    "_resume_paper_monitor_if_requested", "_schedule_paper_monitor_resume",
+    "on_resume",
 }
 METHOD_NODES = [
     node for node in APP_CLASS.body
@@ -40,6 +46,9 @@ LIFECYCLE_GLOBALS = {
     "TradeCoordinatorSession": TradeCoordinatorSession,
     "ensure_paper_runner_ready": ensure_paper_runner_ready,
     "Clock": Mock(),
+    "save_market_monitor_intent": save_market_monitor_intent,
+    "load_market_monitor_intent": load_market_monitor_intent,
+    "clear_market_monitor_intent": clear_market_monitor_intent,
 }
 exec(
     compile(ast.Module(body=METHOD_NODES, type_ignores=[]), str(MAIN_SOURCE), "exec"),
@@ -62,6 +71,9 @@ class LifecycleHarness:
     request_rearm_paper_runner = LIFECYCLE_GLOBALS["request_rearm_paper_runner"]
     _persist_paper_engine_state = LIFECYCLE_GLOBALS["_persist_paper_engine_state"]
     start_read_only_market_data = LIFECYCLE_GLOBALS["start_read_only_market_data"]
+    _resume_paper_monitor_if_requested = LIFECYCLE_GLOBALS["_resume_paper_monitor_if_requested"]
+    _schedule_paper_monitor_resume = LIFECYCLE_GLOBALS["_schedule_paper_monitor_resume"]
+    on_resume = LIFECYCLE_GLOBALS["on_resume"]
 
     def _stop_background_market_service(self):
         # Native Android service calls are intentionally stubbed in this
@@ -246,6 +258,28 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         )
         self.assertIn("self.auto_multi_symbol_coordinator = None", start_method)
 
+
+    def test_resume_restores_only_previously_requested_paper_monitor(self):
+        clock = Mock()
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "ETH_USDT")
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            app = LifecycleHarness(self.temp.name)
+            app.start_auto_paper_trader = Mock()
+            app.on_resume()
+            clock.schedule_once.assert_called_once()
+            callback, delay = clock.schedule_once.call_args.args
+            self.assertEqual(delay, 0.8)
+            callback(0)
+        app.start_auto_paper_trader.assert_called_once_with()
+        self.assertEqual(app.current_symbol, "ETH_USDT")
+
+    def test_explicit_stop_clears_persisted_monitor_intent(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT")
+        app = LifecycleHarness(self.temp.name)
+        app.stop_auto_paper_trader()
+        self.assertIsNone(load_market_monitor_intent(path))
 
     def test_on_start_keeps_ui_in_safe_mode_without_spawning_workers(self):
         clock = Mock()
