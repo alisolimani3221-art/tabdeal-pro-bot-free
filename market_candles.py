@@ -50,6 +50,7 @@ class TradeCandleBuilder:
         # is forming, but that bucket itself is incomplete and must be dropped.
         self._restored_partial_bucket = False
         self._preserve_history_after_partial = False
+        self._fresh_contiguous_required = False
 
     @staticmethod
     def _positive(value, name):
@@ -134,6 +135,7 @@ class TradeCandleBuilder:
                     risk_gap_detected = False
                     self._preserve_history_after_partial = True
                     self._restored_partial_bucket = True
+                    self._fresh_contiguous_required = True
                     self.discard_next_close = False
                     self._reconnect_warmup_pending = True
                 else:
@@ -145,6 +147,7 @@ class TradeCandleBuilder:
                     self._reconnect_warmup_pending = False
                     self._restored_partial_bucket = False
                     self._preserve_history_after_partial = False
+                    self._fresh_contiguous_required = False
                     self.discard_next_close = True
             else:
                 # The resumed bucket is incomplete even when no whole minute
@@ -383,6 +386,7 @@ class TradeCandleBuilder:
         self.discard_next_close = True
         self._restored_partial_bucket = False
         self._preserve_history_after_partial = False
+        self._fresh_contiguous_required = False
 
     @staticmethod
     def _new_candle(bucket, price, quantity, timestamp):
@@ -441,11 +445,12 @@ class TradeCandleBuilder:
         # mixed into the active indicator window. Require 23 consecutive
         # post-gap closed candles plus the current forming candle.
         contiguous = self._contiguous_closed_tail_count()
+        usable_closed = contiguous if self._fresh_contiguous_required else len(self.closed)
         forming_is_adjacent = (
             self.current is not None and bool(self.closed)
             and self.current["open_time"] == self.closed[-1][0] + self.interval_ms
         )
-        return (contiguous >= MIN_ANALYSIS_CANDLES and forming_is_adjacent
+        return (usable_closed >= MIN_ANALYSIS_CANDLES and forming_is_adjacent
                 and not self.discard_next_close and not self._reconnect_warmup_pending)
 
     def candles_for_analysis(self):
@@ -461,6 +466,7 @@ class TradeCandleBuilder:
                 "monitor_ready": self.monitor_ready,
                 "analysis_required_candles": MIN_ANALYSIS_CANDLES,
                 "contiguous_closed_candles": self._contiguous_closed_tail_count(),
+                "fresh_contiguous_required": self._fresh_contiguous_required,
                 "ready": self.is_ready, "gaps": self.gaps,
                 "reconnect_check_pending": self._resume_bucket is not None,
                 "reconnect_warmup_pending": self._reconnect_warmup_pending,
