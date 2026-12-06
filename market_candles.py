@@ -454,8 +454,13 @@ class TradeCandleBuilder:
                 and not self.discard_next_close and not self._reconnect_warmup_pending)
 
     def candles_for_analysis(self):
-        """Return chronological closed candles plus current forming candle."""
+        """Return only a safe analysis window plus the current forming candle."""
         rows = list(self.closed)
+        if self._fresh_contiguous_required:
+            # After a confirmed reconnect gap, older retained bars are archival
+            # only. Feed indicators exclusively the newest uninterrupted run.
+            contiguous = self._contiguous_closed_tail_count()
+            rows = rows[-contiguous:] if contiguous else []
         if self.current is not None:
             rows.append(self._as_row(self.current))
         return rows
