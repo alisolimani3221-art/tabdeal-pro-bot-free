@@ -172,16 +172,36 @@ def _engine_health(app, worker_alive):
                 "1m: {}/23 (only contiguous 1m candles required)"
             ).format(min(one_minute_count, 23))
     progress = []
+    readiness = []
     if isinstance(per_symbol, dict):
         for market in sorted(per_symbol):
             status = per_symbol.get(market)
             builder_status = status.get("builder") if isinstance(status, dict) else None
             counts = status.get("timeframe_closed_candles") if isinstance(status, dict) else None
             counts = counts if isinstance(counts, dict) else {}
-            one = builder_status.get("closed_candles") if isinstance(builder_status, dict) else counts.get("1")
+            one = (
+                builder_status.get("contiguous_closed_candles")
+                if isinstance(builder_status, dict) else counts.get("1")
+            )
             if type(one) is int and one >= 0:
                 progress.append("{} 1m={}/23".format(market, min(one, 23)))
+            if isinstance(builder_status, dict):
+                blockers = builder_status.get("ready_blockers")
+                blockers = blockers if isinstance(blockers, list) else []
+                usable = builder_status.get("usable_closed_candles", one)
+                ready = builder_status.get("ready") is True
+                analysis_error = status.get("last_analysis_error") if isinstance(status, dict) else None
+                detail = "{}: ready={}, contiguous={}, usable={}, forming={}, adjacent={}, blockers={}".format(
+                    market, ready, one, usable,
+                    builder_status.get("has_forming_candle"),
+                    builder_status.get("forming_adjacent"),
+                    ",".join(str(item) for item in blockers) or "none",
+                )
+                if analysis_error:
+                    detail += ", analysis_error=" + str(analysis_error)[:120]
+                readiness.append(detail)
     result["per_symbol_candle_progress"] = " | ".join(progress[:5]) if progress else "not recorded"
+    result["per_symbol_readiness"] = " | ".join(readiness[:5]) if readiness else "not recorded"
     result["health_state"] = state
     result["thread_alive"] = bool(worker_alive)
     return result
@@ -393,6 +413,7 @@ def build_engine_health_report_lines(app):
         "بازه هر کندل (ثانیه): " + value("candle_interval_seconds", "60"),
         "پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: " + value("timeframe_history_progress", "در انتظار داده"),
         "پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
+        "علت دقیق آماده‌نبودن کندل‌ساز هر نماد: " + value("per_symbol_readiness", "ثبت نشده"),
         "نمادهای تحت پایش موتور: " + (
             "، ".join(health.get("subscribed_symbols", []))
             if isinstance(health.get("subscribed_symbols"), list) and health.get("subscribed_symbols")
