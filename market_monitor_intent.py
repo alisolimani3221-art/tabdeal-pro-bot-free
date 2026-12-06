@@ -49,7 +49,7 @@ def load_market_monitor_intent(path):
     try:
         with open(path, "r", encoding="utf-8") as stream:
             payload = json.load(stream)
-    except FileNotFoundError:
+    except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError):
         return None
     if (not isinstance(payload, dict) or payload.get("schema") != 1
             or payload.get("mode") != "paper"
