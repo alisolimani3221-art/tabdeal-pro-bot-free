@@ -83,7 +83,7 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertFalse(builder.is_ready)
         self.assertEqual(len(builder.closed), 0)
 
-    def test_short_reconnect_retains_history_but_waits_for_one_full_new_candle(self):
+    def test_short_reconnect_retains_history_but_requires_fresh_contiguous_window(self):
         builder = TradeCandleBuilder("BTC_USDT")
         for minute in range(100, 125):
             builder.add_trade(self.trade(minute))
@@ -104,7 +104,13 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertFalse(builder.is_ready)
         builder.add_trade(self.trade(forming_minute + 2))
         self.assertEqual(len(builder.closed), original_closed + 1)
+        self.assertFalse(builder.is_ready)
+        # Old retained candles are separated by the discarded reconnect bar.
+        # Wait until 23 fully observed candles exist after that boundary.
+        for minute in range(forming_minute + 3, forming_minute + 25):
+            builder.add_trade(self.trade(minute))
         self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
         self.assertEqual(builder.status()["history_clear_count"], 0)
 
     def test_reconnect_after_finalized_candle_preserves_history_until_continuity_check(self):
@@ -141,7 +147,11 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertFalse(builder.is_ready)
         builder.add_trade(self.trade(128, second=2))
         self.assertEqual(len(builder.closed), 26)
+        self.assertFalse(builder.is_ready)
+        for minute in range(129, 151):
+            builder.add_trade(self.trade(minute, second=2))
         self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
 
     def test_reconnect_with_no_closed_history_does_not_stick_warmup_gate(self):
         builder = TradeCandleBuilder("BTC_USDT")
@@ -246,7 +256,11 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertFalse(builder.is_ready)
         builder.add_trade(self.trade(126))
         self.assertEqual(len(builder.closed), 24)
+        self.assertFalse(builder.is_ready)
+        for minute in range(127, 149):
+            builder.add_trade(self.trade(minute))
         self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
 
     def test_reconnect_with_one_missing_minute_retains_history_after_full_bar(self):
         builder = TradeCandleBuilder("BTC_USDT")
@@ -268,7 +282,11 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertFalse(builder.is_ready)
         builder.add_trade(self.trade(128))
         self.assertEqual(len(builder.closed), 24)
+        self.assertFalse(builder.is_ready)
+        for minute in range(129, 151):
+            builder.add_trade(self.trade(minute))
         self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
         self.assertEqual(builder.status()["history_clear_count"], 0)
 
     def test_long_reconnect_gap_still_clears_history(self):
@@ -353,7 +371,11 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertFalse(builder.is_ready)
         builder.add_trade(self.trade(126))
         self.assertEqual(len(builder.closed), 24)
+        self.assertFalse(builder.is_ready)
+        for minute in range(127, 149):
+            builder.add_trade(self.trade(minute))
         self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
 
     def test_restore_rejects_short_or_discontinuous_cache(self):
         builder = TradeCandleBuilder("BTC_USDT")
