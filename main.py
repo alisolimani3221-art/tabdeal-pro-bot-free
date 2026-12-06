@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.76"
+APP_VERSION = "1.77"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -4194,7 +4194,7 @@ class FuturesAnalyzerApp(App):
                     "بهترین حرکت موافق: {} ({}٪) | بیشترین حرکت مخالف: {} ({}٪)\n"
                     "فاصله اولیه حد ضرر: {}٪\n"
                     "ناخالص: {} | کارمزد ورود/خروج: {}/{}\n"
-                    "سود/زیان خالص: {} USDT | علت خروج: {}\\n"
+                    "سود/زیان خالص: {} USDT | علت خروج: {}\n"
                     "منبع خروج: {} | عمر آخرین معامله بازار هنگام خروج: {} ثانیه"
                 ).format(
                     index, trade.get("symbol", "—"), side,
