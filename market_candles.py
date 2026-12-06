@@ -331,6 +331,7 @@ class TradeCandleBuilder:
         self._resume_bucket = self.closed[-1][0]
         self._resume_last_timestamp_ms = self._resume_bucket + self.interval_ms - 1
         self._reconnect_warmup_pending = False
+        self._fresh_contiguous_required = False
         return len(self.closed)
 
     def reset_after_reconnect(self):
