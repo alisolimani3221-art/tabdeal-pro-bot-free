@@ -268,29 +268,21 @@ class MultiSymbolPaperCoordinator:
         """Pass the complete fresh candidate set to the shared one-position engine."""
         return engine.process_scan(self.candidate_snapshots(now=now))
 
-    def finalize_due(self, watermark_ms, grace_ms=30_000, symbol=None):
-        """Finalize due candles using only the supplied symbol's event-time watermark.
-
-        Omitting symbol preserves the all-markets maintenance behavior for callers
-        that have an independently validated market-wide watermark. Live stream
-        callers should always pass the event symbol to prevent cross-market
-        timestamp skew from prematurely closing another market's candle.
-        """
+    def finalize_due(self, watermark_ms, symbol, grace_ms=30_000):
+        """Finalize only the named market using that market's own event-time watermark."""
         if (isinstance(watermark_ms, bool) or not isinstance(watermark_ms, int)
                 or watermark_ms <= 0):
             raise ValueError("watermark_ms must be a positive integer")
         if (isinstance(grace_ms, bool) or not isinstance(grace_ms, int)
                 or grace_ms < 0):
             raise ValueError("grace_ms must be a nonnegative integer")
-        if symbol is not None:
-            if not isinstance(symbol, str) or symbol.upper() not in self.states:
-                raise ValueError("symbol must be a subscribed market")
-            selected = ((symbol.upper(), self.states[symbol.upper()]),)
-        else:
-            selected = tuple(self.states.items())
+        if not isinstance(symbol, str) or symbol.upper() not in self.states:
+            raise ValueError("symbol must be a subscribed market")
+        market = symbol.upper()
         results = {}
         with self.lock:
-            for market, state in selected:
+            state = self.states[market]
+            for market, state in ((market, state),):
                 result = state["builder"].finalize_due(watermark_ms, grace_ms)
                 results[market] = result
                 if result.get("finalized"):
