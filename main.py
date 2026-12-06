@@ -128,7 +128,8 @@ from kivy.resources import resource_add_path
 from market_symbols import (select_market_symbol, list_market_symbols,
                             normalize_market_symbol)
 from orderbook_poller import fetch_order_book_snapshot
-from risk_analysis import (analyze_klines, analyze_live_one_minute,\n                            calculate_position_risk, recommend_leverage)
+from risk_analysis import (analyze_klines, analyze_live_one_minute,
+                            calculate_position_risk, recommend_leverage)
 from market_format import format_market_value
 from market_candles import TradeCandleBuilder
 from candle_history import (load_candle_cache, save_candle_cache,
