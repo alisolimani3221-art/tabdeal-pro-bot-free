@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.77"
+APP_VERSION = "1.78"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -157,7 +157,7 @@ def _engine_health(app, worker_alive):
                 and state not in ("BLOCKED_BY_SAFETY", "WORKER_STOPPED",
                                   "CONNECTING_OR_DISCONNECTED")):
             state = "WARMING_UP"
-            result["worker_phase"] = "collecting_multi_timeframe_history"
+            result["worker_phase"] = "collecting_one_minute_history"
         result["health_state"] = state
     if isinstance(selected_status, dict):
         builder_status = selected_status.get("builder")
@@ -167,18 +167,10 @@ def _engine_health(app, worker_alive):
             builder_status.get("closed_candles")
             if isinstance(builder_status, dict) else counts.get("1", 0)
         )
-        five_minute_count = counts.get("5", 0)
-        fifteen_minute_count = counts.get("15", 0)
-        if all(type(value) is int and value >= 0 for value in (
-            one_minute_count, five_minute_count, fifteen_minute_count
-        )):
+        if type(one_minute_count) is int and one_minute_count >= 0:
             result["timeframe_history_progress"] = (
-                "1m: {}/23 | 5m: {}/3 | 15m: {}/2"
-            ).format(
-                min(one_minute_count, 23),
-                min(five_minute_count, 3),
-                min(fifteen_minute_count, 2),
-            )
+                "1m: {}/23 (only contiguous 1m candles required)"
+            ).format(min(one_minute_count, 23))
     progress = []
     if isinstance(per_symbol, dict):
         for market in sorted(per_symbol):
@@ -187,12 +179,8 @@ def _engine_health(app, worker_alive):
             counts = status.get("timeframe_closed_candles") if isinstance(status, dict) else None
             counts = counts if isinstance(counts, dict) else {}
             one = builder_status.get("closed_candles") if isinstance(builder_status, dict) else counts.get("1")
-            five = counts.get("5", 0)
-            fifteen = counts.get("15", 0)
-            if all(type(value) is int and value >= 0 for value in (one, five, fifteen)):
-                progress.append("{} 1m={}/23 5m={}/3 15m={}/2".format(
-                    market, min(one, 23), min(five, 3), min(fifteen, 2)
-                ))
+            if type(one) is int and one >= 0:
+                progress.append("{} 1m={}/23".format(market, min(one, 23)))
     result["per_symbol_candle_progress"] = " | ".join(progress[:5]) if progress else "not recorded"
     result["health_state"] = state
     result["thread_alive"] = bool(worker_alive)
@@ -403,8 +391,8 @@ def build_engine_health_report_lines(app):
             )
         ),
         "بازه هر کندل (ثانیه): " + value("candle_interval_seconds", "60"),
-        "پیشرفت کندل‌های ۱/۵/۱۵ دقیقه نماد انتخابی: " + value("timeframe_history_progress", "در انتظار داده"),
-        "پیشرفت چندبازه‌ای به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
+        "پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: " + value("timeframe_history_progress", "در انتظار داده"),
+        "پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
         "نمادهای تحت پایش موتور: " + (
             "، ".join(health.get("subscribed_symbols", []))
             if isinstance(health.get("subscribed_symbols"), list) and health.get("subscribed_symbols")
@@ -415,7 +403,7 @@ def build_engine_health_report_lines(app):
             if isinstance(health.get("candidate_symbols"), list) and health.get("candidate_symbols")
             else "هنوز ثبت نشده"
         ),
-        "شرط ورود آزمایشی: ۲۳ کندل بستهٔ ۱m، سه کندل بستهٔ ۵m، دو کندل بستهٔ ۱۵m؛ هم‌جهتی ۵m/۱۵m و ماشهٔ ورود ۱m",
+        "شرط ورود آزمایشی: ۲۳ کندل بسته و پیوستهٔ ۱m و سیگنال معتبر ۱m؛ ۵m/۱۵m شرط ورود نیستند",
         "آماده‌بودن کندل‌ساز: " + value("builder_ready", "false"),
         "عمر آخرین اسکن موتور (ثانیه): " + (
             age("last_scan_age_seconds")
