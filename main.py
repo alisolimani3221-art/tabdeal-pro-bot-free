@@ -3729,7 +3729,7 @@ class FuturesAnalyzerApp(App):
                             self.auto_stop_event.set()
                             Clock.schedule_once(
                                 lambda dt, market=position_symbol: self.update_auto_status(
-                                    "دادهٔ نماد دارای موقعیت باز {} بیش از ۳۰ ثانیه تازه نشد؛ "
+                                    "دادهٔ نماد دارای موقعیت باز {} بیش از ۵ دقیقه تازه نشد؛ "
                                     "برای ایمنی، نتیجه با فرض برخورد به حد ضرر محافظه‌کارانه ثبت شد "
                                     "و شبیه‌ساز متوقف شد.".format(market)
                                 ), 0
@@ -3908,7 +3908,7 @@ class FuturesAnalyzerApp(App):
                     if self.auto_stop_event.is_set():
                         return
                     # Do not close a paper position merely because its market
-                    # has been quiet for 30 seconds. The stream-wide watchdog
+                    # has been briefly quiet. The stream-wide watchdog
                     # below reconnects transport; on the first fresh tick,
                     # candle continuity decides whether the gap is recoverable.
                     # Normal stop/target checks still run on that fresh tick.
