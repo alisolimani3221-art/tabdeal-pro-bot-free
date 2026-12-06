@@ -1,4 +1,4 @@
-# v1.71 diagnostic build: keep reported app version aligned with the signed package.
+# v1.77 diagnostic build: keep reported app version aligned with the signed package.
 """Privacy-safe, read-only diagnostics context for the in-app Groq assistant."""
 
 import time
@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.76"
+APP_VERSION = "1.77"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",

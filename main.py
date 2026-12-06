@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.76"
+APP_VERSION = "1.77"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -3688,6 +3688,24 @@ class FuturesAnalyzerApp(App):
                                     # protective stop was hit; do not award a
                                     # hypothetical target or keep an unmanaged
                                     # paper position open.
+                                    # Preserve the exact watchdog evidence on the closed
+                                    # trade. This is diagnostic only: the fail-closed DATA_GAP
+                                    # flattening and stop policy remain unchanged.
+                                    current_position["exit_source"] = "POSITION_MARKET_STALE_WATCHDOG"
+                                    current_position["last_trade_age_seconds_at_exit"] = (
+                                        float(position_age)
+                                        if isinstance(position_age, (int, float))
+                                        and not isinstance(position_age, bool)
+                                        and math.isfinite(float(position_age))
+                                        and float(position_age) >= 0
+                                        else (
+                                            float(now - market_connection_state["opened_at"])
+                                            if market_connection_state.get("opened_at") is not None
+                                            and math.isfinite(float(now - market_connection_state["opened_at"]))
+                                            and now >= market_connection_state["opened_at"]
+                                            else None
+                                        )
+                                    )
                                     stale_result = engine.halt_for_data_gap(
                                         position_symbol, current_position.get("stop")
                                     )
@@ -4176,7 +4194,8 @@ class FuturesAnalyzerApp(App):
                     "بهترین حرکت موافق: {} ({}٪) | بیشترین حرکت مخالف: {} ({}٪)\n"
                     "فاصله اولیه حد ضرر: {}٪\n"
                     "ناخالص: {} | کارمزد ورود/خروج: {}/{}\n"
-                    "سود/زیان خالص: {} USDT | علت خروج: {}"
+                    "سود/زیان خالص: {} USDT | علت خروج: {}\n"
+                    "منبع خروج: {} | عمر آخرین معامله بازار هنگام خروج: {} ثانیه"
                 ).format(
                     index, trade.get("symbol", "—"), side,
                     number(trade.get("entry")), number(trade.get("exit")),
@@ -4192,7 +4211,9 @@ class FuturesAnalyzerApp(App):
                     number(trade.get("mae_percent")),
                     number(trade.get("initial_stop_distance_percent")),
                     number(trade.get("gross_pnl")), number(trade.get("fees_entry")),
-                    number(trade.get("fees_exit")), pnl, trade.get("reason", "—")
+                    number(trade.get("fees_exit")), pnl, trade.get("reason", "—"),
+                    trade.get("exit_source", "نامشخص/رکورد قدیمی"),
+                    number(trade.get("last_trade_age_seconds_at_exit"))
                 )
                 add_row(details, dp(154), pnl_color)
             position = state.get("position")
