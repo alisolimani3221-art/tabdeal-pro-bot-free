@@ -324,8 +324,8 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(builder.restore_closed_candles(rows), 23)
         self.assertFalse(builder.is_ready)
 
-        # The cached 23 closed rows are retained, but the app waits until
-        # one complete post-startup candle closes before enabling analysis.
+        # Cached rows remain archived, but the first live bucket is partial.
+        # Once it is dropped, require 23 fully observed contiguous live candles.
         result = builder.add_trade(self.trade(123, second=2))
         self.assertTrue(result["accepted"])
         self.assertFalse(result["gap_detected"])
@@ -340,8 +340,14 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertFalse(builder.is_ready)
         builder.add_trade(self.trade(125, second=2))
         self.assertEqual(len(builder.closed), 24)
+        self.assertFalse(builder.is_ready)
+        for minute in range(126, 148):
+            builder.add_trade(self.trade(minute, second=2))
         self.assertTrue(builder.is_ready)
-        self.assertFalse(builder.status()["fresh_contiguous_required"])
+        self.assertTrue(builder.status()["fresh_contiguous_required"])
+        analysis_rows = builder.candles_for_analysis()
+        self.assertEqual(len(analysis_rows), 24)
+        self.assertEqual(analysis_rows[0][0], 124 * 60_000)
         self.assertEqual(builder.status()["history_clear_count"], 0)
 
     def test_restores_a_single_closed_candle_and_discards_first_partial_bucket(self):
