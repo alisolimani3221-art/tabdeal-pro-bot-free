@@ -2,13 +2,13 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from ai_diagnostics import APP_VERSION, build_ai_diagnostic_context
+from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,\n                             build_worker_status_line)
 
 
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.82")
+        self.assertEqual(APP_VERSION, "1.83")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -449,6 +449,47 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("وضعیت آخرین دریافت دفتر سفارش: POLL_FAILED_STALE", report)
         self.assertIn("خرید=1 | فروش=1", report)
         self.assertIn("Timeout: first automatic poll failed", report)
+
+
+    def test_worker_status_line_reports_verified_active_stream(self):
+        import time
+        worker = Mock()
+        worker.is_alive.return_value = True
+        now = time.monotonic()
+        app = SimpleNamespace(
+            auto_trader_thread=worker,
+            current_symbol="BTC_USDT",
+            auto_health={
+                "worker_phase": "analysis_ready_waiting_for_scan",
+                "websocket_connected": True,
+                "last_selected_symbol_trade_at": now,
+                "last_scan_at": now,
+                "builder_ready": True,
+                "candle_count": 23,
+            },
+        )
+        line = build_worker_status_line(app)
+        self.assertIn("ALIVE", line)
+        self.assertIn("سلامت جریان: فعال", line)
+        self.assertIn("WebSocket: متصل", line)
+
+    def test_worker_status_line_distinguishes_live_thread_from_disconnected_stream(self):
+        worker = Mock()
+        worker.is_alive.return_value = True
+        app = SimpleNamespace(
+            auto_trader_thread=worker,
+            auto_health={"worker_phase": "reconnecting", "websocket_connected": False},
+        )
+        line = build_worker_status_line(app)
+        self.assertIn("ALIVE", line)
+        self.assertIn("سلامت جریان: در حال اتصال یا اتصال قطع", line)
+        self.assertIn("WebSocket: قطع/درحال اتصال", line)
+
+    def test_worker_status_line_reports_stopped_thread(self):
+        worker = Mock()
+        worker.is_alive.return_value = False
+        app = SimpleNamespace(auto_trader_thread=worker)
+        self.assertEqual(build_worker_status_line(app), "STOPPED")
 
 
 if __name__ == "__main__":
