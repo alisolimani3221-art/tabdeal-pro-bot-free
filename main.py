@@ -161,6 +161,7 @@ from multi_symbol_stream import (
 )
 from multi_symbol_paper_coordinator import MultiSymbolPaperCoordinator
 from paper_gap_policy import (
+    MAX_CONTINUOUS_RECONNECT_SECONDS,
     position_recovery_requires_flatten, effective_position_risk_gap,
     paper_halt_requires_worker_stop, paper_halt_should_preserve_existing_lock,
 )
@@ -3098,7 +3099,7 @@ class FuturesAnalyzerApp(App):
                 if connected_once:
                     total_reconnects += 1
                     # Distinguish a brief in-process reconnect from an unknown
-                    # or >30-second outage. The latter must flatten the position;
+                    # or a reconnect longer than the five-minute safety window. The latter flattens;
                     # the former may continue through normal tick-level protection.
                     if isinstance(engine.position, dict):
                         position_symbol = engine.position.get("symbol")
@@ -3653,8 +3654,9 @@ class FuturesAnalyzerApp(App):
                     # snapshot after the shared builder has accumulated bars.
                     self._update_engine_health(per_symbol_health=market_status)
                     # The socket watchdog observes the whole broadcast, so a
-                    # busy secondary market must not hide silence on the market
-                    # backing the one open paper position.
+                    # busy secondary market must not hide a prolonged silence on
+                    # the market backing the open paper position. Use the same
+                    # five-minute fail-closed window as reconnect reconciliation.
                     position = engine.position
                     if isinstance(position, dict):
                         position_symbol = position.get("symbol")
@@ -3663,12 +3665,12 @@ class FuturesAnalyzerApp(App):
                         if position_age is None:
                             opened_at = market_connection_state.get("opened_at")
                             position_stale = (
-                                opened_at is not None and now - opened_at > 30.0
+                                opened_at is not None and now - opened_at > MAX_CONTINUOUS_RECONNECT_SECONDS
                             )
                         else:
                             position_stale = (
                                 not isinstance(position_age, (int, float))
-                                or position_age < 0 or position_age > 30.0
+                                or position_age < 0 or position_age > MAX_CONTINUOUS_RECONNECT_SECONDS
                             )
                         if position_stale:
                             current_position = engine.position
@@ -3684,10 +3686,10 @@ class FuturesAnalyzerApp(App):
                                 if (isinstance(current_position, dict)
                                         and current_position.get("symbol") == position_symbol
                                         and not engine.halted):
-                                    # During an unobserved interval assume the
-                                    # protective stop was hit; do not award a
-                                    # hypothetical target or keep an unmanaged
-                                    # paper position open.
+                                    # After the five-minute market-silence safety
+                                    # window, conservatively assume the protective
+                                    # stop was hit; do not award a hypothetical target
+                                    # or keep an unmanaged paper position open.
                                     # Preserve the exact watchdog evidence on the closed
                                     # trade. This is diagnostic only: the fail-closed DATA_GAP
                                     # flattening and stop policy remain unchanged.
