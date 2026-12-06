@@ -22,8 +22,8 @@ def position_recovery_requires_flatten(*, persisted_position,
 
     A position restored after an app-process restart is always reconciled
     conservatively. During an in-process reconnect, only an explicit candle
-    risk gap or an unknown/over-30-second outage forces a flatten. A short
-    reconnect still invalidates candle analysis, but the first fresh tick is
+    risk gap or an unknown/over-five-minute outage forces a flatten. A reconnect within
+    that window still invalidates candle analysis, but the first fresh tick is
     checked against normal protective and loss-limit logic.
     """
     if type(persisted_position) is not bool or type(risk_gap_detected) is not bool:
