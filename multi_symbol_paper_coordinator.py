@@ -279,19 +279,16 @@ class MultiSymbolPaperCoordinator:
         if not isinstance(symbol, str) or symbol.upper() not in self.states:
             raise ValueError("symbol must be a subscribed market")
         market = symbol.upper()
-        results = {}
         with self.lock:
             state = self.states[market]
-            for market, state in ((market, state),):
-                result = state["builder"].finalize_due(watermark_ms, grace_ms)
-                results[market] = result
-                if result.get("finalized"):
-                    # Old technical snapshots no longer describe a forming candle.
-                    # A fresh symbol trade must rebuild them before scan eligibility.
-                    state["latest_technical"] = None
-                    state["last_analysis_signature"] = None
-                    state["pending_tick"] = None
-        return results
+            result = state["builder"].finalize_due(watermark_ms, grace_ms)
+            if result.get("finalized"):
+                # Old technical snapshots no longer describe a forming candle.
+                # A fresh symbol trade must rebuild them before scan eligibility.
+                state["latest_technical"] = None
+                state["last_analysis_signature"] = None
+                state["pending_tick"] = None
+        return {market: result}
 
     def reset_after_reconnect(self):
         """Reset each builder independently and invalidate all prior fresh snapshots."""
