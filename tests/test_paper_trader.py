@@ -97,6 +97,31 @@ class PaperTradeSummaryTests(unittest.TestCase):
 
 
 class PaperTraderTests(unittest.TestCase):
+    def test_data_gap_close_preserves_watchdog_exit_diagnostics(self):
+        engine = PaperTradingEngine(capital=8.0)
+        engine.position = {
+            "symbol": "AAA_USDT", "side": "BULLISH", "entry": 100.0,
+            "last_price": 100.0, "stop": 97.6, "target": 104.8,
+            "quantity": 0.01, "fees_entry": 0.0005,
+            "entry_time_utc": "2026-12-06T00:00:00Z",
+            "max_favorable_price": 100.0, "max_adverse_price": 100.0,
+        }
+        engine.position["exit_source"] = "POSITION_MARKET_STALE_WATCHDOG"
+        engine.position["last_trade_age_seconds_at_exit"] = 31.5
+
+        result = engine.halt_for_data_gap("AAA_USDT", 99.5)
+
+        self.assertTrue(result["halted"])
+        self.assertEqual(result["trade"]["reason"], "DATA_GAP")
+        self.assertEqual(
+            result["trade"]["exit_source"], "POSITION_MARKET_STALE_WATCHDOG"
+        )
+        self.assertEqual(
+            result["trade"]["last_trade_age_seconds_at_exit"], 31.5
+        )
+        self.assertTrue(engine.halted)
+        self.assertIsNone(engine.position)
+
     def test_paper_scan_scheduler_uses_five_second_interval(self):
         self.assertEqual(PAPER_SCAN_INTERVAL_SECONDS, 5.0)
         self.assertTrue(paper_scan_due(100.0, 0.0))
