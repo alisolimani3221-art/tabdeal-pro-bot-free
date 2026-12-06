@@ -506,7 +506,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_brief_position_market_silence_does_not_close_position_or_reset_stream(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("            def monitor_stream_silence():")
-        end = source.index("\\n            watchdog_thread =", start)
+        end = source.index("\n            watchdog_thread =", start)
         monitor = source[start:end]
         self.assertNotIn("position_age", monitor)
         self.assertNotIn("reconnect_force_close_symbol = position_symbol", monitor)
