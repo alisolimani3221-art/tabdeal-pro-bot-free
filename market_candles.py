@@ -11,8 +11,9 @@ from collections import deque
 
 MIN_MONITOR_CANDLES = 5
 MIN_ANALYSIS_CANDLES = 23
-# A brief reconnect gap may retain older closed bars, but only after one full
-# post-reconnect candle closes. Larger gaps still force a complete warm-up.
+# A brief reconnect gap may retain older closed bars for diagnostics, but
+# analysis waits for 23 fully observed contiguous post-reconnect candles.
+# Larger gaps still force a complete warm-up.
 MAX_RETAINED_RECONNECT_MISSING_MINUTES = 2
 
 
@@ -111,10 +112,10 @@ class TradeCandleBuilder:
                 # Reject it conservatively so reconnect replay cannot double-count.
                 return self._reject("out_of_order")
             # Keep a short reconnect discontinuity explicit rather than
-            # throwing away an otherwise useful indicator window. The first
-            # resumed bucket is partial and is dropped; analysis stays blocked
-            # until one complete post-reconnect candle has closed. At most two
-            # missing minute bars are tolerated; larger gaps fail closed.
+            # throwing away older diagnostic history. The first resumed
+            # bucket is partial and is dropped; entry analysis remains blocked
+            # until 23 fully observed contiguous post-reconnect candles exist.
+            # At most two missing minute bars are tolerated; larger gaps fail closed.
             reference_bucket = self.closed[-1][0] if self.closed else self._resume_bucket
             missing_minutes = max(
                 0, (bucket - reference_bucket) // self.interval_ms - 1
@@ -147,8 +148,8 @@ class TradeCandleBuilder:
                     self.discard_next_close = True
             else:
                 # The resumed bucket is incomplete even when no whole minute
-                # was missed. Drop it at rollover, retain closed bars, and wait
-                # for the next fully observed minute before enabling analysis.
+                # was missed. Drop it at rollover, retain old bars for diagnostics,
+                # and rebuild the 23-candle contiguous analysis window.
                 if self.closed:
                     self._preserve_history_after_partial = True
                     self._restored_partial_bucket = True
@@ -206,8 +207,8 @@ class TradeCandleBuilder:
                     # complete epoch-aligned buckets.
                     self._preserve_history_after_partial = False
                     self.last_reset_reason = "reconnect_partial_bucket_discarded_history_retained"
-                    # Keep the recovery gate closed until the next full bucket
-                    # has itself closed and been appended.
+                    # Keep the recovery gate closed until 23 contiguous full
+                    # post-reconnect buckets have closed and been appended.
                     self._reconnect_warmup_pending = True
                 else:
                     if self.closed:
@@ -221,7 +222,7 @@ class TradeCandleBuilder:
                     self._reconnect_warmup_pending = False
             elif not self.discard_next_close:
                 self.closed.append(self._as_row(self.current))
-                # One complete post-reconnect candle has now been retained.
+                # One complete candle has joined the fresh contiguous tail.
                 self._reconnect_warmup_pending = False
             else:
                 self.discard_next_close = False
