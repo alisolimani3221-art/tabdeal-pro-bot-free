@@ -2,7 +2,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,\n                             build_worker_status_line)
+from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,
+                             build_worker_status_line)
 
 
 class AIDiagnosticContextTests(unittest.TestCase):
