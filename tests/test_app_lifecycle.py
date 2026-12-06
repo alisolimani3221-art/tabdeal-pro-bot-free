@@ -278,6 +278,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT")
         app = LifecycleHarness(self.temp.name)
+        app.coordinator_session = Mock()
+        app.coordinator_session.emergency_stop.return_value = None
         app.stop_auto_paper_trader()
         self.assertIsNone(load_market_monitor_intent(path))
 
