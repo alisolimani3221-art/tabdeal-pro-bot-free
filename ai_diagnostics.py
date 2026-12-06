@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.82"
+APP_VERSION = "1.83"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -208,6 +208,34 @@ def _engine_health(app, worker_alive):
     result["health_state"] = state
     result["thread_alive"] = bool(worker_alive)
     return result
+
+
+def build_worker_status_line(app):
+    """Describe worker liveness separately from verified market-stream health."""
+    worker_thread = getattr(app, "auto_trader_thread", None)
+    worker_alive = bool(worker_thread is not None and worker_thread.is_alive())
+    if not worker_alive:
+        return "STOPPED"
+
+    health = _engine_health(app, worker_alive)
+    state_labels = {
+        "ACTIVE": "فعال",
+        "WARMING_UP": "در حال تکمیل تاریخچه کندل",
+        "WAITING_FOR_FIRST_SCAN": "آماده تحلیل؛ در انتظار اسکن",
+        "SCAN_STALE": "اسکن قدیمی",
+        "SELECTED_SYMBOL_STALE": "داده نماد انتخابی قدیمی",
+        "WAITING_FOR_SELECTED_SYMBOL_TRADE": "در انتظار معامله نماد انتخابی",
+        "CONNECTING_OR_DISCONNECTED": "در حال اتصال یا اتصال قطع",
+        "BLOCKED_BY_SAFETY": "مسدود با قفل ایمنی",
+        "WORKER_STOPPED": "متوقف",
+    }
+    state = health.get("health_state", "UNKNOWN")
+    state_text = state_labels.get(state, state)
+    socket_text = "متصل" if health.get("websocket_connected") else "قطع/درحال اتصال"
+    phase = str(health.get("worker_phase") or "نامشخص")[:64]
+    return "ALIVE؛ سلامت جریان: {}؛ WebSocket: {}؛ مرحله: {}".format(
+        state_text, socket_text, phase
+    )
 
 
 def _read_only_market_data_health(app):
