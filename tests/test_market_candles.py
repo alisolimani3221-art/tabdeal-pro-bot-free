@@ -535,5 +535,31 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(status["last_reset_reason"], "explicit_gap_reset")
 
 
+    def test_status_exposes_exact_readiness_blockers(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        status = builder.status()
+        self.assertFalse(status["ready"])
+        self.assertIn("insufficient_contiguous_closed_candles",
+                      status["ready_blockers"])
+        self.assertIn("missing_forming_candle", status["ready_blockers"])
+        self.assertIn("first_partial_candle_pending", status["ready_blockers"])
+        self.assertIsNone(status["forming_open_time_ms"])
+        self.assertIsNone(status["last_closed_open_time_ms"])
+
+    def test_twenty_three_closed_bars_without_forming_bar_reports_only_forming_blocker(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        builder.closed.extend([
+            [minute * 60_000, 100, 101, 99, 100, 1]
+            for minute in range(100, 123)
+        ])
+        status = builder.status()
+        self.assertEqual(status["contiguous_closed_candles"], 23)
+        self.assertEqual(status["usable_closed_candles"], 23)
+        self.assertFalse(status["ready"])
+        self.assertIn("missing_forming_candle", status["ready_blockers"])
+        self.assertNotIn("insufficient_contiguous_closed_candles",
+                         status["ready_blockers"])
+
+
 if __name__ == "__main__":
     unittest.main()
