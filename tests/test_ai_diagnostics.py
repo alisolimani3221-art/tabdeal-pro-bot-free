@@ -8,7 +8,7 @@ from ai_diagnostics import APP_VERSION, build_ai_diagnostic_context
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.77")
+        self.assertEqual(APP_VERSION, "1.78")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -225,8 +225,8 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("پیام‌های دریافتی: 12", rendered)
         self.assertIn("معاملات معتبر همه نمادها: 9", rendered)
         self.assertIn("معاملات معتبر نماد انتخابی: 0", rendered)
-        self.assertIn("پیشرفت کندل‌های ۱/۵/۱۵ دقیقه نماد انتخابی: 1m: 23/23 | 5m: 0/3 | 15m: 0/2", rendered)
-        self.assertIn("پیشرفت چندبازه‌ای به تفکیک نماد: BNB_USDT 1m=20/23 5m=0/3 15m=0/2 | BTC_USDT 1m=23/23 5m=0/3 15m=0/2", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23 (only contiguous 1m candles required)", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: BNB_USDT 1m=20/23 | BTC_USDT 1m=23/23", rendered)
         self.assertIn("نمادهای تحت پایش موتور: BTC_USDT، BNB_USDT", rendered)
         self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
         self.assertIn("آخرین خطای جریان: ندارد", rendered)
@@ -321,7 +321,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
         )
         self.assertNotIn("کندل‌های باقی‌مانده تا تحلیل: 17", rendered)
 
-    def test_engine_report_uses_contiguous_multi_timeframe_builder_progress(self):
+    def test_engine_report_uses_contiguous_one_minute_builder_progress(self):
         from ai_diagnostics import build_engine_health_report_lines
         worker = Mock()
         worker.is_alive.return_value = True
@@ -346,11 +346,11 @@ class AIDiagnosticContextTests(unittest.TestCase):
             },
         )
         rendered = "\\n".join(build_engine_health_report_lines(app))
-        self.assertIn("پیشرفت کندل‌های ۱/۵/۱۵ دقیقه نماد انتخابی: 1m: 6/23 | 5m: 0/3 | 15m: 0/2", rendered)
-        self.assertIn("سه کندل بستهٔ ۵m", rendered)
-        self.assertIn("دو کندل بستهٔ ۱۵m", rendered)
-        self.assertIn("5m:", rendered)
-        self.assertIn("15m:", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 6/23 (only contiguous 1m candles required)", rendered)
+        self.assertIn("۲۳ کندل بسته و پیوستهٔ ۱m", rendered)
+        self.assertIn("۵m/۱۵m شرط ورود نیستند", rendered)
+        self.assertNotIn("5m=0/3", rendered)
+        self.assertNotIn("15m=0/2", rendered)
 
     def test_dead_worker_is_reported_even_if_socket_flag_is_true(self):
         worker = Mock()
