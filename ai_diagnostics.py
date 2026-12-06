@@ -180,7 +180,10 @@ def _engine_health(app, worker_alive):
             counts = status.get("timeframe_closed_candles") if isinstance(status, dict) else None
             counts = counts if isinstance(counts, dict) else {}
             one = (
-                builder_status.get("contiguous_closed_candles")
+                builder_status.get(
+                    "contiguous_closed_candles",
+                    builder_status.get("closed_candles", counts.get("1")),
+                )
                 if isinstance(builder_status, dict) else counts.get("1")
             )
             if type(one) is int and one >= 0:
