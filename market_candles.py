@@ -422,11 +422,29 @@ class TradeCandleBuilder:
                 "candles": MIN_MONITOR_CANDLES, "signal": None,
                 "trade_allowed": False}
 
+    def _contiguous_closed_tail_count(self):
+        """Count only the newest uninterrupted run of fully closed candles."""
+        rows = list(self.closed)
+        if not rows:
+            return 0
+        count = 1
+        for index in range(len(rows) - 1, 0, -1):
+            if rows[index][0] - rows[index - 1][0] != self.interval_ms:
+                break
+            count += 1
+        return count
+
     @property
     def is_ready(self):
-        # Keep technical signals/entries gated until 23 closed candles and a
-        # live forming candle are present; analyze_klines excludes that last row.
-        return (len(self.closed) >= MIN_ANALYSIS_CANDLES and self.current is not None
+        # Retained pre-gap candles are useful for diagnostics, but cannot be
+        # mixed into the active indicator window. Require 23 consecutive
+        # post-gap closed candles plus the current forming candle.
+        contiguous = self._contiguous_closed_tail_count()
+        forming_is_adjacent = (
+            self.current is not None and bool(self.closed)
+            and self.current["open_time"] == self.closed[-1][0] + self.interval_ms
+        )
+        return (contiguous >= MIN_ANALYSIS_CANDLES and forming_is_adjacent
                 and not self.discard_next_close and not self._reconnect_warmup_pending)
 
     def candles_for_analysis(self):
@@ -441,6 +459,7 @@ class TradeCandleBuilder:
                 "has_forming_candle": self.current is not None,
                 "monitor_ready": self.monitor_ready,
                 "analysis_required_candles": MIN_ANALYSIS_CANDLES,
+                "contiguous_closed_candles": self._contiguous_closed_tail_count(),
                 "ready": self.is_ready, "gaps": self.gaps,
                 "reconnect_check_pending": self._resume_bucket is not None,
                 "reconnect_warmup_pending": self._reconnect_warmup_pending,
