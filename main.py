@@ -3968,11 +3968,10 @@ class FuturesAnalyzerApp(App):
                 # websocket-client 1.8.0 has no run_forever(timeout=...) argument;
                 # ping/pong plus the validated-trade watchdog provide liveness.
                 app.run_forever(
-                    ping_interval=20,
-                    # Android mobile networks can have brief scheduling and
-                    # radio-resume delays; allow a wider pong grace period while
-                    # retaining periodic keepalive and the independent stale-data
-                    # watchdog. websocket-client requires timeout > interval.
+                    # websocket-client requires ping_interval > ping_timeout.
+                    # A 40s interval with a 30s pong deadline leaves a valid
+                    # 10s response margin, including Android radio-resume delays.
+                    ping_interval=40,
                     ping_timeout=30,
                     reconnect=0,
                     sslopt=tabdeal_websocket_ssl_options(certifi.where()),
