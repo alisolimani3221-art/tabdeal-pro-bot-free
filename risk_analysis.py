@@ -140,6 +140,21 @@ def analyze_klines(candles, interval_ms=CANDLE_INTERVAL_MS, max_missing_interval
     }
 
 
+def analyze_live_one_minute(candles):
+    """Analyze only the latest 23 closed 1m candles plus the forming candle.
+
+    Older cached/reconnect gaps outside the active decision window must not
+    poison current analysis. A gap inside the latest 23 closed candles remains
+    a hard rejection; no entry is allowed until a fresh contiguous window exists.
+    """
+    if not isinstance(candles, (list, tuple)):
+        return analyze_klines(candles, interval_ms=CANDLE_INTERVAL_MS,
+                              max_missing_intervals=0)
+    rows = list(candles[-24:])
+    return analyze_klines(
+        rows, interval_ms=CANDLE_INTERVAL_MS, max_missing_intervals=0
+    )
+
 def calculate_position_risk(capital, risk_percent, entry_price, stop_percent,
                             leverage=1.0, reward_risk=2.0,
                             fee_rate=0.0, slippage_rate=0.0):

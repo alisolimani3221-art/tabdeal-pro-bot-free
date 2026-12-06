@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.79"
+APP_VERSION = "1.80"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -128,7 +128,8 @@ from kivy.resources import resource_add_path
 from market_symbols import (select_market_symbol, list_market_symbols,
                             normalize_market_symbol)
 from orderbook_poller import fetch_order_book_snapshot
-from risk_analysis import analyze_klines, calculate_position_risk, recommend_leverage
+from risk_analysis import (analyze_klines, analyze_live_one_minute,
+                            calculate_position_risk, recommend_leverage)
 from market_format import format_market_value
 from market_candles import TradeCandleBuilder
 from candle_history import (load_candle_cache, save_candle_cache,
@@ -3006,9 +3007,7 @@ class FuturesAnalyzerApp(App):
                 max_snapshot_age=30.0,
                 # Paper entries use closed 1-minute candles only. Higher
                 # timeframes remain display/context data, never entry gates.
-                analyze_with_context=lambda candles, now_ms: analyze_klines(
-                    candles, max_missing_intervals=0
-                ),
+                analyze_with_context=lambda candles, now_ms: analyze_live_one_minute(candles),
             )
         except Exception as coordinator_exc:
             self.auto_stop_event.set()
