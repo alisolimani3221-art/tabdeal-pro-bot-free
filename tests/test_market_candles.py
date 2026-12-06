@@ -287,6 +287,9 @@ class TradeCandleBuilderTests(unittest.TestCase):
             builder.add_trade(self.trade(minute))
         self.assertTrue(builder.is_ready)
         self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
+        analysis_rows = builder.candles_for_analysis()
+        self.assertEqual(len(analysis_rows), 24)
+        self.assertEqual(analysis_rows[0][0], 127 * 60_000)
         self.assertEqual(builder.status()["history_clear_count"], 0)
 
     def test_long_reconnect_gap_still_clears_history(self):
