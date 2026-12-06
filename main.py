@@ -148,7 +148,8 @@ from market_data_worker import ReadOnlyMarketDataWorker
 from openai_assistant import analyze_with_openai
 from ai_diagnostics import (build_ai_diagnostic_context,
                              build_engine_health_report_lines,
-                             build_orderbook_health_report_lines)
+                             build_orderbook_health_report_lines,
+                             build_worker_status_line)
 from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
 from app_runtime_guard import AppRuntimeGuard
 from trade_coordinator_session import TradeCoordinatorSession
@@ -1886,7 +1887,6 @@ class FuturesAnalyzerApp(App):
         report.bind(minimum_height=report.setter("height"))
 
         results = getattr(self, "last_diagnostic_results", {}) or {}
-        auto_running = bool(self.auto_trader_thread and self.auto_trader_thread.is_alive())
         font_status = "OK: " + str(FONT_PATH) if FONT_PATH else "MISSING: Persian font"
         latin_status = "OK: " + str(LATIN_FONT_PATH) if LATIN_FONT_PATH else "MISSING: Latin font"
         depth_status = "OK" if results.get("bids") and results.get("asks") else "NOT VERIFIED"
@@ -1958,7 +1958,7 @@ class FuturesAnalyzerApp(App):
             "آخرین خطای دریافت خودکار دفتر سفارش: " + str(getattr(self, "orderbook_last_error", "") or "ندارد")[:180],
             "تعداد ردیف خرید: " + str(len(results.get("bids", []))),
             "تعداد ردیف فروش: " + str(len(results.get("asks", []))),
-            "رشته پس‌زمینه معامله‌گر: " + ("ALIVE (سلامت جریان تأیید نشده)" if auto_running else "STOPPED"),
+            "رشته پس‌زمینه معامله‌گر: " + build_worker_status_line(self),
             "وضعیت پایدار هماهنگ‌کننده: " + coordinator_status,
             "وضعیت پایدار موتور آزمایشی: " + paper_state_status,
             "آخرین وضعیت موتور: " + str(getattr(self, "auto_worker_status", "هنوز گزارشی از موتور ثبت نشده"))[:240],
