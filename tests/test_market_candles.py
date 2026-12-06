@@ -338,6 +338,7 @@ class TradeCandleBuilderTests(unittest.TestCase):
         builder.add_trade(self.trade(125, second=2))
         self.assertEqual(len(builder.closed), 24)
         self.assertTrue(builder.is_ready)
+        self.assertFalse(builder.status()["fresh_contiguous_required"])
         self.assertEqual(builder.status()["history_clear_count"], 0)
 
     def test_restores_a_single_closed_candle_and_discards_first_partial_bucket(self):
