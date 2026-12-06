@@ -1,5 +1,5 @@
 # v1.76: one-minute-only paper entry on the v1.75 single-stream baseline.
-name: Tabdeal Futures CI and signed APK build (v1.77)
+name: Tabdeal Futures CI and signed APK build (v1.78)
 # v1.57: validate Android same-process foreground keepalive and preserve the existing paper-only market worker. Live orders remain disabled.
 # v1.60: regression coverage includes deterministic read-only WebSocket handshake timeout handling.
 # v1.65: persist verified candles immediately on normal minute rollover.
@@ -73,6 +73,7 @@ on:
       - fix/v1.75-single-market-stream-owner-20261205
       - fix/v1.76-one-minute-entry-on-v175-20261205
       - fix/v1.77-data-gap-exit-diagnostics-20261206
+      - fix/v1.78-correct-one-minute-diagnostics-20261206
       # Isolated v1.53 staged-warmup regression verification branch.
     paths:
       - 'main.py'
