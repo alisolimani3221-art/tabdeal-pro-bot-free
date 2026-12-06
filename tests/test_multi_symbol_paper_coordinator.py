@@ -10,6 +10,7 @@ class FakeBuilder:
         self.closed = [(60_000, 1, 1, 1, 1, 1)]
         self.received = []
         self.resets = 0
+        self.finalize_calls = []
 
     def add_trade(self, trade):
         if trade.get("symbol") != self.symbol:
@@ -26,6 +27,10 @@ class FakeBuilder:
 
     def reset_after_reconnect(self):
         self.resets += 1
+
+    def finalize_due(self, watermark_ms, grace_ms=30_000):
+        self.finalize_calls.append((watermark_ms, grace_ms))
+        return {"finalized": False, "reason": "not_due"}
 
     def status(self):
         return {"symbol": self.symbol}
@@ -89,6 +94,19 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         self.assertEqual([x["symbol"] for x in eth], ["ETH_USDT"])
         self.assertEqual(coordinator.states["BTC_USDT"]["latest_technical"]["price"], 10)
         self.assertEqual(coordinator.states["ETH_USDT"]["latest_technical"]["price"], 20)
+
+    def test_event_watermark_only_finalizes_the_matching_symbol(self):
+        coordinator = self.make_coordinator()
+        coordinator.finalize_due(180_000, grace_ms=30_000, symbol="ETH_USDT")
+        btc = coordinator.states["BTC_USDT"]["builder"]
+        eth = coordinator.states["ETH_USDT"]["builder"]
+        self.assertEqual(btc.finalize_calls, [])
+        self.assertEqual(eth.finalize_calls, [(180_000, 30_000)])
+
+    def test_invalid_watermark_symbol_is_rejected(self):
+        coordinator = self.make_coordinator()
+        with self.assertRaisesRegex(ValueError, "subscribed"):
+            coordinator.finalize_due(180_000, symbol="SOL_USDT")
 
     def test_contextual_analyzer_receives_exchange_event_timestamp(self):
         received = []
