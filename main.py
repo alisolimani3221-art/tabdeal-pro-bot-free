@@ -3674,12 +3674,16 @@ class FuturesAnalyzerApp(App):
                         if remaining > 0.0 and scan_stop.wait(remaining):
                             return
                     now = time.monotonic()
+                    # This is a completed periodic evaluation even when the
+                    # 23-candle gate correctly yields no entry candidates.
+                    # Refresh the diagnostic heartbeat here so an intentional
+                    # warm-up is never misreported as a dead/stale scan thread.
+                    last_scan = now
                     market_status = coordinator.status(now=now)
-                    # Keep per-symbol candle/timeframe diagnostics live even
-                    # while no fresh analysis candidate exists. Without this
-                    # heartbeat, the report can retain the startup 0/0/0
-                    # snapshot after the shared builder has accumulated bars.
-                    self._update_engine_health(per_symbol_health=market_status)
+                    self._update_engine_health(
+                        last_scan_at=last_scan,
+                        per_symbol_health=market_status,
+                    )
                     # The socket watchdog observes the whole broadcast, so a
                     # busy secondary market must not hide a prolonged silence on
                     # the market backing the open paper position. Use the same
@@ -3965,7 +3969,11 @@ class FuturesAnalyzerApp(App):
                 # ping/pong plus the validated-trade watchdog provide liveness.
                 app.run_forever(
                     ping_interval=20,
-                    ping_timeout=10,
+                    # Android mobile networks can have brief scheduling and
+                    # radio-resume delays; allow a wider pong grace period while
+                    # retaining periodic keepalive and the independent stale-data
+                    # watchdog. websocket-client requires timeout > interval.
+                    ping_timeout=30,
                     reconnect=0,
                     sslopt=tabdeal_websocket_ssl_options(certifi.where()),
                 )
