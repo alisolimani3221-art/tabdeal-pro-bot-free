@@ -1,6 +1,7 @@
 import unittest
 
-from risk_analysis import (analyze_klines, analyze_live_one_minute,\n                            calculate_position_risk, recommend_leverage)
+from risk_analysis import (analyze_klines, analyze_live_one_minute,
+                            calculate_position_risk, recommend_leverage)
 
 
 def candles(count=56):
