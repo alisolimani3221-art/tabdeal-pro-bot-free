@@ -209,6 +209,7 @@ class TradeCandleBuilder:
                     # 1m indicator window; higher timeframes still use only
                     # complete epoch-aligned buckets.
                     self._preserve_history_after_partial = False
+                    self._fresh_contiguous_required = True
                     self.last_reset_reason = "reconnect_partial_bucket_discarded_history_retained"
                     # Keep the recovery gate closed until 23 contiguous full
                     # post-reconnect buckets have closed and been appended.
