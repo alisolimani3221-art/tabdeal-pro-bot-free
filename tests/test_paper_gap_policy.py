@@ -12,7 +12,7 @@ from paper_gap_policy import (
 
 class PaperGapPolicyTests(unittest.TestCase):
     def test_short_measured_reconnect_does_not_force_flatten(self):
-        for age in (0, 1, 15, MAX_CONTINUOUS_RECONNECT_SECONDS):
+        for age in (0, 1, 15, 30, 45, 180, MAX_CONTINUOUS_RECONNECT_SECONDS):
             with self.subTest(age=age):
                 self.assertFalse(reconnect_age_requires_flatten(age))
                 self.assertFalse(position_recovery_requires_flatten(
@@ -22,7 +22,7 @@ class PaperGapPolicyTests(unittest.TestCase):
                 ))
 
     def test_long_or_unknown_reconnect_requires_flatten(self):
-        for age in (30.001, 60, None, float("nan"), float("inf"), -1, True, "unknown"):
+        for age in (300.001, 600, None, float("nan"), float("inf"), -1, True, "unknown"):
             with self.subTest(age=age):
                 self.assertTrue(reconnect_age_requires_flatten(age))
                 self.assertTrue(position_recovery_requires_flatten(

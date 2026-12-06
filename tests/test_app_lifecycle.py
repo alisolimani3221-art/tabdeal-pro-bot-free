@@ -476,7 +476,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("nonlocal startup_recovered_open_symbol, reconnect_force_close_symbol", source)
         self.assertIn("startup_recovery = startup_recovered_open_symbol == symbol", source)
         self.assertIn("startup_recovery = startup_recovered_open_symbol == event_symbol", source)
-        self.assertIn("reconnect_force_close_symbol = position_symbol", source)
+        self.assertIn("reconnect_force_close_symbol = (", source)
+        self.assertIn("reconnect_age_seconds=position_age", source)
         self.assertIn("position_recovery_requires_flatten(", source)
         self.assertIn("effective_position_risk_gap(", source)
         self.assertIn("coordinator.reconcile_tick(", source)
@@ -495,12 +496,21 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         self.assertIn('market_connection_state = {"opened_at": None}', source)
         self.assertIn('position_market = market_status.get(position_symbol, {})', source)
-        self.assertIn("position_age > 30.0", source)
+        self.assertIn("position_age > MAX_CONTINUOUS_RECONNECT_SECONDS", source)
+        self.assertIn("MAX_CONTINUOUS_RECONNECT_SECONDS", source)
         self.assertIn("engine.halt_for_data_gap(", source)
         self.assertIn('current_position.get("stop")', source)
         self.assertIn("position market stale; protective gap close failed", source)
         self.assertIn("شبیه‌ساز متوقف شد", source)
 
+    def test_brief_position_market_silence_does_not_close_position_or_reset_stream(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        start = source.index("            def monitor_stream_silence():")
+        end = source.index("\n            watchdog_thread =", start)
+        monitor = source[start:end]
+        self.assertNotIn("position_age", monitor)
+        self.assertNotIn("reconnect_force_close_symbol = position_symbol", monitor)
+        self.assertIn("stream_watchdog.is_stale()", monitor)
 
     def test_websocket_close_callback_records_close_reason_for_diagnostics(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
