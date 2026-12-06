@@ -1,6 +1,6 @@
 import unittest
 
-from risk_analysis import analyze_klines, calculate_position_risk, recommend_leverage
+from risk_analysis import (analyze_klines, analyze_live_one_minute,\n                            calculate_position_risk, recommend_leverage)
 
 
 def candles(count=56):
@@ -138,6 +138,29 @@ class RiskAnalysisTests(unittest.TestCase):
         self.assertEqual(result["missing_intervals"], 1)
         with self.assertRaisesRegex(ValueError, "bounded gap"):
             analyze_klines(rows, max_missing_intervals=0)
+
+    def test_live_one_minute_analysis_matches_short_reconnect_retention_policy(self):
+        rows = candles()
+        for index in range(21, len(rows)):
+            rows[index][0] += 60_000
+        result = analyze_live_one_minute(rows)
+        self.assertEqual(result["gap_count"], 1)
+        self.assertEqual(result["missing_intervals"], 1)
+
+        rows = candles()
+        for index in range(21, len(rows)):
+            rows[index][0] += 3 * 60_000
+        with self.assertRaisesRegex(ValueError, "bounded gap"):
+            analyze_live_one_minute(rows)
+
+        rows = candles()
+        for index in range(21, len(rows)):
+            rows[index][0] += 60_000
+        rows[30][0] += 60_000
+        for index in range(31, len(rows)):
+            rows[index][0] += 60_000
+        with self.assertRaisesRegex(ValueError, "bounded gap"):
+            analyze_live_one_minute(rows)
 
     def test_analysis_rejects_multiple_or_large_gaps_even_in_tolerant_mode(self):
         rows = candles()
