@@ -104,6 +104,18 @@ class ReadOnlyMarketDataWorker:
         values = {
             "closed_candles": snapshot["closed_candles"],
             "builder_ready": snapshot["ready"],
+            # Separate cached/archived bars from the closed bars that may
+            # currently enter the analysis warm-up. The startup partial bar
+            # must not be counted as usable analysis history.
+            "builder_analysis_usable_closed_candles": (
+                0 if snapshot["discard_next_close"]
+                else snapshot["usable_closed_candles"]
+            ),
+            "builder_analysis_required_candles": snapshot["analysis_required_candles"],
+            "builder_contiguous_closed_candles": snapshot["contiguous_closed_candles"],
+            "builder_fresh_contiguous_required": snapshot["fresh_contiguous_required"],
+            "builder_discard_next_close": snapshot["discard_next_close"],
+            "builder_ready_blockers": list(snapshot["ready_blockers"]),
             "builder_gaps": snapshot["gaps"],
             "builder_reconnect_count": snapshot["reconnect_count"],
             "builder_history_clear_count": snapshot["history_clear_count"],
@@ -135,7 +147,7 @@ class ReadOnlyMarketDataWorker:
         latest_closed = (
             self.builder.closed[-1][0] if self.builder.closed else None
         )
-        return self._publish(
+        self._publish(
             closed_candles=closed_count,
             durable_candle_count=durable_count,
             builder_ready=builder_ready,
@@ -143,6 +155,9 @@ class ReadOnlyMarketDataWorker:
             startup_latest_closed_open_time_ms=latest_closed,
             latest_closed_open_time_ms=latest_closed,
         )
+        # Publish the full readiness breakdown immediately, including when
+        # only restored cache exists and no live trade has arrived yet.
+        return self._publish_builder_diagnostics()
 
     def stop(self):
         """Flush verified closed bars before stopping; retain worker on flush failure."""
