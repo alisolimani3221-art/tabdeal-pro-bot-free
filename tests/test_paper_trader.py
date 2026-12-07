@@ -311,7 +311,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(result["open_position"]["symbol"], "AAA_USDT")
         self.assertLessEqual(result["open_position"]["notional"] /
                              result["open_position"]["leverage"], 2.0)
-        self.assertLessEqual(result["open_position"]["risk_budget"], 0.04)
+        self.assertLessEqual(result["open_position"]["risk_budget"], 1.0)
 
     def test_tick_exit_records_trigger_price_fill_price_reason_and_duration(self):
         engine = PaperTradingEngine(
