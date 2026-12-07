@@ -29,7 +29,7 @@ APP_CLASS = next(
 )
 METHOD_NAMES = {
     "on_start", "_on_start_unprotected", "on_stop", "_paper_stream_worker_guarded", "_stop_auto_worker", "stop_auto_paper_trader", "start_auto_paper_trader", "_update_engine_health", "_schedule_rearmed_paper_runner", "request_rearm_paper_runner",
-    "_persist_paper_engine_state", "start_read_only_market_data",
+    "_persist_paper_engine_state", "start_read_only_market_data", "stop_read_only_market_data",
     "_resume_paper_monitor_if_requested", "_schedule_paper_monitor_resume",
     "on_resume",
 }
@@ -73,6 +73,7 @@ class LifecycleHarness:
     request_rearm_paper_runner = LIFECYCLE_GLOBALS["request_rearm_paper_runner"]
     _persist_paper_engine_state = LIFECYCLE_GLOBALS["_persist_paper_engine_state"]
     start_read_only_market_data = LIFECYCLE_GLOBALS["start_read_only_market_data"]
+    stop_read_only_market_data = LIFECYCLE_GLOBALS["stop_read_only_market_data"]
     _resume_paper_monitor_if_requested = LIFECYCLE_GLOBALS["_resume_paper_monitor_if_requested"]
     _schedule_paper_monitor_resume = LIFECYCLE_GLOBALS["_schedule_paper_monitor_resume"]
     on_resume = LIFECYCLE_GLOBALS["on_resume"]
@@ -583,6 +584,52 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.update_auto_status.assert_called_once()
         self.assertIn("اتصال تکراری", app.update_auto_status.call_args.args[0])
         self.assertIsNone(getattr(app, "read_only_market_data_thread", None))
+
+    def test_read_only_mode_reuses_paper_stream_and_pauses_new_entries(self):
+        app = LifecycleHarness(self.temp.name)
+        active_paper_thread = Mock()
+        active_paper_thread.is_alive.return_value = True
+        app.auto_trader_thread = active_paper_thread
+        app.auto_engine = Mock()
+        app._persist_paper_engine_state = Mock()
+
+        app.start_read_only_market_data()
+
+        app.auto_engine.set_entries_paused.assert_called_once_with(True)
+        app._persist_paper_engine_state.assert_called_once_with(app.auto_engine)
+        self.assertTrue(app.read_only_shared_stream_mode)
+        self.assertIsNone(getattr(app, "read_only_market_data_thread", None))
+        self.assertIn("اتصال تکراری ساخته نشد", app.update_auto_status.call_args.args[0])
+
+    def test_start_paper_button_explicitly_resumes_entries_on_existing_stream(self):
+        app = LifecycleHarness(self.temp.name)
+        active_paper_thread = Mock()
+        active_paper_thread.is_alive.return_value = True
+        app.auto_trader_thread = active_paper_thread
+        app.auto_engine = Mock()
+        app._persist_paper_engine_state = Mock()
+        app.read_only_shared_stream_mode = True
+
+        app.start_auto_paper_trader()
+
+        app.auto_engine.set_entries_paused.assert_called_once_with(False)
+        app._persist_paper_engine_state.assert_called_once_with(app.auto_engine)
+        self.assertFalse(app.read_only_shared_stream_mode)
+
+    def test_stop_shared_read_only_mode_keeps_stream_and_entry_pause(self):
+        app = LifecycleHarness(self.temp.name)
+        active_paper_thread = Mock()
+        active_paper_thread.is_alive.return_value = True
+        app.auto_trader_thread = active_paper_thread
+        app.read_only_shared_stream_mode = True
+        app.auto_engine = Mock()
+
+        result = app.stop_read_only_market_data()
+
+        self.assertFalse(result)
+        self.assertFalse(app.read_only_shared_stream_mode)
+        app.auto_engine.set_entries_paused.assert_not_called()
+        self.assertIn("ورودهای جدید همچنان قفل", app.update_auto_status.call_args.args[0])
 
     def test_start_gate_blocks_worker_when_runtime_lock_is_not_held(self):
         app = LifecycleHarness(self.temp.name)
