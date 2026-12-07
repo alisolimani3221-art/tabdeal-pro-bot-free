@@ -2455,15 +2455,14 @@ class FuturesAnalyzerApp(App):
         if paper_engine is not None and paper_engine.halt_reason == "DAILY_MAX_LOSS":
             explanation = (
                 "روز UTC جدید شروع شده و قفل زیان روزانه اکنون قابل بازبینی است.\n"
-                "بازآماده‌سازی فقط پس از کنترل دوباره سقف زیان تجمعی و نبود موقعیت باز انجام می‌شود.\n"
-                "اگر سقف زیان تجمعی هم فعال باشد، قفل حفظ خواهد شد.\n"
+                "بازآماده‌سازی پس از بازنشانی روز UTC و بررسی سقف ثابت ۳ USDT انجام می‌شود.\n"
                 "این مرحله موتور را روشن نمی‌کند؛ شروع فقط با دکمه جداگانه انجام می‌شود.\n"
                 "سرمایه مجازی و تاریخچه حفظ می‌شوند؛ هیچ سفارش واقعی ارسال نمی‌شود."
             )
         else:
             explanation = (
                 "این کار فقط توقف اضطراریِ قابل‌بازیابی موتور آزمایشی را پس از بررسی دوباره ایمنی بازآماده می‌کند.\n"
-                "توقف سقف زیان تجمعی، موقعیت باز، درخواست معلق یا توقف مبهم قابل بازنشانی نیست.\n"
+                "موقعیت باز، درخواست معلق یا توقف مبهم قابل بازنشانی نیست.\n"
                 "سرمایه مجازی و تاریخچه حفظ می‌شوند؛ هیچ سفارش واقعی ارسال یا فعال نمی‌شود.\n"
                 "پس از تأیید، موتور خاموش می‌ماند؛ برای اجرا باید جداگانه دکمه شروع را بزنید."
             )
@@ -2730,8 +2729,10 @@ class FuturesAnalyzerApp(App):
                 if engine.halted and engine.halt_reason == "DATA_GAP" and engine.position is not None:
                     raise RuntimeError("DATA_GAP recovery requires a flattened paper position")
             else:
-                engine = PaperTradingEngine(capital=self.capital_usdt, risk_percent=0.5,
-                                            max_leverage=3, max_loss_percent=3.0)
+                engine = PaperTradingEngine(
+                    capital=self.capital_usdt, risk_percent=0.5, max_leverage=3,
+                    max_trade_loss_usdt=1.0, daily_loss_limit_usdt=3.0,
+                )
             # Temporary operator-requested safe mode: existing paper positions keep
             # receiving tick-level stop/target management, but no new position opens.
             engine.set_entries_paused(True)
@@ -2799,8 +2800,8 @@ class FuturesAnalyzerApp(App):
             ).format(retained_count)
         status_text = (
             "در حال اتصال به جریان معاملات " + symbol + ".\n"
-            "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ ریسک هر معامله: حداکثر ۰٫۵٪؛ "
-            "سقف زیان روزانه: ۱٪؛ سقف زیان تجمعی: ۳٪.\n"
+            "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ سقف زیان هر معامله: ۱ USDT؛ "
+            "سقف زیان روزانه: ۳ USDT با بازنشانی هر روز UTC.\n"
             + warmup_text + "\n" + candle_cache_note
             + " هیچ سفارش واقعی ارسال نمی‌شود."
         ).format(self.capital_usdt)
@@ -3934,7 +3935,7 @@ class FuturesAnalyzerApp(App):
                         except Exception:
                             pass
                         if preserved_reason == "MAX_LOSS":
-                            stop_message = "قفل سقف زیان تجمعی فعال است؛ قفل حفظ شد و موتور متوقف ماند."
+                            stop_message = "قفل ایمنی قدیمی یا وضعیت نامعتبر فعال است؛ قفل حفظ شد و موتور متوقف ماند."
                         elif preserved_reason == "DAILY_MAX_LOSS":
                             stop_message = "قفل سقف زیان روزانه فعال است؛ قفل حفظ شد و موتور متوقف ماند."
                         elif preserved_reason == "EMERGENCY_STOP":
