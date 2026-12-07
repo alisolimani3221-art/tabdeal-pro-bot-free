@@ -314,7 +314,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "builder_ready": False,
             },
         )
-        rendered = "\\n".join(build_engine_health_report_lines(app))
+        rendered = "\n".join(build_engine_health_report_lines(app))
         self.assertIn(
             "کندل‌های باقی‌مانده تا تحلیل: در دسترس نیست؛ موتور اصلی زنده نیست "
             "(آخرین شمارش ثبت‌شده: 6 کندل بسته).",
@@ -346,7 +346,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 },
             },
         )
-        rendered = "\\n".join(build_engine_health_report_lines(app))
+        rendered = "\n".join(build_engine_health_report_lines(app))
         self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 6/23 (only contiguous 1m candles required)", rendered)
         self.assertIn("۲۳ کندل بسته و پیوستهٔ ۱m", rendered)
         self.assertIn("۵m/۱۵m شرط ورود نیستند", rendered)
@@ -387,7 +387,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 },
             },
         )
-        rendered = "\\n".join(build_engine_health_report_lines(app))
+        rendered = "\n".join(build_engine_health_report_lines(app))
         self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23", rendered)
         self.assertIn("کندل‌های باقی‌مانده تا تحلیل: 0", rendered)
         self.assertIn(
@@ -426,7 +426,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "last_scan_at": None,
             },
         )
-        rendered = "\\n".join(build_engine_health_report_lines(app))
+        rendered = "\n".join(build_engine_health_report_lines(app))
         self.assertIn(
             "کندل‌ساز آماده است؛ در انتظار نخستین تصویر تحلیلی و اسکن",
             rendered,
