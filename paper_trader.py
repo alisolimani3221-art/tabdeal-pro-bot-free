@@ -111,6 +111,7 @@ def summarize_closed_trades(trades, limit=10):
     total_net = sum(pnl for _, pnl in values)
     fees = 0.0
     reasons = {}
+    exit_sources = {}
     sides = {"BULLISH": {"count": 0, "wins": 0, "net_pnl": 0.0},
              "BEARISH": {"count": 0, "wins": 0, "net_pnl": 0.0}}
     duration_values = []
@@ -128,6 +129,8 @@ def summarize_closed_trades(trades, limit=10):
                 fees += parsed
         reason = str(trade.get("reason", "UNKNOWN"))[:40]
         reasons[reason] = reasons.get(reason, 0) + 1
+        exit_source = str(trade.get("exit_source", "LEGACY_UNCLASSIFIED"))[:48]
+        exit_sources[exit_source] = exit_sources.get(exit_source, 0) + 1
         duration = trade.get("duration_seconds")
         if isinstance(duration, bool):
             duration = None
@@ -170,7 +173,7 @@ def summarize_closed_trades(trades, limit=10):
         "average_loss": sum(losses) / len(losses) if losses else 0.0,
         "gross_profit": gross_profit, "gross_loss": gross_loss,
         "profit_factor": gross_profit / gross_loss if gross_loss else None,
-        "fees_total": fees, "reasons": reasons, "sides": sides,
+        "fees_total": fees, "reasons": reasons, "exit_sources": exit_sources, "sides": sides,
         "holding_time": duration_stats(duration_values),
         "holding_time_by_reason": {
             reason: duration_stats(samples)
@@ -735,6 +738,17 @@ class PaperTradingEngine:
             "fees_exit": exit_fee,
             "net_pnl": gross - p["fees_entry"] - exit_fee,
             "reason": reason,
+            # Make the source of every close explicit for post-run auditing.
+            # Protective stop/loss exits remain tick-driven; signal evaluation
+            # and new entries remain based only on closed 1-minute candles.
+            "exit_source": str(p.get("exit_source") or {
+                "STOP_TICK": "LIVE_TICK_PROTECTION",
+                "TRAILING_STOP_TICK": "LIVE_TICK_PROTECTION",
+                "MAX_TRADE_LOSS": "LIVE_TICK_LOSS_CAP",
+                "DATA_GAP": "DATA_GAP_FAIL_CLOSED",
+                "DAILY_MAX_LOSS": "DAILY_RISK_LOCK",
+                "EMERGENCY_STOP": "OPERATOR_EMERGENCY_STOP",
+            }.get(reason, "ENGINE_RULE"))[:48],
         })
         self.closed_trades.append(trade)
         self.position = None

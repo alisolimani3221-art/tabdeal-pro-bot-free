@@ -1290,3 +1290,67 @@ class PaperTraderRemainingRiskHeadroomTests(unittest.TestCase):
         )
         self.assertLessEqual(position["risk_limit"], remaining_headroom * 0.75 + 1e-10)
         self.assertLessEqual(position["risk_limit"], 1.0 + 1e-10)
+
+
+class PaperTradeExitSourceAuditTests(unittest.TestCase):
+    @staticmethod
+    def _position(**overrides):
+        position = {
+            "symbol": "AAA_USDT",
+            "side": "BULLISH",
+            "entry": 100.0,
+            "last_price": 100.0,
+            "stop": 99.0,
+            "target": 104.0,
+            "quantity": 0.01,
+            "fees_entry": 0.0005,
+            "entry_time_utc": "2026-12-07T00:00:00Z",
+            "max_favorable_price": 100.0,
+            "max_adverse_price": 100.0,
+            "trailing_active": False,
+            "atr": 0.8,
+        }
+        position.update(overrides)
+        return position
+
+    def test_initial_stop_is_explicitly_classified_as_live_tick_protection(self):
+        engine = PaperTradingEngine(capital=8.0)
+        engine.position = self._position()
+
+        result = engine.process_tick("AAA_USDT", 98.9)
+
+        self.assertEqual(result["trade"]["reason"], "STOP_TICK")
+        self.assertEqual(result["trade"]["exit_source"], "LIVE_TICK_PROTECTION")
+
+    def test_trailing_stop_is_explicitly_classified_as_live_tick_protection(self):
+        engine = PaperTradingEngine(capital=8.0)
+        engine.position = self._position(
+            stop=101.0, trailing_active=True, best_price=102.0
+        )
+
+        result = engine.process_tick("AAA_USDT", 100.9)
+
+        self.assertEqual(result["trade"]["reason"], "TRAILING_STOP_TICK")
+        self.assertEqual(result["trade"]["exit_source"], "LIVE_TICK_PROTECTION")
+
+    def test_normal_tick_does_not_close_position_without_protective_trigger(self):
+        engine = PaperTradingEngine(capital=8.0)
+        engine.position = self._position()
+
+        result = engine.process_tick("AAA_USDT", 100.2)
+
+        self.assertIsNone(result)
+        self.assertIsNotNone(engine.position)
+
+    def test_trade_summary_counts_exit_sources_separately_from_exit_reasons(self):
+        summary = summarize_closed_trades([
+            {"net_pnl": -0.1, "reason": "STOP_TICK",
+             "exit_source": "LIVE_TICK_PROTECTION"},
+            {"net_pnl": -0.2, "reason": "DATA_GAP",
+             "exit_source": "POSITION_MARKET_STALE_WATCHDOG"},
+        ])
+        self.assertEqual(summary["reasons"], {"STOP_TICK": 1, "DATA_GAP": 1})
+        self.assertEqual(summary["exit_sources"], {
+            "LIVE_TICK_PROTECTION": 1,
+            "POSITION_MARKET_STALE_WATCHDOG": 1,
+        })

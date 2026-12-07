@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.86"
+APP_VERSION = "1.88"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -31,7 +31,7 @@ TECHNICAL_KEYS = (
 HEALTH_KEYS = (
     "worker_phase", "websocket_connected", "retry_attempt", "reconnect_count",
     "received_messages", "valid_market_trades", "control_messages", "selected_symbol_trade_count",
-    "candle_count", "builder_ready", "analysis_required_candles",
+    "candle_count", "retained_closed_candle_count", "builder_ready", "analysis_required_candles",
     "candle_interval_seconds", "durable_candle_count", "reconnect_partial_buckets_discarded",
     "reconnect_history_clear_count", "reconnect_last_reset_reason",
     "reconnect_last_gap_missing_minutes", "reconnect_last_history_clear_reason",
@@ -444,6 +444,7 @@ def build_engine_health_report_lines(app):
         "معاملات معتبر نماد انتخابی: " + value("selected_symbol_trade_count", "0"),
         "عمر آخرین معامله نماد انتخابی (ثانیه): " + age("selected_symbol_trade_age_seconds"),
         "کندل‌های پیوسته برای تحلیل: " + value("candle_count", "0"),
+        "کندل‌های بستهٔ نگهداری‌شده در حافظه: " + value("retained_closed_candle_count", value("candle_count", "0")),
         "کل کندل‌های ذخیره‌شده دائمی: " + value("durable_candle_count", "0"),
         "حذف کندل ناقص پس از اتصال مجدد: " + value("reconnect_partial_buckets_discarded", "0"),
         "پاک‌سازی تاریخچه کندل: " + value("reconnect_history_clear_count", "0"),
