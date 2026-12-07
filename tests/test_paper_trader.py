@@ -123,8 +123,8 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNone(engine.position)
 
     def test_data_gap_risk_lock_does_not_change_halt_reason_or_allow_rearm(self):
-        engine = PaperTradingEngine(capital=8.0, daily_loss_percent=1.0)
-        engine.cash = 7.90
+        engine = PaperTradingEngine(capital=8.0, daily_loss_limit_usdt=3.0)
+        engine.cash = 4.90
         engine.halted = True
         engine.halt_reason = "DATA_GAP"
         self.assertEqual(engine.data_gap_rearm_block_reason(), "DAILY_MAX_LOSS")
@@ -582,7 +582,7 @@ class PaperTraderTests(unittest.TestCase):
         engine = PaperTradingEngine(capital=8)
         engine.emergency_close("periodic scan failure: RuntimeError")
         saved = engine.export_state()
-        self.assertEqual(saved["schema_version"], 4)
+        self.assertEqual(saved["schema_version"], 5)
         restored = PaperTradingEngine.restore_state(saved)
         self.assertEqual(
             restored.halt_detail, "periodic scan failure: RuntimeError"
@@ -833,20 +833,20 @@ class PaperTraderTests(unittest.TestCase):
         self.assertAlmostEqual(engine.daily_start_equity, 7.9)
         self.assertEqual(engine.cash, 7.9)
 
-    def test_daily_reset_cannot_bypass_cumulative_loss_limit(self):
+    def test_daily_reset_releases_old_lifetime_drawdown_lock(self):
         engine = PaperTradingEngine(capital=8, max_loss_percent=3.0)
         engine.halted = True
         engine.halt_reason = "DAILY_MAX_LOSS"
-        engine.halt_detail = "UTC daily paper loss limit reached"
+        engine.halt_detail = "legacy daily halt"
         engine.daily_loss_date = "2026-11-24"
         engine.daily_start_equity = 8.0
         engine.cash = 7.7
 
-        with self.assertRaisesRegex(RuntimeError, "cumulative paper loss"):
-            engine.rearm_after_daily_reset(now="2026-11-25")
-        self.assertTrue(engine.halted)
-        self.assertEqual(engine.halt_reason, "MAX_LOSS")
-        self.assertIn("cumulative", engine.halt_detail)
+        result = engine.rearm_after_daily_reset(now="2026-11-25")
+        self.assertTrue(result["rearmed"])
+        self.assertFalse(engine.halted)
+        self.assertIsNone(engine.halt_reason)
+        self.assertEqual(engine.daily_loss_date, "2026-11-25")
 
     def test_daily_reset_rearm_rejects_open_position_and_wrong_halt_reason(self):
         engine = PaperTradingEngine(capital=8)
@@ -865,18 +865,14 @@ class PaperTraderTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 PaperTradingEngine(capital=8, daily_loss_percent=value)
 
-    def test_tick_checks_cumulative_floating_loss_before_stop_is_hit(self):
-        engine = PaperTradingEngine(
-            capital=8, max_loss_percent=0.01, daily_loss_percent=1.0
-        )
+    def test_tick_checks_fixed_daily_loss_before_stop_is_hit(self):
+        engine = PaperTradingEngine(capital=8, daily_loss_limit_usdt=3.0)
         engine.process_scan([setup()])
-        # Simulate realized drawdown leaving the open position just above
-        # the cumulative floor; the next live mark must trip the hard lock.
-        engine.cash = 7.9991
+        engine.daily_start_equity = 11.0
         result = engine.process_tick("AAA_USDT", 99.5, now=engine.daily_loss_date)
         self.assertTrue(result["halted"])
-        self.assertEqual(result["halt_reason"], "MAX_LOSS")
-        self.assertEqual(result["trade"]["reason"], "MAX_LOSS")
+        self.assertEqual(result["halt_reason"], "DAILY_MAX_LOSS")
+        self.assertEqual(result["trade"]["reason"], "DAILY_MAX_LOSS")
         self.assertIsNone(engine.position)
 
     def test_reconnect_tick_reconciler_flattens_open_position_on_gap(self):
@@ -1192,7 +1188,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertFalse(restored.halted)
         # The one-time migration is durable and does not repeat on next launch.
         upgraded = restored.export_state()
-        self.assertEqual(upgraded["schema_version"], 4)
+        self.assertEqual(upgraded["schema_version"], 5)
         self.assertTrue({
             "daily_loss_percent", "daily_loss_date", "daily_start_equity"
         }.issubset(upgraded))
@@ -1234,7 +1230,7 @@ class PaperTraderTests(unittest.TestCase):
 
         unsupported = dict(valid, schema_version=99)
         with self.assertRaisesRegex(
-                ValueError, r"schema_version 99.*supported versions: 1-4"):
+                ValueError, r"schema_version 99.*supported versions: 1-5"):
             PaperTradingEngine.restore_state(unsupported)
 
         missing = dict(valid)
@@ -1281,3 +1277,4 @@ class PaperTraderRemainingRiskHeadroomTests(unittest.TestCase):
             position["risk_budget"], remaining_headroom * 0.75 + 1e-10
         )
         self.assertLessEqual(position["risk_limit"], remaining_headroom * 0.75 + 1e-10)
+        self.assertLessEqual(position["risk_limit"], 1.0 + 1e-10)
