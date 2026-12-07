@@ -753,6 +753,23 @@ class PaperTradingEngine:
             return {"halted": False, "rearmed": True,
                     "live_order_submitted": False}
 
+    def data_gap_rearm_block_reason(self, now=None):
+        """Report risk locks without changing DATA_GAP state or stopping market collection."""
+        with self._lock:
+            if not self.halted or self.halt_reason != "DATA_GAP":
+                raise RuntimeError("risk readiness is only available during a DATA_GAP halt")
+            if self.position is not None:
+                return "OPEN_POSITION"
+            self._refresh_daily_period(now)
+            if self.cash <= self.daily_loss_floor:
+                return "DAILY_MAX_LOSS"
+            cumulative_floor = self.initial_capital * (
+                1.0 - self.max_loss_percent / 100.0
+            )
+            if self.cash <= cumulative_floor:
+                return "MAX_LOSS"
+            return None
+
     def rearm_after_data_gap(self):
         """Re-arm a DATA_GAP halt only after fresh continuous history is rebuilt."""
         with self._lock:
