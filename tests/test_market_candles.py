@@ -113,6 +113,49 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
         self.assertEqual(builder.status()["history_clear_count"], 0)
 
+    def test_long_reconnect_gap_retains_history_but_requires_23_fresh_candles(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        for minute in range(100, 125):
+            builder.add_trade(self.trade(minute))
+        self.assertTrue(builder.is_ready)
+        original_count = len(builder.closed)
+
+        builder.reset_after_reconnect()
+        resumed = builder.add_trade(self.trade(169, second=2))
+        self.assertTrue(resumed["accepted"])
+        self.assertTrue(resumed["gap_detected"])
+        self.assertTrue(resumed["risk_gap_detected"])
+        self.assertEqual(resumed["missing_minutes"], 45)
+        self.assertEqual(len(builder.closed), original_count)
+        self.assertTrue(builder.status()["fresh_contiguous_required"])
+        self.assertFalse(builder.is_ready)
+        self.assertEqual(
+            builder.status()["last_reset_reason"],
+            "confirmed_reconnect_gap_history_retained",
+        )
+
+        # The first resumed minute is partial and is discarded, but the
+        # verified pre-gap history remains available for diagnostics.
+        builder.add_trade(self.trade(170))
+        self.assertEqual(len(builder.closed), original_count)
+        builder.add_trade(self.trade(171))
+        self.assertEqual(len(builder.closed), original_count + 1)
+        self.assertFalse(builder.is_ready)
+
+        # Indicators see only the new contiguous segment, never pre-gap rows.
+        for minute in range(172, 194):
+            builder.add_trade(self.trade(minute))
+        status = builder.status()
+        self.assertEqual(status["closed_candles"], original_count + 23)
+        self.assertEqual(status["contiguous_closed_candles"], 23)
+        self.assertEqual(len(builder.candles_for_analysis()), 24)
+        self.assertEqual(
+            [row[0] for row in builder.candles_for_analysis()[:-1]],
+            [minute * 60_000 for minute in range(170, 193)],
+        )
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(status["history_clear_count"], 0)
+
     def test_reconnect_after_finalized_candle_preserves_history_until_continuity_check(self):
         builder = TradeCandleBuilder("BTC_USDT")
         for minute in range(100, 126):
@@ -292,19 +335,24 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(analysis_rows[0][0], 127 * 60_000)
         self.assertEqual(builder.status()["history_clear_count"], 0)
 
-    def test_long_reconnect_gap_still_clears_history(self):
+    def test_long_reconnect_gap_retains_history_but_invalidates_analysis(self):
         builder = TradeCandleBuilder("BTC_USDT")
         for minute in range(100, 125):
             builder.add_trade(self.trade(minute))
+        original_count = len(builder.closed)
         builder.reset_after_reconnect()
         result = builder.add_trade(self.trade(128))
         self.assertTrue(result["gap_detected"])
         self.assertTrue(result["risk_gap_detected"])
         self.assertEqual(result["missing_minutes"], 4)
-        self.assertEqual(len(builder.closed), 0)
+        self.assertEqual(len(builder.closed), original_count)
         self.assertFalse(builder.is_ready)
-        self.assertEqual(builder.status()["history_clear_count"], 1)
-        self.assertEqual(builder.status()["last_history_clear_reason"], "confirmed_reconnect_gap")
+        self.assertTrue(builder.status()["fresh_contiguous_required"])
+        self.assertEqual(builder.status()["history_clear_count"], 0)
+        self.assertEqual(
+            builder.status()["last_reset_reason"],
+            "confirmed_reconnect_gap_history_retained",
+        )
         self.assertEqual(builder.status()["last_gap_missing_minutes"], 4)
 
     def test_hard_gap_reset_discards_all_warmup_data(self):

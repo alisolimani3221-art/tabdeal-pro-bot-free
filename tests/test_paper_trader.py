@@ -123,8 +123,8 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNone(engine.position)
 
     def test_data_gap_risk_lock_does_not_change_halt_reason_or_allow_rearm(self):
-        engine = PaperTradingEngine(capital=8.0, daily_loss_percent=1.0)
-        engine.cash = 7.90
+        engine = PaperTradingEngine(capital=8.0, daily_loss_limit_usdt=3.0)
+        engine.cash = 4.90
         engine.halted = True
         engine.halt_reason = "DATA_GAP"
         self.assertEqual(engine.data_gap_rearm_block_reason(), "DAILY_MAX_LOSS")
@@ -311,7 +311,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(result["open_position"]["symbol"], "AAA_USDT")
         self.assertLessEqual(result["open_position"]["notional"] /
                              result["open_position"]["leverage"], 2.0)
-        self.assertLessEqual(result["open_position"]["risk_budget"], 0.04)
+        self.assertLessEqual(result["open_position"]["risk_budget"], 1.0)
 
     def test_tick_exit_records_trigger_price_fill_price_reason_and_duration(self):
         engine = PaperTradingEngine(
@@ -582,7 +582,7 @@ class PaperTraderTests(unittest.TestCase):
         engine = PaperTradingEngine(capital=8)
         engine.emergency_close("periodic scan failure: RuntimeError")
         saved = engine.export_state()
-        self.assertEqual(saved["schema_version"], 4)
+        self.assertEqual(saved["schema_version"], 5)
         restored = PaperTradingEngine.restore_state(saved)
         self.assertEqual(
             restored.halt_detail, "periodic scan failure: RuntimeError"
@@ -600,6 +600,8 @@ class PaperTraderTests(unittest.TestCase):
         version_two.pop("daily_loss_percent")
         version_two.pop("daily_loss_date")
         version_two.pop("daily_start_equity")
+        version_two.pop("max_trade_loss_usdt")
+        version_two.pop("daily_loss_limit_usdt")
         restored_two = PaperTradingEngine.restore_state(version_two)
         self.assertIsNone(restored_two.halt_detail)
 
@@ -614,6 +616,8 @@ class PaperTraderTests(unittest.TestCase):
         version_three.pop("daily_loss_percent")
         version_three.pop("daily_loss_date")
         version_three.pop("daily_start_equity")
+        version_three.pop("max_trade_loss_usdt")
+        version_three.pop("daily_loss_limit_usdt")
         restored_three = PaperTradingEngine.restore_state(version_three)
         self.assertEqual(restored_three.daily_loss_percent, 1.0)
 
@@ -628,7 +632,7 @@ class PaperTraderTests(unittest.TestCase):
             migrated = PaperTradingEngine.restore_state(legacy_halted)
             self.assertIn("EMERGENCY_STOP", migrated.halt_detail)
             upgraded_snapshot = migrated.export_state()
-            self.assertEqual(upgraded_snapshot["schema_version"], 4)
+            self.assertEqual(upgraded_snapshot["schema_version"], 5)
             restored_again = PaperTradingEngine.restore_state(upgraded_snapshot)
             self.assertEqual(restored_again.halt_reason, "EMERGENCY_STOP")
             self.assertIn("EMERGENCY_STOP", restored_again.halt_detail)
@@ -672,18 +676,16 @@ class PaperTraderTests(unittest.TestCase):
         engine.position = {"symbol": "AAA_USDT"}
         with self.assertRaisesRegex(RuntimeError, "open paper position"):
             engine.rearm_after_operator_stop()
-        loss_limited = PaperTradingEngine(capital=8, max_loss_percent=1.0)
-        loss_limited.halted = True
-        loss_limited.halt_reason = "EMERGENCY_STOP"
-        loss_limited.cash = 7.9
-        loss_limited.daily_start_equity = 7.95
-        with self.assertRaisesRegex(RuntimeError, "maximum cumulative paper loss"):
-            loss_limited.rearm_after_operator_stop()
-        self.assertTrue(loss_limited.halted)
-        self.assertEqual(loss_limited.halt_reason, "MAX_LOSS")
-        self.assertEqual(
-            loss_limited.halt_detail, "cumulative paper loss limit remains active"
-        )
+        daily_limited = PaperTradingEngine(capital=8, daily_loss_limit_usdt=3.0)
+        daily_limited.halted = True
+        daily_limited.halt_reason = "EMERGENCY_STOP"
+        daily_limited.cash = 4.9
+        daily_limited.daily_start_equity = 8.0
+        with self.assertRaisesRegex(RuntimeError, "maximum UTC daily paper loss"):
+            daily_limited.rearm_after_operator_stop()
+        self.assertTrue(daily_limited.halted)
+        self.assertEqual(daily_limited.halt_reason, "DAILY_MAX_LOSS")
+        self.assertIn("daily", daily_limited.halt_detail.lower())
 
 
     def test_engine_never_exposes_live_order_method(self):
@@ -693,27 +695,19 @@ class PaperTraderTests(unittest.TestCase):
 
 
 
-    def test_max_cumulative_loss_closes_and_halts_engine(self):
+    def test_old_lifetime_percentage_loss_does_not_halt_engine(self):
         engine = PaperTradingEngine(
             capital=8, risk_percent=0.5, max_loss_percent=0.1,
             fee_rate=0.0005, slippage_rate=0,
         )
         engine.process_scan([setup()])
-        # Simulate a small previously-realized loss while this position is open;
-        # the remaining headroom guard has already reduced the position size.
         engine.cash = 7.991
         result = engine.process_scan([
             dict(setup(price=97.5), signal="NEUTRAL")
         ])
-        self.assertTrue(result["halted"])
-        self.assertEqual(result["halt_reason"], "MAX_LOSS")
-        self.assertEqual(
-            engine.halt_detail, "cumulative paper loss limit reached during scan"
-        )
+        self.assertFalse(result["halted"])
+        self.assertIsNone(result["halt_reason"])
         self.assertEqual(result["events"][-1]["trade"]["reason"], "STOP")
-        blocked = engine.process_scan([setup("BBB_USDT")])
-        self.assertTrue(blocked["halted"])
-        self.assertEqual(blocked["events"], [])
 
     def test_state_round_trip_preserves_open_position_and_negative_closed_pnl(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
@@ -833,20 +827,20 @@ class PaperTraderTests(unittest.TestCase):
         self.assertAlmostEqual(engine.daily_start_equity, 7.9)
         self.assertEqual(engine.cash, 7.9)
 
-    def test_daily_reset_cannot_bypass_cumulative_loss_limit(self):
+    def test_daily_reset_releases_old_lifetime_drawdown_lock(self):
         engine = PaperTradingEngine(capital=8, max_loss_percent=3.0)
         engine.halted = True
         engine.halt_reason = "DAILY_MAX_LOSS"
-        engine.halt_detail = "UTC daily paper loss limit reached"
+        engine.halt_detail = "legacy daily halt"
         engine.daily_loss_date = "2026-11-24"
         engine.daily_start_equity = 8.0
         engine.cash = 7.7
 
-        with self.assertRaisesRegex(RuntimeError, "cumulative paper loss"):
-            engine.rearm_after_daily_reset(now="2026-11-25")
-        self.assertTrue(engine.halted)
-        self.assertEqual(engine.halt_reason, "MAX_LOSS")
-        self.assertIn("cumulative", engine.halt_detail)
+        result = engine.rearm_after_daily_reset(now="2026-11-25")
+        self.assertTrue(result["rearmed"])
+        self.assertFalse(engine.halted)
+        self.assertIsNone(engine.halt_reason)
+        self.assertEqual(engine.daily_loss_date, "2026-11-25")
 
     def test_daily_reset_rearm_rejects_open_position_and_wrong_halt_reason(self):
         engine = PaperTradingEngine(capital=8)
@@ -865,18 +859,14 @@ class PaperTraderTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 PaperTradingEngine(capital=8, daily_loss_percent=value)
 
-    def test_tick_checks_cumulative_floating_loss_before_stop_is_hit(self):
-        engine = PaperTradingEngine(
-            capital=8, max_loss_percent=0.01, daily_loss_percent=1.0
-        )
+    def test_tick_checks_fixed_daily_loss_before_stop_is_hit(self):
+        engine = PaperTradingEngine(capital=8, daily_loss_limit_usdt=3.0)
         engine.process_scan([setup()])
-        # Simulate realized drawdown leaving the open position just above
-        # the cumulative floor; the next live mark must trip the hard lock.
-        engine.cash = 7.9991
+        engine.daily_start_equity = 11.0
         result = engine.process_tick("AAA_USDT", 99.5, now=engine.daily_loss_date)
         self.assertTrue(result["halted"])
-        self.assertEqual(result["halt_reason"], "MAX_LOSS")
-        self.assertEqual(result["trade"]["reason"], "MAX_LOSS")
+        self.assertEqual(result["halt_reason"], "DAILY_MAX_LOSS")
+        self.assertEqual(result["trade"]["reason"], "DAILY_MAX_LOSS")
         self.assertIsNone(engine.position)
 
     def test_reconnect_tick_reconciler_flattens_open_position_on_gap(self):
@@ -924,7 +914,7 @@ class PaperTraderTests(unittest.TestCase):
         engine.halted = True
         engine.halt_reason = "EMERGENCY_STOP"
         engine.halt_detail = "operator emergency stop"
-        engine.cash = 7.9
+        engine.cash = 4.9
         engine.daily_start_equity = 8.0
         engine.daily_loss_date = engine.daily_loss_date
         with self.assertRaisesRegex(RuntimeError, "daily paper loss"):
@@ -1176,8 +1166,10 @@ class PaperTraderTests(unittest.TestCase):
         engine.closed_trades = [dict(trade) for _ in range(15)]
         engine.scans = 27
         legacy = engine.export_state()
+        legacy["schema_version"] = 4
         for field in (
-            "daily_loss_percent", "daily_loss_date", "daily_start_equity"
+            "daily_loss_percent", "daily_loss_date", "daily_start_equity",
+            "max_trade_loss_usdt", "daily_loss_limit_usdt",
         ):
             legacy.pop(field)
 
@@ -1192,7 +1184,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertFalse(restored.halted)
         # The one-time migration is durable and does not repeat on next launch.
         upgraded = restored.export_state()
-        self.assertEqual(upgraded["schema_version"], 4)
+        self.assertEqual(upgraded["schema_version"], 5)
         self.assertTrue({
             "daily_loss_percent", "daily_loss_date", "daily_start_equity"
         }.issubset(upgraded))
@@ -1234,7 +1226,7 @@ class PaperTraderTests(unittest.TestCase):
 
         unsupported = dict(valid, schema_version=99)
         with self.assertRaisesRegex(
-                ValueError, r"schema_version 99.*supported versions: 1-4"):
+                ValueError, r"schema_version 99.*supported versions: 1-5"):
             PaperTradingEngine.restore_state(unsupported)
 
         missing = dict(valid)
@@ -1262,16 +1254,32 @@ if __name__ == "__main__":
     unittest.main()
 
 
+    def test_per_trade_fixed_loss_limit_closes_open_position(self):
+        engine = PaperTradingEngine(capital=8.0, max_trade_loss_usdt=1.0)
+        opened = engine.process_scan([setup()])
+        self.assertIsNotNone(opened["open_position"])
+        engine.position["stop"] = 50.0
+        engine.position["target"] = 150.0
+
+        result = engine.process_tick("AAA_USDT", 30.0)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["trade"]["reason"], "MAX_TRADE_LOSS")
+        self.assertLessEqual(result["trade"]["net_pnl"], -1.0)
+        self.assertIsNone(engine.position)
+
+    def test_daily_loss_limit_is_fixed_three_usdt(self):
+        engine = PaperTradingEngine(capital=8.0, daily_loss_limit_usdt=3.0)
+        engine.daily_start_equity = 8.0
+        self.assertEqual(engine.daily_loss_floor, 5.0)
+        self.assertEqual(engine.daily_loss_limit_usdt, 3.0)
+
 class PaperTraderRemainingRiskHeadroomTests(unittest.TestCase):
-    def test_new_entry_is_clamped_to_remaining_cumulative_loss_headroom(self):
-        engine = PaperTradingEngine(capital=8.0, max_loss_percent=3.0)
-        engine.cash = 7.77587789
-        engine.daily_start_equity = engine.cash
-        equity_before = engine.equity
-        cumulative_floor = engine.initial_capital * 0.97
-        remaining_headroom = equity_before - max(
-            cumulative_floor, engine.daily_loss_floor
-        )
+    def test_new_entry_is_clamped_to_remaining_daily_loss_headroom(self):
+        engine = PaperTradingEngine(capital=8.0, daily_loss_limit_usdt=3.0)
+        engine.cash = 5.005
+        engine.daily_start_equity = 8.0
+        remaining_headroom = engine.equity - engine.daily_loss_floor
 
         result = engine.process_scan([setup()])
 
@@ -1281,3 +1289,4 @@ class PaperTraderRemainingRiskHeadroomTests(unittest.TestCase):
             position["risk_budget"], remaining_headroom * 0.75 + 1e-10
         )
         self.assertLessEqual(position["risk_limit"], remaining_headroom * 0.75 + 1e-10)
+        self.assertLessEqual(position["risk_limit"], 1.0 + 1e-10)

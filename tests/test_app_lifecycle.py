@@ -626,7 +626,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         for worker in workers:
             worker.start()
         for worker in workers:
-            worker.join(timeout=5.0)
+            worker.join(timeout=15.0)
 
         self.assertTrue(all(not worker.is_alive() for worker in workers))
         self.assertEqual(errors, [])

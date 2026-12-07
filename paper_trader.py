@@ -301,13 +301,16 @@ def diagnose_signal(technical):
 
 
 class PaperTradingEngine:
-    """One-position paper trader with fixed fractional risk and no live orders."""
+    """One-position paper trader with fixed USDT loss limits and no live orders."""
 
     def __init__(self, capital=8.0, risk_percent=0.5, max_leverage=3,
                  fee_rate=0.0005, slippage_rate=0.0002,
-                 max_loss_percent=3.0, daily_loss_percent=1.0):
+                 max_loss_percent=3.0, daily_loss_percent=1.0,
+                 max_trade_loss_usdt=1.0, daily_loss_limit_usdt=3.0):
         self.initial_capital = _positive(capital, "capital")
         self.cash = self.initial_capital
+        # Retained and validated for compatibility with older saved settings;
+        # fixed-USDT sizing below is governed by max_trade_loss_usdt.
         self.risk_percent = float(risk_percent)
         if not 0 < self.risk_percent <= 0.5:
             raise ValueError("paper risk must be above 0 and at most 0.5 percent")
@@ -324,9 +327,12 @@ class PaperTradingEngine:
         self.max_loss_percent = _positive(max_loss_percent, "max_loss_percent")
         if self.max_loss_percent > 25:
             raise ValueError("max loss must be above 0 and at most 25 percent")
+        # Legacy percentages are retained only for old snapshot compatibility.
         self.daily_loss_percent = _positive(daily_loss_percent, "daily_loss_percent")
         if self.daily_loss_percent > 1.0:
-            raise ValueError("daily loss limit must be above 0 and at most 1 percent")
+            raise ValueError("legacy daily loss percent must be above 0 and at most 1")
+        self.max_trade_loss_usdt = _positive(max_trade_loss_usdt, "max_trade_loss_usdt")
+        self.daily_loss_limit_usdt = _positive(daily_loss_limit_usdt, "daily_loss_limit_usdt")
         self.daily_loss_date = _utc_date_key()
         self.daily_start_equity = self.initial_capital
         self.position = None
@@ -346,7 +352,7 @@ class PaperTradingEngine:
         """Return a JSON-safe snapshot suitable for atomic local persistence."""
         with self._lock:
             return {
-                "schema_version": 4,
+                "schema_version": 5,
                 "initial_capital": self.initial_capital,
                 "cash": self.cash,
                 "risk_percent": self.risk_percent,
@@ -357,6 +363,8 @@ class PaperTradingEngine:
                 "daily_loss_percent": self.daily_loss_percent,
                 "daily_loss_date": self.daily_loss_date,
                 "daily_start_equity": self.daily_start_equity,
+                "max_trade_loss_usdt": self.max_trade_loss_usdt,
+                "daily_loss_limit_usdt": self.daily_loss_limit_usdt,
                 "position": dict(self.position) if self.position else None,
                 "last_entry_candle": (dict(self.last_entry_candle)
                                       if self.last_entry_candle else None),
@@ -388,6 +396,7 @@ class PaperTradingEngine:
                 reason = "schema_version has invalid type {}".format(value_type)
             raise ValueError("paper-engine state schema is invalid: " + reason)
         version = version_value
+        legacy_v4_daily = False
         if version == 1:
             expected = common
         elif version == 2:
@@ -406,9 +415,15 @@ class PaperTradingEngine:
                 "daily_loss_percent", "daily_loss_date", "daily_start_equity",
             }
             legacy_v4_daily = set(state) == expected - legacy_daily_fields
+        elif version == 5:
+            expected = common | {
+                "last_entry_candle", "halt_detail", "daily_loss_percent",
+                "daily_loss_date", "daily_start_equity",
+                "max_trade_loss_usdt", "daily_loss_limit_usdt",
+            }
         else:
             raise ValueError(
-                "unsupported paper-engine schema_version {}; supported versions: 1-4"
+                "unsupported paper-engine schema_version {}; supported versions: 1-5"
                 .format(version)
             )
         actual = set(state)
@@ -438,6 +453,8 @@ class PaperTradingEngine:
                 state["daily_loss_percent"]
                 if version >= 4 and not legacy_v4_daily else 1.0
             ),
+            max_trade_loss_usdt=state.get("max_trade_loss_usdt", 1.0),
+            daily_loss_limit_usdt=state.get("daily_loss_limit_usdt", 3.0),
         )
 
         def finite(value, name, allow_zero=False, allow_negative=False):
@@ -621,6 +638,15 @@ class PaperTradingEngine:
             # equity today, then persist this anchor so subsequent restarts cannot reset it.
             engine.daily_loss_date = _utc_date_key()
             engine.daily_start_equity = _positive(engine.equity, "recovered daily equity")
+        if engine.halted and engine.halt_reason in ("MAX_LOSS", "DAILY_MAX_LOSS"):
+            if engine.equity <= engine.daily_loss_floor:
+                engine.halt_reason = "DAILY_MAX_LOSS"
+                engine.halt_detail = "fixed UTC daily paper loss limit of 3 USDT remains active"
+            elif engine.equity > 0:
+                # Retire the obsolete lifetime-percentage lock on migration.
+                engine.halted = False
+                engine.halt_reason = None
+                engine.halt_detail = None
         if engine.halted and engine.position is not None:
             raise ValueError("halted paper engine cannot retain an open position")
         return engine
@@ -634,7 +660,7 @@ class PaperTradingEngine:
 
     @property
     def daily_loss_floor(self):
-        return self.daily_start_equity * (1.0 - self.daily_loss_percent / 100.0)
+        return self.daily_start_equity - self.daily_loss_limit_usdt
 
     @property
     def equity(self):
@@ -742,11 +768,6 @@ class PaperTradingEngine:
                 self.halt_reason = "DAILY_MAX_LOSS"
                 self.halt_detail = "UTC daily paper loss limit remains active"
                 raise RuntimeError("maximum UTC daily paper loss limit remains active")
-            loss_floor = self.initial_capital * (1.0 - self.max_loss_percent / 100.0)
-            if self.cash <= loss_floor:
-                self.halt_reason = "MAX_LOSS"
-                self.halt_detail = "cumulative paper loss limit remains active"
-                raise RuntimeError("maximum cumulative paper loss limit remains active")
             self.halted = False
             self.halt_reason = None
             self.halt_detail = None
@@ -763,11 +784,6 @@ class PaperTradingEngine:
             self._refresh_daily_period(now)
             if self.cash <= self.daily_loss_floor:
                 return "DAILY_MAX_LOSS"
-            cumulative_floor = self.initial_capital * (
-                1.0 - self.max_loss_percent / 100.0
-            )
-            if self.cash <= cumulative_floor:
-                return "MAX_LOSS"
             return None
 
     def rearm_after_data_gap(self):
@@ -782,11 +798,6 @@ class PaperTradingEngine:
                 self.halt_reason = "DAILY_MAX_LOSS"
                 self.halt_detail = "UTC daily paper loss limit remains active"
                 raise RuntimeError("maximum UTC daily paper loss limit remains active")
-            loss_floor = self.initial_capital * (1.0 - self.max_loss_percent / 100.0)
-            if self.cash <= loss_floor:
-                self.halt_reason = "MAX_LOSS"
-                self.halt_detail = "cumulative paper loss limit remains active"
-                raise RuntimeError("maximum cumulative paper loss limit remains active")
             self.halted = False
             self.halt_reason = None
             self.halt_detail = None
@@ -804,7 +815,7 @@ class PaperTradingEngine:
             )
 
     def rearm_after_daily_reset(self, now=None):
-        """Re-arm a daily-loss halt only after UTC midnight and cumulative-risk checks."""
+        """Re-arm a daily-loss halt only after the next UTC day begins."""
         with self._lock:
             if not self.halted:
                 raise RuntimeError("paper engine is not halted")
@@ -816,11 +827,6 @@ class PaperTradingEngine:
             if current_date <= self.daily_loss_date:
                 raise RuntimeError("UTC daily paper loss limit remains active until the next UTC day")
             self._refresh_daily_period(now)
-            loss_floor = self.initial_capital * (1.0 - self.max_loss_percent / 100.0)
-            if self.cash <= loss_floor:
-                self.halt_reason = "MAX_LOSS"
-                self.halt_detail = "cumulative paper loss limit remains active"
-                raise RuntimeError("maximum cumulative paper loss limit remains active")
             self.halted = False
             self.halt_reason = None
             self.halt_detail = None
@@ -964,7 +970,19 @@ class PaperTradingEngine:
                     latest,
                 )
             event = None
-            if p["side"] == "BULLISH":
+            estimated_exit = latest * (
+                1 - self.slippage_rate if p["side"] == "BULLISH"
+                else 1 + self.slippage_rate
+            )
+            estimated_gross = (
+                (estimated_exit - p["entry"]) * p["quantity"]
+                * (1 if p["side"] == "BULLISH" else -1)
+            )
+            estimated_exit_fee = estimated_exit * p["quantity"] * self.fee_rate
+            estimated_net = estimated_gross - p["fees_entry"] - estimated_exit_fee
+            if estimated_net <= -self.max_trade_loss_usdt:
+                event = self._close(latest, "MAX_TRADE_LOSS")
+            elif p["side"] == "BULLISH":
                 if latest <= p["stop"]:
                     event = self._close(min(p["stop"], latest),
                                         "TRAILING_STOP_TICK" if p.get("trailing_active") else "STOP_TICK")
@@ -984,22 +1002,13 @@ class PaperTradingEngine:
                     self._activate_trailing(p, latest)
 
             self._refresh_daily_period(now)
-            cumulative_floor = self.initial_capital * (
-                1.0 - self.max_loss_percent / 100.0
-            )
             current_equity = self.equity
-            if current_equity <= cumulative_floor:
-                if self.position is not None:
-                    event = self._close(latest, "MAX_LOSS")
-                self.halted = True
-                self.halt_reason = "MAX_LOSS"
-                self.halt_detail = "cumulative paper loss limit reached during tick reconciliation"
-            elif current_equity <= self.daily_loss_floor:
+            if current_equity <= self.daily_loss_floor:
                 if self.position is not None:
                     event = self._close(latest, "DAILY_MAX_LOSS")
                 self.halted = True
                 self.halt_reason = "DAILY_MAX_LOSS"
-                self.halt_detail = "UTC daily paper loss limit reached during tick reconciliation"
+                self.halt_detail = "fixed UTC daily paper loss limit of 3 USDT reached"
             if event is None and not self.halted:
                 return None
             return {
@@ -1083,30 +1092,19 @@ class PaperTradingEngine:
         # latest validated candle price, so midnight rollover starts from a
         # defensible current equity rather than a stale previous-day mark.
         self._refresh_daily_period(now)
-        cumulative_floor = self.initial_capital * (
-            1.0 - self.max_loss_percent / 100.0
-        )
         current_equity = self.equity
-        if current_equity <= cumulative_floor:
-            if self.position is not None:
-                events.append(self._close(self.position["last_price"], "MAX_LOSS"))
-            self.halted = True
-            self.halt_reason = "MAX_LOSS"
-            self.halt_detail = "cumulative paper loss limit reached during scan"
-            closed_this_scan = True
-        elif current_equity <= self.daily_loss_floor:
+        if current_equity <= self.daily_loss_floor:
             if self.position is not None:
                 events.append(self._close(self.position["last_price"], "DAILY_MAX_LOSS"))
             self.halted = True
             self.halt_reason = "DAILY_MAX_LOSS"
-            self.halt_detail = "UTC daily paper loss limit reached during scan"
+            self.halt_detail = "fixed UTC daily paper loss limit of 3 USDT reached"
             closed_this_scan = True
 
         # Never close and reopen on the same scan: that can create an
         # immediate churn loop on a signal that has not changed.
         if (not self.halted and not self.entries_paused and not closed_this_scan
-                and self.position is None and valid and self.cash > 0
-                and self.cash > cumulative_floor):
+                and self.position is None and valid and self.cash > 0):
             choice = next((candidate for candidate in valid
                            if self.last_entry_candle != {
                                "symbol": candidate["symbol"],
@@ -1125,10 +1123,10 @@ class PaperTradingEngine:
             # Keep 25% of that remaining headroom as a buffer for execution,
             # fee, and mark-to-market estimation differences.
             remaining_loss_headroom = max(
-                0.0, self.equity - max(cumulative_floor, self.daily_loss_floor)
+                0.0, self.equity - self.daily_loss_floor
             )
             risk_cash = min(
-                self.cash * self.risk_percent / 100.0,
+                self.max_trade_loss_usdt,
                 remaining_loss_headroom * 0.75,
             )
             # Size for the full estimated stop loss, including entry/exit

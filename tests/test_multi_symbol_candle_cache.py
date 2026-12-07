@@ -148,7 +148,7 @@ class MultiSymbolCandleCacheTests(unittest.TestCase):
             cache2 = MultiSymbolCandleCache(directory, {"BTC_USDT"})
             result = cache2.add_trade(self.trade("BTC_USDT", 125), 126 * 60000)
             self.assertTrue(result["gap_detected"])
-            self.assertEqual(result["closed_candles"], 0)
+            self.assertEqual(result["closed_candles"], 21)
             self.assertFalse(result["ready"])
             active_path = os.path.join(directory, "BTC_USDT.json")
             self.assertFalse(os.path.exists(active_path))

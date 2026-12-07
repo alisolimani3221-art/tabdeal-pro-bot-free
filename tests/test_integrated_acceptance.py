@@ -70,7 +70,7 @@ class IntegratedAcceptanceTests(unittest.TestCase):
                                     slippage_rate=0.0002)
         opened = engine.process_scan([candidate])
         self.assertIsNotNone(opened["open_position"])
-        self.assertLessEqual(opened["open_position"]["risk_budget"], 0.04 + 1e-10)
+        self.assertLessEqual(opened["open_position"]["risk_budget"], 1.0 + 1e-10)
 
         stopped = engine.emergency_close("acceptance-test emergency stop")
         self.assertEqual(stopped["event"], "CLOSED")

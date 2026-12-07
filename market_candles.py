@@ -139,16 +139,25 @@ class TradeCandleBuilder:
                     self.discard_next_close = False
                     self._reconnect_warmup_pending = True
                 else:
-                    self.closed.clear()
-                    self.history_clear_count += 1
-                    self.last_history_clear_reason = "confirmed_reconnect_gap"
-                    self.last_gap_missing_minutes = missing_minutes
-                    self.last_reset_reason = "confirmed_reconnect_gap"
-                    self._reconnect_warmup_pending = False
-                    self._restored_partial_bucket = False
-                    self._preserve_history_after_partial = False
-                    self._fresh_contiguous_required = False
-                    self.discard_next_close = True
+                    # A confirmed long gap invalidates the analysis window, not
+                    # the historical candles themselves. Retain the verified
+                    # pre-gap rows in memory/archive for history and diagnostics,
+                    # while requiring a completely new 23-candle contiguous run
+                    # before analysis can resume. The first resumed bucket is
+                    # partial and must be discarded; candles_for_analysis()
+                    # exposes only the newest contiguous post-gap suffix.
+                    self.last_reset_reason = "confirmed_reconnect_gap_history_retained"
+                    self._fresh_contiguous_required = True
+                    if self.closed:
+                        self._preserve_history_after_partial = True
+                        self._restored_partial_bucket = True
+                        self.discard_next_close = False
+                        self._reconnect_warmup_pending = True
+                    else:
+                        self._preserve_history_after_partial = False
+                        self._restored_partial_bucket = False
+                        self.discard_next_close = True
+                        self._reconnect_warmup_pending = False
             else:
                 # The resumed bucket is incomplete even when no whole minute
                 # was missed. Drop it at rollover, retain old bars for diagnostics,

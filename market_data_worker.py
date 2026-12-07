@@ -262,7 +262,7 @@ class ReadOnlyMarketDataWorker:
         connected_once = False
         while not self.stop_event.is_set():
             attempt += 1
-            watchdog = TradeStreamWatchdog(silence_timeout=45.0, clock=self.clock)
+            watchdog = TradeStreamWatchdog(silence_timeout=75.0, clock=self.clock)
             socket_state = {"opened": False, "error": None}
             handshake_complete = threading.Event()
 
@@ -307,7 +307,19 @@ class ReadOnlyMarketDataWorker:
                 socket_state["error"] = "{}: {}".format(
                     type(error).__name__, str(error)[:160]
                 )
-                self._publish(last_socket_error=socket_state["error"])
+                self._publish(
+                    worker_phase="reconnecting",
+                    websocket_connected=False,
+                    last_error=socket_state["error"],
+                    last_socket_error=socket_state["error"],
+                )
+                # Network/VPN changes commonly surface as SSL or reset errors
+                # while the socket thread is still alive. Close it immediately
+                # so the outer loop can establish a fresh tunnel-bound socket.
+                try:
+                    ws.close()
+                except Exception:
+                    pass
 
             def on_close(ws, code, reason):
                 close_reason = str(reason or "")[:160]
@@ -334,7 +346,7 @@ class ReadOnlyMarketDataWorker:
                 def run_socket():
                     app.run_forever(
                         sslopt=tabdeal_websocket_ssl_options(certifi.where()),
-                        ping_interval=20, ping_timeout=10,
+                        ping_interval=40, ping_timeout=30,
                     )
 
                 socket_thread = threading.Thread(target=run_socket, daemon=True)
