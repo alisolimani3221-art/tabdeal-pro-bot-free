@@ -9,7 +9,7 @@ from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.85")
+        self.assertEqual(APP_VERSION, "1.86")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -226,7 +226,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("پیام‌های دریافتی: 12", rendered)
         self.assertIn("معاملات معتبر همه نمادها: 9", rendered)
         self.assertIn("معاملات معتبر نماد انتخابی: 0", rendered)
-        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23 (only contiguous 1m candles required)", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23 (contiguous closed candles)", rendered)
         self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: BNB_USDT 1m=20/23 | BTC_USDT 1m=23/23", rendered)
         self.assertIn("نمادهای تحت پایش موتور: BTC_USDT، BNB_USDT", rendered)
         self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
@@ -296,7 +296,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "last_scan_at": None,
             },
         )
-        rendered = "\\n".join(build_engine_health_report_lines(app))
+        rendered = "\n".join(build_engine_health_report_lines(app))
         self.assertIn("کندل‌های باقی‌مانده تا تحلیل: 22", rendered)
         self.assertIn("بازه هر کندل (ثانیه): 60", rendered)
         self.assertIn("هنوز اجرا نشده؛ در انتظار تکمیل کندل‌های معتبر", rendered)
@@ -314,7 +314,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "builder_ready": False,
             },
         )
-        rendered = "\\n".join(build_engine_health_report_lines(app))
+        rendered = "\n".join(build_engine_health_report_lines(app))
         self.assertIn(
             "کندل‌های باقی‌مانده تا تحلیل: در دسترس نیست؛ موتور اصلی زنده نیست "
             "(آخرین شمارش ثبت‌شده: 6 کندل بسته).",
@@ -346,12 +346,57 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 },
             },
         )
-        rendered = "\\n".join(build_engine_health_report_lines(app))
-        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 6/23 (only contiguous 1m candles required)", rendered)
+        rendered = "\n".join(build_engine_health_report_lines(app))
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 6/23 (contiguous closed candles)", rendered)
         self.assertIn("۲۳ کندل بسته و پیوستهٔ ۱m", rendered)
         self.assertIn("۵m/۱۵m شرط ورود نیستند", rendered)
         self.assertNotIn("5m=0/3", rendered)
         self.assertNotIn("15m=0/2", rendered)
+
+    def test_selected_symbol_readiness_uses_contiguous_count_and_reports_reconnect_blockers(self):
+        import time
+        from ai_diagnostics import build_engine_health_report_lines
+        worker = Mock()
+        worker.is_alive.return_value = True
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            auto_trader_thread=worker,
+            auto_health={
+                "websocket_connected": True,
+                "last_selected_symbol_trade_at": time.monotonic(),
+                "candle_count": 37,
+                "analysis_required_candles": 23,
+                "builder_ready": True,
+                "per_symbol_health": {
+                    "BTC_USDT": {
+                        "market_history_ready": False,
+                        "timeframe_closed_candles": {"1": 37, "5": 0, "15": 0},
+                        "builder": {
+                            "closed_candles": 37,
+                            "contiguous_closed_candles": 30,
+                            "usable_closed_candles": 30,
+                            "ready": False,
+                            "has_forming_candle": True,
+                            "forming_adjacent": False,
+                            "ready_blockers": [
+                                "forming_candle_not_adjacent",
+                                "reconnect_warmup_pending",
+                            ],
+                        },
+                    }
+                },
+            },
+        )
+        rendered = "\n".join(build_engine_health_report_lines(app))
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23", rendered)
+        self.assertIn("کندل‌های باقی‌مانده تا تحلیل: 0", rendered)
+        self.assertIn(
+            "آمادگی واقعی کندل‌ساز نماد انتخابی: ready=False, "
+            "blockers=forming_candle_not_adjacent,reconnect_warmup_pending",
+            rendered,
+        )
+        self.assertIn("آماده‌بودن کندل‌ساز: False", rendered)
+        self.assertIn("سلامت جریان معاملات: WARMING_UP", rendered)
 
     def test_dead_worker_is_reported_even_if_socket_flag_is_true(self):
         worker = Mock()
@@ -381,7 +426,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "last_scan_at": None,
             },
         )
-        rendered = "\\n".join(build_engine_health_report_lines(app))
+        rendered = "\n".join(build_engine_health_report_lines(app))
         self.assertIn(
             "کندل‌ساز آماده است؛ در انتظار نخستین تصویر تحلیلی و اسکن",
             rendered,

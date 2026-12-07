@@ -5,6 +5,7 @@ on:
     branches:
       - fix/watermark-close-candles-20261126
       - fix/full-paper-engine-audit-20261201
+      - fix/v1.85-shared-readonly-market-stream-20261207
   push:
     branches:
       - fix/paper-persistence-fail-closed-20261124
@@ -15,6 +16,7 @@ on:
       - fix/one-minute-only-paper-entry-20261201
       - fix/v1.66-recoverable-data-gap-worker-20261202
       - fix/v1.67-paper-fee-accounting-20261203
+      - fix/v1.86-diagnostic-contiguous-candle-readiness-20261207
     paths:
       - '**.py'
       - 'tests/**'

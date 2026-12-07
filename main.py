@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.85"
+APP_VERSION = "1.86"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -165,6 +165,7 @@ from multi_symbol_paper_coordinator import MultiSymbolPaperCoordinator
 from paper_gap_policy import (
     MAX_CONTINUOUS_RECONNECT_SECONDS,
     position_recovery_requires_flatten, effective_position_risk_gap,
+    paper_data_gap_history_ready,
     paper_halt_requires_worker_stop, paper_halt_should_preserve_existing_lock,
 )
 from market_monitor_intent import (
@@ -3843,6 +3844,47 @@ class FuturesAnalyzerApp(App):
                                 pass
                             return
 
+                        # Recover DATA_GAP only after the selected market has
+                        # rebuilt the required contiguous one-minute history window.
+                        if engine.halted and engine.halt_reason == "DATA_GAP":
+                            selected_history = coordinator.status(now=now).get(symbol, {})
+                            if not paper_data_gap_history_ready(
+                                    halted=engine.halted,
+                                    halt_reason=engine.halt_reason,
+                                    has_position=engine.position is not None,
+                                    market_history_ready=(
+                                        selected_history.get("market_history_ready") is True
+                                    ),
+                            ):
+                                if scan_stop.wait(0.25):
+                                    return
+                                continue
+                            risk_block = engine.data_gap_rearm_block_reason()
+                            if risk_block is not None:
+                                # Keep the collector alive while a daily/cumulative
+                                # risk lock is active. Do not turn a recoverable
+                                # history wait into a worker shutdown exception.
+                                self._update_engine_health(
+                                    worker_phase="data_gap_recovery_waiting_for_risk_reset",
+                                    builder_ready=True,
+                                    candle_count=int(builder.status().get("closed_candles", 0)),
+                                )
+                                if scan_stop.wait(1.0):
+                                    return
+                                continue
+                            engine.rearm_after_data_gap()
+                            self._persist_paper_engine_state(engine)
+                            self._update_engine_health(
+                                worker_phase="data_gap_recovered_waiting_for_scan",
+                                builder_ready=True,
+                                candle_count=int(builder.status().get("closed_candles", 0)),
+                            )
+                            Clock.schedule_once(
+                                lambda dt: self.update_auto_status(
+                                    "تاریخچهٔ پیوسته و تازه آماده شد؛ توقف ناشی از شکاف داده رفع شد. "
+                                    "موتور فقط در حالت آزمایشی ادامه می‌دهد."
+                                ), 0
+                            )
                     candidates = coordinator.candidate_snapshots(now=now)
                     if not candidates:
                         if scan_stop.wait(0.25):
@@ -3873,41 +3915,6 @@ class FuturesAnalyzerApp(App):
                     try:
                         if self.auto_stop_event.is_set():
                             return
-                        # Recover DATA_GAP only after the selected market has
-                        # rebuilt the required contiguous one-minute history window.
-                        if engine.halted and engine.halt_reason == "DATA_GAP":
-                            selected_history = coordinator.status(now=now).get(symbol, {})
-                            if (engine.position is not None
-                                    or selected_history.get("market_history_ready") is not True):
-                                if scan_stop.wait(0.25):
-                                    return
-                                continue
-                            risk_block = engine.data_gap_rearm_block_reason()
-                            if risk_block is not None:
-                                # Keep the collector alive while a daily/cumulative
-                                # risk lock is active. Do not turn a recoverable
-                                # history wait into a worker shutdown exception.
-                                self._update_engine_health(
-                                    worker_phase="data_gap_recovery_waiting_for_risk_reset",
-                                    builder_ready=True,
-                                    candle_count=int(builder.status().get("closed_candles", 0)),
-                                )
-                                if scan_stop.wait(1.0):
-                                    return
-                                continue
-                            engine.rearm_after_data_gap()
-                            self._persist_paper_engine_state(engine)
-                            self._update_engine_health(
-                                worker_phase="data_gap_recovered_waiting_for_scan",
-                                builder_ready=True,
-                                candle_count=int(builder.status().get("closed_candles", 0)),
-                            )
-                            Clock.schedule_once(
-                                lambda dt: self.update_auto_status(
-                                    "تاریخچهٔ پیوسته و تازه آماده شد؛ توقف ناشی از شکاف داده رفع شد. "
-                                    "موتور فقط در حالت آزمایشی ادامه می‌دهد."
-                                ), 0
-                            )
                         result = engine.process_scan(candidates)
                         self._persist_paper_engine_state(engine)
                         last_scan = time.monotonic()
