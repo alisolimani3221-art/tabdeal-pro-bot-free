@@ -9,7 +9,7 @@ from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.86")
+        self.assertEqual(APP_VERSION, "1.87")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -231,6 +231,45 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("نمادهای تحت پایش موتور: BTC_USDT، BNB_USDT", rendered)
         self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
         self.assertIn("آخرین خطای جریان: ندارد", rendered)
+
+    def test_report_distinguishes_contiguous_candles_from_retained_history(self):
+        import time
+        from ai_diagnostics import build_engine_health_report_lines
+        worker = Mock()
+        worker.is_alive.return_value = True
+        now = time.monotonic()
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            auto_trader_thread=worker,
+            auto_health={
+                "websocket_connected": True,
+                "worker_phase": "scanning",
+                "last_selected_symbol_trade_at": now,
+                "candle_count": 3,
+                "retained_closed_candle_count": 32,
+                "analysis_required_candles": 23,
+                "per_symbol_health": {
+                    "BTC_USDT": {
+                        "market_history_ready": False,
+                        "timeframe_closed_candles": {"1": 3, "5": 0, "15": 0},
+                        "builder": {
+                            "closed_candles": 32,
+                            "contiguous_closed_candles": 3,
+                            "usable_closed_candles": 3,
+                            "has_forming_candle": True,
+                            "forming_adjacent": True,
+                            "ready": False,
+                            "ready_blockers": ["insufficient_contiguous_closed_candles"],
+                        },
+                    }
+                },
+            },
+        )
+        report = "\\n".join(build_engine_health_report_lines(app))
+        self.assertIn("کندل‌های پیوسته برای تحلیل: 3", report)
+        self.assertIn("کندل‌های بستهٔ نگهداری‌شده در حافظه: 32", report)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 3/23", report)
+        self.assertIn("کندل‌های باقی‌مانده تا تحلیل: 20", report)
 
     def test_engine_report_includes_read_only_trade_exit_audit(self):
         from ai_diagnostics import build_engine_health_report_lines
