@@ -93,7 +93,7 @@ class CandleArchiveTests(unittest.TestCase):
         self.assertEqual(self.archive.count("BTC_USDT", 60000), 100)
         self.assertEqual(self.archive.count("ETH_USDT", 60000), 0)
 
-    def test_builder_restores_archive_but_rebuilds_contiguous_warmup(self):
+    def test_builder_restores_archive_and_contiguous_warmup_after_restart(self):
         builder = TradeCandleBuilder("BTC_USDT", archive=self.archive)
         def trade(minute):
             return {"symbol": "BTC_USDT", "price": 100, "quantity": 1,
@@ -104,8 +104,20 @@ class CandleArchiveTests(unittest.TestCase):
         self.assertEqual(builder.status()["stored_closed_candles"], 1)
         restored = TradeCandleBuilder("BTC_USDT", archive=CandleArchive(self.path))
         self.assertEqual(restored.status()["stored_closed_candles"], 1)
-        self.assertEqual(restored.status()["closed_candles"], 0)
+        self.assertEqual(restored.status()["closed_candles"], 1)
+        self.assertEqual(restored.candles_for_analysis()[0][0], 101 * 60000)
         self.assertFalse(restored.is_ready)
+
+    def test_builder_restores_only_latest_contiguous_archive_suffix(self):
+        for minute in (100, 101, 104, 105):
+            self.archive.save_closed("BTC_USDT", 60000, self.row(minute))
+        restored = TradeCandleBuilder("BTC_USDT", archive=CandleArchive(self.path))
+        self.assertEqual(restored.status()["stored_closed_candles"], 4)
+        self.assertEqual(restored.status()["closed_candles"], 2)
+        self.assertEqual(
+            [row[0] for row in restored.candles_for_analysis()],
+            [104 * 60000, 105 * 60000],
+        )
 
 
 if __name__ == "__main__":
