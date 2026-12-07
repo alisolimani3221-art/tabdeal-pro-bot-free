@@ -628,7 +628,7 @@ class PaperTraderTests(unittest.TestCase):
             migrated = PaperTradingEngine.restore_state(legacy_halted)
             self.assertIn("EMERGENCY_STOP", migrated.halt_detail)
             upgraded_snapshot = migrated.export_state()
-            self.assertEqual(upgraded_snapshot["schema_version"], 4)
+            self.assertEqual(upgraded_snapshot["schema_version"], 5)
             restored_again = PaperTradingEngine.restore_state(upgraded_snapshot)
             self.assertEqual(restored_again.halt_reason, "EMERGENCY_STOP")
             self.assertIn("EMERGENCY_STOP", restored_again.halt_detail)
@@ -672,18 +672,16 @@ class PaperTraderTests(unittest.TestCase):
         engine.position = {"symbol": "AAA_USDT"}
         with self.assertRaisesRegex(RuntimeError, "open paper position"):
             engine.rearm_after_operator_stop()
-        loss_limited = PaperTradingEngine(capital=8, max_loss_percent=1.0)
-        loss_limited.halted = True
-        loss_limited.halt_reason = "EMERGENCY_STOP"
-        loss_limited.cash = 7.9
-        loss_limited.daily_start_equity = 7.95
-        with self.assertRaisesRegex(RuntimeError, "maximum cumulative paper loss"):
-            loss_limited.rearm_after_operator_stop()
-        self.assertTrue(loss_limited.halted)
-        self.assertEqual(loss_limited.halt_reason, "MAX_LOSS")
-        self.assertEqual(
-            loss_limited.halt_detail, "cumulative paper loss limit remains active"
-        )
+        daily_limited = PaperTradingEngine(capital=8, daily_loss_limit_usdt=3.0)
+        daily_limited.halted = True
+        daily_limited.halt_reason = "EMERGENCY_STOP"
+        daily_limited.cash = 4.9
+        daily_limited.daily_start_equity = 8.0
+        with self.assertRaisesRegex(RuntimeError, "maximum UTC daily paper loss"):
+            daily_limited.rearm_after_operator_stop()
+        self.assertTrue(daily_limited.halted)
+        self.assertEqual(daily_limited.halt_reason, "DAILY_MAX_LOSS")
+        self.assertIn("daily", daily_limited.halt_detail.lower())
 
 
     def test_engine_never_exposes_live_order_method(self):
@@ -693,27 +691,19 @@ class PaperTraderTests(unittest.TestCase):
 
 
 
-    def test_max_cumulative_loss_closes_and_halts_engine(self):
+    def test_old_lifetime_percentage_loss_does_not_halt_engine(self):
         engine = PaperTradingEngine(
             capital=8, risk_percent=0.5, max_loss_percent=0.1,
             fee_rate=0.0005, slippage_rate=0,
         )
         engine.process_scan([setup()])
-        # Simulate a small previously-realized loss while this position is open;
-        # the remaining headroom guard has already reduced the position size.
         engine.cash = 7.991
         result = engine.process_scan([
             dict(setup(price=97.5), signal="NEUTRAL")
         ])
-        self.assertTrue(result["halted"])
-        self.assertEqual(result["halt_reason"], "MAX_LOSS")
-        self.assertEqual(
-            engine.halt_detail, "cumulative paper loss limit reached during scan"
-        )
+        self.assertFalse(result["halted"])
+        self.assertIsNone(result["halt_reason"])
         self.assertEqual(result["events"][-1]["trade"]["reason"], "STOP")
-        blocked = engine.process_scan([setup("BBB_USDT")])
-        self.assertTrue(blocked["halted"])
-        self.assertEqual(blocked["events"], [])
 
     def test_state_round_trip_preserves_open_position_and_negative_closed_pnl(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
