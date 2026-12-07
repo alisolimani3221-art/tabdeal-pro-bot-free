@@ -330,3 +330,18 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ReadOnlyCandleReadinessDiagnosticsTests(unittest.TestCase):
+    def test_startup_partial_bucket_is_not_reported_as_analysis_ready_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            snapshot = worker._publish_builder_diagnostics()
+            self.assertEqual(snapshot["builder_analysis_usable_closed_candles"], 0)
+            self.assertEqual(snapshot["builder_analysis_required_candles"], 23)
+            self.assertTrue(snapshot["builder_discard_next_close"])
+            self.assertIn(
+                "first_partial_candle_pending",
+                snapshot["builder_ready_blockers"],
+            )
