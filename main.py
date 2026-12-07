@@ -2278,7 +2278,21 @@ class FuturesAnalyzerApp(App):
         def report_health(snapshot):
             phase = snapshot.get("worker_phase", "running")
             count = snapshot.get("closed_candles", 0)
-            durable = snapshot.get("durable_candle_count", 0)
+            analysis_count = snapshot.get("builder_analysis_usable_closed_candles", 0)
+            analysis_required = snapshot.get("builder_analysis_required_candles", 23)
+            builder_ready = bool(snapshot.get("builder_ready", False))
+            blocker_codes = snapshot.get("builder_ready_blockers", [])
+            blocker_labels = {
+                "insufficient_contiguous_closed_candles": "۲۳ کندل کامل و پیوسته هنوز تکمیل نشده",
+                "missing_forming_candle": "در انتظار اولین معامله و تشکیل کندل جاری",
+                "forming_candle_not_adjacent": "کندل جاری به تاریخچه متصل نیست",
+                "first_partial_candle_pending": "در انتظار بسته‌شدن کندل ناقص آغاز نشست",
+                "reconnect_continuity_check_pending": "در حال بررسی پیوستگی پس از اتصال مجدد",
+                "reconnect_warmup_pending": "در حال ساخت تاریخچه تازه پس از اتصال مجدد",
+            }
+            blocker_label = "؛ ".join(
+                blocker_labels.get(code, str(code)) for code in blocker_codes
+            ) or "بدون مانع ثبت‌شده"
             restored = snapshot.get("startup_restored_closed_candles")
             restored_label = "--" if restored is None else str(restored)
             session_started = snapshot.get("worker_started_at_ms", 0)
@@ -2294,16 +2308,20 @@ class FuturesAnalyzerApp(App):
             valid = snapshot.get("valid_market_trades", 0)
             connected = bool(snapshot.get("websocket_connected", False))
             message = (
-                "پایش فقط داده: {} | اتصال WS: {} | کندل پیوسته: {} | "
+                "پایش فقط داده: {} | اتصال WS: {} | کندل‌های بسته‌شده: {} | "
+                "قابل‌استفاده برای تحلیل: {}/{} | آمادگی: {} | مانع: {} | "
                 "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
                 "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
                 "شکاف‌ها: {} | پاک‌سازی تاریخچه: {} | دقیقه ازدست‌رفته: {} | "
                 "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {}. "
                 "معامله و سفارش واقعی غیرفعال است."
             ).format(
-                symbol, "متصل" if connected else phase, count, restored_label,
-                durable, session_started, valid, received, reconnects, gaps,
-                clears, missing_label, partials, reset_reason, clear_reason,
+                symbol, "متصل" if connected else phase, count,
+                analysis_count, analysis_required,
+                "آماده" if builder_ready else "در حال تکمیل", blocker_label,
+                restored_label, durable, session_started, valid, received,
+                reconnects, gaps, clears, missing_label, partials,
+                reset_reason, clear_reason,
             )
             Clock.schedule_once(
                 lambda _dt, value=message: self.update_auto_status(value), 0
