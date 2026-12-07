@@ -196,6 +196,39 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertFalse(worker.stop_event.is_set())
             self.assertEqual(worker.status()["last_error"], "stop_flush_failed: OSError")
 
+    def test_early_ssl_handshake_failure_is_not_misreported_as_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+
+            class FailingHandshakeWebSocketApp:
+                def __init__(self, url, on_error, **kwargs):
+                    self.on_error = on_error
+
+                def run_forever(self, **kwargs):
+                    self.on_error(self, OSError("SSL: UNEXPECTED_EOF_WHILE_READING"))
+                    stop_event.set()
+
+                def close(self):
+                    stop_event.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=FailingHandshakeWebSocketApp,
+                handshake_timeout=2.0,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch.dict("sys.modules", {
+                "websocket": SimpleNamespace(WebSocketApp=FailingHandshakeWebSocketApp)
+            }):
+                thread.start()
+                thread.join(timeout=2.5)
+            self.assertFalse(thread.is_alive())
+            status = worker.status()
+            self.assertIn("UNEXPECTED_EOF_WHILE_READING", status["last_socket_error"])
+            self.assertNotEqual(status["last_error"], "websocket_handshake_timeout")
+            self.assertEqual(status["connection_attempts"], 1)
+
     def test_successful_handshake_cancels_timeout_close(self):
         with tempfile.TemporaryDirectory() as directory:
             closed = threading.Event()
