@@ -17,6 +17,7 @@ on:
       - fix/v1.66-recoverable-data-gap-worker-20261202
       - fix/v1.67-paper-fee-accounting-20261203
       - fix/v1.86-diagnostic-contiguous-candle-readiness-20261207
+      - fix/v1.87-report-true-contiguous-candle-count-20261207
     paths:
       - '**.py'
       - 'tests/**'
