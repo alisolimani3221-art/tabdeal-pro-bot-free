@@ -262,7 +262,7 @@ class ReadOnlyMarketDataWorker:
         connected_once = False
         while not self.stop_event.is_set():
             attempt += 1
-            watchdog = TradeStreamWatchdog(silence_timeout=45.0, clock=self.clock)
+            watchdog = TradeStreamWatchdog(silence_timeout=75.0, clock=self.clock)
             socket_state = {"opened": False, "error": None}
             handshake_complete = threading.Event()
 
@@ -334,7 +334,7 @@ class ReadOnlyMarketDataWorker:
                 def run_socket():
                     app.run_forever(
                         sslopt=tabdeal_websocket_ssl_options(certifi.where()),
-                        ping_interval=20, ping_timeout=10,
+                        ping_interval=40, ping_timeout=30,
                     )
 
                 socket_thread = threading.Thread(target=run_socket, daemon=True)
