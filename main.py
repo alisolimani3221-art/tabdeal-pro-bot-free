@@ -2434,7 +2434,7 @@ class FuturesAnalyzerApp(App):
                             return
                     elif paper_engine.halt_reason not in ("EMERGENCY_STOP", "DATA_GAP"):
                         self.update_auto_status(
-                            "بازآماده‌سازی رد شد؛ توقف سقف زیان تجمعی یا قفل ایمنی قابل‌بازیابی نیست."
+                            "بازآماده‌سازی رد شد؛ توقف قدیمی یا قفل ایمنی غیرقابل‌بازیابی است."
                         )
                         return
             paper_halted = paper_engine is not None and paper_engine.halted
@@ -3885,7 +3885,7 @@ class FuturesAnalyzerApp(App):
                                     trade["reason"], trade["net_pnl"]
                                 )
                         if result.get("halted"):
-                            event_text += " سقف زیان تجمعی فعال شد؛ موتور متوقف است."
+                            event_text += " سقف زیان روزانه ۳ USDT فعال شد؛ موتور متوقف است."
                             self.auto_stop_event.set()
                             try:
                                 app.close()
@@ -3902,7 +3902,7 @@ class FuturesAnalyzerApp(App):
                         message_text = (
                             engine_state_text + " | {}\nسیگنال آخر: {} | قیمت: {:.8g}\n"
                             "آخرین داده: {:.0f} ثانیه قبل | سرمایه مجازی: {:.4f} USDT | معاملات بسته: {}\n"
-                            "وضعیت ورود: {}\nحداکثر ریسک هر معامله ۰٫۵٪؛ اهرم حداکثر ۳ برابر.\n{}"
+                            "وضعیت ورود: {}\nسقف زیان هر معامله ۱ USDT؛ اهرم حداکثر ۳ برابر.\n{}"
                         ).format(technical["symbol"], technical["signal"], technical["price"], age,
                                  result["equity"], result["closed_trades"],
                                  diagnose_signal(technical), event_text)
