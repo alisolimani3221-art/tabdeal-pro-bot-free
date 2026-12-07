@@ -118,7 +118,6 @@ class TradeCandleBuilderTests(unittest.TestCase):
         for minute in range(100, 125):
             builder.add_trade(self.trade(minute))
         self.assertTrue(builder.is_ready)
-        original_rows = builder.candles_for_analysis()[:-1]
         original_count = len(builder.closed)
 
         builder.reset_after_reconnect()
