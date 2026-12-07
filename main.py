@@ -2757,7 +2757,7 @@ class FuturesAnalyzerApp(App):
                 analysis_required_candles=int(builder.status().get("analysis_required_candles", 23)),
                 candle_interval_seconds=max(1, int(builder.interval_ms // 1000)),
                 candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
-                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
                 builder_ready=bool(builder.is_ready),
                 durable_candle_count=count_closed_candles(
                     candle_archive_path, symbol, builder.interval_ms
@@ -3648,7 +3648,7 @@ class FuturesAnalyzerApp(App):
                                     worker_phase="data_gap_rebuilding_history",
                                     builder_ready=False,
                                     candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
-                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
                                 )
                         Clock.schedule_once(lambda dt, value=tick_message: self.update_auto_status(value), 0)
                         if self.auto_stop_event.is_set():
@@ -3871,7 +3871,7 @@ class FuturesAnalyzerApp(App):
                                     worker_phase="data_gap_recovery_waiting_for_risk_reset",
                                     builder_ready=True,
                                     candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
-                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
                                 )
                                 if scan_stop.wait(1.0):
                                     return
@@ -3882,7 +3882,7 @@ class FuturesAnalyzerApp(App):
                                 worker_phase="data_gap_recovered_waiting_for_scan",
                                 builder_ready=True,
                                 candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
-                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                                retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
                             )
                             Clock.schedule_once(
                                 lambda dt: self.update_auto_status(
@@ -3926,7 +3926,7 @@ class FuturesAnalyzerApp(App):
                         self._update_engine_health(
                             worker_phase="scanning", last_scan_at=last_scan,
                             candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
-                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                            retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
                             builder_ready=bool(builder.is_ready),
                             candidate_count=len(candidates),
                             candidate_symbols=[item["symbol"] for item in candidates],
