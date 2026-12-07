@@ -3,6 +3,7 @@ import unittest
 from paper_gap_policy import (
     MAX_CONTINUOUS_RECONNECT_SECONDS,
     effective_position_risk_gap,
+    paper_data_gap_history_ready,
     position_recovery_requires_flatten,
     reconnect_age_requires_flatten,
     paper_halt_requires_worker_stop,
@@ -77,6 +78,31 @@ class PaperGapPolicyTests(unittest.TestCase):
                     risk_gap_detected=False,
                 )
 
+
+    def test_data_gap_recovery_depends_on_contiguous_history_not_scan_snapshot(self):
+        # The stream may have a ready builder before the coordinator has emitted
+        # its next technical snapshot. Recovery must not be hidden behind a
+        # non-empty candidate-snapshot check in the scan loop.
+        self.assertTrue(paper_data_gap_history_ready(
+            halted=True, halt_reason="DATA_GAP",
+            has_position=False, market_history_ready=True,
+        ))
+        self.assertFalse(paper_data_gap_history_ready(
+            halted=True, halt_reason="DATA_GAP",
+            has_position=False, market_history_ready=False,
+        ))
+        self.assertFalse(paper_data_gap_history_ready(
+            halted=True, halt_reason="DATA_GAP",
+            has_position=True, market_history_ready=True,
+        ))
+        self.assertFalse(paper_data_gap_history_ready(
+            halted=True, halt_reason="EMERGENCY_STOP",
+            has_position=False, market_history_ready=True,
+        ))
+        self.assertFalse(paper_data_gap_history_ready(
+            halted="true", halt_reason="DATA_GAP",
+            has_position=False, market_history_ready=True,
+        ))
 
     def test_data_gap_halt_keeps_stream_alive_for_history_rebuild(self):
         self.assertFalse(paper_halt_requires_worker_stop(
