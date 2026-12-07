@@ -70,6 +70,14 @@ class ReadOnlyMarketDataWorker:
             "closed_candles": 0,
             "durable_candle_count": 0,
             "last_error": "",
+            "last_socket_error": "",
+            "last_close_code": None,
+            "last_close_reason": "",
+            "last_disconnect_at_ms": None,
+            "last_connected_at_ms": None,
+            "last_reconnect_delay_seconds": None,
+            "connection_attempts": 0,
+            "successful_connections": 0,
             "live_orders": False,
             "paper_execution": False,
         }
@@ -252,6 +260,14 @@ class ReadOnlyMarketDataWorker:
                 handshake_complete.set()
                 watchdog.connected()
                 self._ws = ws
+                now_ms = int(time.time() * 1000)
+                with self._lock:
+                    successful_connections = int(self._health.get("successful_connections", 0)) + 1
+                self._publish(
+                    last_connected_at_ms=now_ms,
+                    successful_connections=successful_connections,
+                    websocket_connected=True,
+                )
                 self._publish_builder_diagnostics("websocket_connected")
                 try:
                     # Verified Tabdeal public-feed protocol: plain-text symbol.
@@ -274,11 +290,18 @@ class ReadOnlyMarketDataWorker:
 
             def on_error(ws, error):
                 socket_state["error"] = "{}: {}".format(
-                    type(error).__name__, str(error)[:120]
+                    type(error).__name__, str(error)[:160]
                 )
+                self._publish(last_socket_error=socket_state["error"])
 
             def on_close(ws, code, reason):
-                self._publish(websocket_connected=False)
+                close_reason = str(reason or "")[:160]
+                self._publish(
+                    websocket_connected=False,
+                    last_close_code=code,
+                    last_close_reason=close_reason,
+                    last_disconnect_at_ms=int(time.time() * 1000),
+                )
 
             app = None
             try:
@@ -287,8 +310,12 @@ class ReadOnlyMarketDataWorker:
                     on_error=on_error, on_close=on_close,
                 )
                 self._ws = app
-                self._publish(worker_phase="connecting",
-                              websocket_connected=False, retry_attempt=attempt)
+                self._publish(
+                    worker_phase="connecting",
+                    websocket_connected=False,
+                    retry_attempt=attempt,
+                    connection_attempts=attempt,
+                )
                 def run_socket():
                     app.run_forever(
                         sslopt=tabdeal_websocket_ssl_options(certifi.where()),
@@ -343,6 +370,10 @@ class ReadOnlyMarketDataWorker:
             self._publish(worker_phase="reconnecting",
                           last_error=socket_state["error"] or "socket_closed")
             delay = reconnect_backoff_seconds(attempt)
+            self._publish(
+                last_reconnect_delay_seconds=delay,
+                last_socket_error=socket_state["error"] or self.status().get("last_socket_error", ""),
+            )
             if self.stop_event.wait(delay):
                 break
         self._publish(worker_phase="stopped", websocket_connected=False)
