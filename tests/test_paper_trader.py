@@ -600,6 +600,8 @@ class PaperTraderTests(unittest.TestCase):
         version_two.pop("daily_loss_percent")
         version_two.pop("daily_loss_date")
         version_two.pop("daily_start_equity")
+        version_two.pop("max_trade_loss_usdt")
+        version_two.pop("daily_loss_limit_usdt")
         restored_two = PaperTradingEngine.restore_state(version_two)
         self.assertIsNone(restored_two.halt_detail)
 
@@ -614,6 +616,8 @@ class PaperTraderTests(unittest.TestCase):
         version_three.pop("daily_loss_percent")
         version_three.pop("daily_loss_date")
         version_three.pop("daily_start_equity")
+        version_three.pop("max_trade_loss_usdt")
+        version_three.pop("daily_loss_limit_usdt")
         restored_three = PaperTradingEngine.restore_state(version_three)
         self.assertEqual(restored_three.daily_loss_percent, 1.0)
 
