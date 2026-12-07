@@ -122,6 +122,26 @@ class PaperTraderTests(unittest.TestCase):
         self.assertTrue(engine.halted)
         self.assertIsNone(engine.position)
 
+    def test_data_gap_risk_lock_does_not_change_halt_reason_or_allow_rearm(self):
+        engine = PaperTradingEngine(capital=8.0, daily_loss_percent=1.0)
+        engine.cash = 7.90
+        engine.halted = True
+        engine.halt_reason = "DATA_GAP"
+        self.assertEqual(engine.data_gap_rearm_block_reason(), "DAILY_MAX_LOSS")
+        self.assertTrue(engine.halted)
+        self.assertEqual(engine.halt_reason, "DATA_GAP")
+        with self.assertRaises(RuntimeError):
+            engine.rearm_after_data_gap()
+
+    def test_data_gap_recovery_is_allowed_when_risk_limits_are_clear(self):
+        engine = PaperTradingEngine(capital=8.0)
+        engine.halted = True
+        engine.halt_reason = "DATA_GAP"
+        self.assertIsNone(engine.data_gap_rearm_block_reason())
+        result = engine.rearm_after_data_gap()
+        self.assertTrue(result["rearmed"])
+        self.assertFalse(engine.halted)
+
     def test_paused_entries_block_new_position_openings(self):
         engine = PaperTradingEngine(capital=8.0)
         state = engine.set_entries_paused(True)
