@@ -813,7 +813,7 @@ class PaperTradingEngine:
             )
 
     def rearm_after_daily_reset(self, now=None):
-        """Re-arm a daily-loss halt only after UTC midnight and cumulative-risk checks."""
+        """Re-arm a daily-loss halt only after the next UTC day begins."""
         with self._lock:
             if not self.halted:
                 raise RuntimeError("paper engine is not halted")
