@@ -226,7 +226,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("پیام‌های دریافتی: 12", rendered)
         self.assertIn("معاملات معتبر همه نمادها: 9", rendered)
         self.assertIn("معاملات معتبر نماد انتخابی: 0", rendered)
-        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23 (only contiguous 1m candles required)", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23 (contiguous closed candles)", rendered)
         self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: BNB_USDT 1m=20/23 | BTC_USDT 1m=23/23", rendered)
         self.assertIn("نمادهای تحت پایش موتور: BTC_USDT، BNB_USDT", rendered)
         self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
@@ -347,7 +347,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
             },
         )
         rendered = "\n".join(build_engine_health_report_lines(app))
-        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 6/23 (only contiguous 1m candles required)", rendered)
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 6/23 (contiguous closed candles)", rendered)
         self.assertIn("۲۳ کندل بسته و پیوستهٔ ۱m", rendered)
         self.assertIn("۵m/۱۵m شرط ورود نیستند", rendered)
         self.assertNotIn("5m=0/3", rendered)
