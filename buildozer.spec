@@ -1,5 +1,6 @@
 [app]
 
+# v1.84 CI dispatch nudge: package only the paper-only Android analyzer.
 title = Futures Analyzer
 package.name = futuresanalyzer
 package.domain = org.tabdeal
