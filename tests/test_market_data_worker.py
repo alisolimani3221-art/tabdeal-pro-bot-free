@@ -233,6 +233,45 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 thread.join(timeout=2.5)
             self.assertFalse(thread.is_alive())
 
+    def test_websocket_close_code_reason_and_timestamps_are_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+
+            class ClosingWebSocketApp:
+                def __init__(self, url, on_open, on_close, **kwargs):
+                    self.on_open = on_open
+                    self.on_close = on_close
+
+                def run_forever(self, **kwargs):
+                    self.on_open(self)
+                    self.on_close(self, 1000, "server restart")
+                    stop_event.set()
+
+                def send(self, message):
+                    self.subscription = message
+
+                def close(self):
+                    stop_event.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=ClosingWebSocketApp,
+                handshake_timeout=1.0,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch.dict("sys.modules", {"websocket": SimpleNamespace(WebSocketApp=ClosingWebSocketApp)}):
+                thread.start()
+                thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            status = worker.status()
+            self.assertEqual(status["last_close_code"], 1000)
+            self.assertEqual(status["last_close_reason"], "server restart")
+            self.assertGreater(status["last_connected_at_ms"], 0)
+            self.assertGreater(status["last_disconnect_at_ms"], 0)
+            self.assertEqual(status["successful_connections"], 1)
+            self.assertEqual(status["connection_attempts"], 1)
+
     def test_rejects_invalid_handshake_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             for value in (0, -1, float("inf"), float("nan"), True):
