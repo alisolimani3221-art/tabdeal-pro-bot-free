@@ -12,6 +12,8 @@ def snapshot(cash=7.92, daily_start=8.0, capital=8.0,
         "daily_start_equity": daily_start,
         "daily_loss_percent": daily_pct,
         "max_loss_percent": max_pct,
+        "daily_loss_limit_usdt": 3.0,
+        "max_trade_loss_usdt": 1.0,
         "daily_loss_date": daily_date,
         "position": None,
         "halted": True,
@@ -39,7 +41,7 @@ class PaperRiskDiagnosticTests(unittest.TestCase):
         joined = "\n".join(lines)
         self.assertIn("وضعیت تاریخ مبنای روز UTC: STALE_SNAPSHOT", joined)
         self.assertIn("وضعیت عددی سقف زیان روزانه: STALE_SNAPSHOT", joined)
-        self.assertIn("وضعیت عددی سقف زیان تجمعی: CLEAR", joined)
+        self.assertIn("قفل زیان تجمعی درصدی: غیرفعال", joined)
 
     def test_current_utc_day_keeps_numeric_daily_status(self):
         lines = build_paper_risk_diagnostic_lines(
@@ -49,11 +51,14 @@ class PaperRiskDiagnosticTests(unittest.TestCase):
         self.assertIn("وضعیت تاریخ مبنای روز UTC: CURRENT", joined)
         self.assertIn("وضعیت عددی سقف زیان روزانه: ACTIVE", joined)
 
-    def test_reports_cumulative_loss_independently(self):
+    def test_lifetime_cumulative_drawdown_is_informational_not_a_lock(self):
         lines = build_paper_risk_diagnostic_lines(
             snapshot(cash=7.75), now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
         )
-        self.assertIn("وضعیت عددی سقف زیان تجمعی: ACTIVE", "\n".join(lines))
+        joined = "\n".join(lines)
+        self.assertIn("قفل زیان تجمعی درصدی: غیرفعال", joined)
+        self.assertIn("حداکثر زیان هر معامله (USDT): 1.0000", joined)
+        self.assertIn("سقف زیان روزانه (USDT): 3.0000", joined)
 
     def test_next_utc_reset_is_next_midnight(self):
         lines = build_paper_risk_diagnostic_lines(
@@ -64,22 +69,22 @@ class PaperRiskDiagnosticTests(unittest.TestCase):
             "بازنشانی بعدی روز UTC: 2026-11-29 00:00:00 UTC", "\n".join(lines)
         )
 
-    def test_open_position_unrealized_loss_is_included_in_daily_and_cumulative_limits(self):
+    def test_open_position_unrealized_loss_is_included_in_daily_limit(self):
         state = snapshot(cash=7.98, daily_start=8.0, capital=8.0)
         state["position"] = {
             "side": "BULLISH",
             "entry": 100.0,
             "last_price": 98.0,
-            "quantity": 1.0,
+            "quantity": 2.0,
         }
         lines = build_paper_risk_diagnostic_lines(
             state, now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
         )
         joined = "\n".join(lines)
-        # Cash alone is above both floors; marked equity after adverse exit
-        # slippage and fee is below both, matching PaperTradingEngine.equity.
+        # Cash alone is above the daily floor; marked equity after adverse exit
+        # slippage and fee is below it, matching PaperTradingEngine.equity.
         self.assertIn("وضعیت عددی سقف زیان روزانه: ACTIVE", joined)
-        self.assertIn("وضعیت عددی سقف زیان تجمعی: ACTIVE", joined)
+        self.assertIn("قفل زیان تجمعی درصدی: غیرفعال", joined)
         self.assertIn("ارزش تخمینی حساب مجازی با هزینه خروج (USDT):", joined)
         self.assertIn("سود/زیان تحقق‌نیافته پس از هزینه خروج (USDT):", joined)
 
@@ -119,7 +124,7 @@ class PaperRiskDiagnosticTests(unittest.TestCase):
         self.assertIn("جهت موقعیت باز: خرید", joined)
         self.assertIn("حد ضرر موقعیت باز: 568", joined)
         self.assertIn("هدف قیمتی موقعیت باز: 576", joined)
-        self.assertIn("فاصله ارزش حساب تا مرز توقف تجمعی (USDT):", joined)
+        self.assertIn("حداکثر زیان هر معامله (USDT): 1.0000", joined)
         self.assertIn("فاصله ارزش حساب تا مرز توقف روزانه (USDT):", joined)
 
     def test_diagnostic_does_not_mutate_input_state(self):
