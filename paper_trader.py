@@ -339,6 +339,8 @@ class PaperTradingEngine:
         self.halted = False
         self.halt_reason = None
         self.halt_detail = None
+        # Operator safety pause: keep existing-position protection active while blocking new entries.
+        self.entries_paused = False
 
     def export_state(self):
         """Return a JSON-safe snapshot suitable for atomic local persistence."""
@@ -712,6 +714,15 @@ class PaperTradingEngine:
         self.position = None
         return {"event": "CLOSED", "trade": trade}
 
+    def set_entries_paused(self, paused=True):
+        """Block new entries without disabling management of an existing paper position."""
+        if type(paused) is not bool:
+            raise ValueError("entries_paused must be a boolean")
+        with self._lock:
+            self.entries_paused = paused
+            return {"entries_paused": self.entries_paused,
+                    "open_position_preserved": self.position is not None}
+
     def process_scan(self, candidates, now=None):
         """Thread-safe scan; serializes against the emergency stop."""
         with self._lock:
@@ -741,6 +752,23 @@ class PaperTradingEngine:
             self.halt_detail = None
             return {"halted": False, "rearmed": True,
                     "live_order_submitted": False}
+
+    def data_gap_rearm_block_reason(self, now=None):
+        """Report risk locks without changing DATA_GAP state or stopping market collection."""
+        with self._lock:
+            if not self.halted or self.halt_reason != "DATA_GAP":
+                raise RuntimeError("risk readiness is only available during a DATA_GAP halt")
+            if self.position is not None:
+                return "OPEN_POSITION"
+            self._refresh_daily_period(now)
+            if self.cash <= self.daily_loss_floor:
+                return "DAILY_MAX_LOSS"
+            cumulative_floor = self.initial_capital * (
+                1.0 - self.max_loss_percent / 100.0
+            )
+            if self.cash <= cumulative_floor:
+                return "MAX_LOSS"
+            return None
 
     def rearm_after_data_gap(self):
         """Re-arm a DATA_GAP halt only after fresh continuous history is rebuilt."""
@@ -1076,8 +1104,9 @@ class PaperTradingEngine:
 
         # Never close and reopen on the same scan: that can create an
         # immediate churn loop on a signal that has not changed.
-        if (not self.halted and not closed_this_scan and self.position is None
-                and valid and self.cash > 0 and self.cash > cumulative_floor):
+        if (not self.halted and not self.entries_paused and not closed_this_scan
+                and self.position is None and valid and self.cash > 0
+                and self.cash > cumulative_floor):
             choice = next((candidate for candidate in valid
                            if self.last_entry_candle != {
                                "symbol": candidate["symbol"],

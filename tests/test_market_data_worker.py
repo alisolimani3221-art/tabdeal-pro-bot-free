@@ -196,6 +196,39 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertFalse(worker.stop_event.is_set())
             self.assertEqual(worker.status()["last_error"], "stop_flush_failed: OSError")
 
+    def test_early_ssl_handshake_failure_is_not_misreported_as_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+
+            class FailingHandshakeWebSocketApp:
+                def __init__(self, url, on_error, **kwargs):
+                    self.on_error = on_error
+
+                def run_forever(self, **kwargs):
+                    self.on_error(self, OSError("SSL: UNEXPECTED_EOF_WHILE_READING"))
+                    stop_event.set()
+
+                def close(self):
+                    stop_event.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=FailingHandshakeWebSocketApp,
+                handshake_timeout=2.0,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch.dict("sys.modules", {
+                "websocket": SimpleNamespace(WebSocketApp=FailingHandshakeWebSocketApp)
+            }):
+                thread.start()
+                thread.join(timeout=2.5)
+            self.assertFalse(thread.is_alive())
+            status = worker.status()
+            self.assertIn("UNEXPECTED_EOF_WHILE_READING", status["last_socket_error"])
+            self.assertNotEqual(status["last_error"], "websocket_handshake_timeout")
+            self.assertEqual(status["connection_attempts"], 1)
+
     def test_successful_handshake_cancels_timeout_close(self):
         with tempfile.TemporaryDirectory() as directory:
             closed = threading.Event()
@@ -233,6 +266,45 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 thread.join(timeout=2.5)
             self.assertFalse(thread.is_alive())
 
+    def test_websocket_close_code_reason_and_timestamps_are_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+
+            class ClosingWebSocketApp:
+                def __init__(self, url, on_open, on_close, **kwargs):
+                    self.on_open = on_open
+                    self.on_close = on_close
+
+                def run_forever(self, **kwargs):
+                    self.on_open(self)
+                    self.on_close(self, 1000, "server restart")
+                    stop_event.set()
+
+                def send(self, message):
+                    self.subscription = message
+
+                def close(self):
+                    stop_event.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=ClosingWebSocketApp,
+                handshake_timeout=1.0,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch.dict("sys.modules", {"websocket": SimpleNamespace(WebSocketApp=ClosingWebSocketApp)}):
+                thread.start()
+                thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            status = worker.status()
+            self.assertEqual(status["last_close_code"], 1000)
+            self.assertEqual(status["last_close_reason"], "server restart")
+            self.assertGreater(status["last_connected_at_ms"], 0)
+            self.assertGreater(status["last_disconnect_at_ms"], 0)
+            self.assertEqual(status["successful_connections"], 1)
+            self.assertEqual(status["connection_attempts"], 1)
+
     def test_rejects_invalid_handshake_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             for value in (0, -1, float("inf"), float("nan"), True):
@@ -258,3 +330,18 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ReadOnlyCandleReadinessDiagnosticsTests(unittest.TestCase):
+    def test_startup_partial_bucket_is_not_reported_as_analysis_ready_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            snapshot = worker._publish_builder_diagnostics()
+            self.assertEqual(snapshot["builder_analysis_usable_closed_candles"], 0)
+            self.assertEqual(snapshot["builder_analysis_required_candles"], 23)
+            self.assertTrue(snapshot["builder_discard_next_close"])
+            self.assertIn(
+                "first_partial_candle_pending",
+                snapshot["builder_ready_blockers"],
+            )

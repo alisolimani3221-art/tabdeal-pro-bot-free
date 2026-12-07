@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.83"
+APP_VERSION = "1.84"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -2278,7 +2278,21 @@ class FuturesAnalyzerApp(App):
         def report_health(snapshot):
             phase = snapshot.get("worker_phase", "running")
             count = snapshot.get("closed_candles", 0)
-            durable = snapshot.get("durable_candle_count", 0)
+            analysis_count = snapshot.get("builder_analysis_usable_closed_candles", 0)
+            analysis_required = snapshot.get("builder_analysis_required_candles", 23)
+            builder_ready = bool(snapshot.get("builder_ready", False))
+            blocker_codes = snapshot.get("builder_ready_blockers", [])
+            blocker_labels = {
+                "insufficient_contiguous_closed_candles": "۲۳ کندل کامل و پیوسته هنوز تکمیل نشده",
+                "missing_forming_candle": "در انتظار اولین معامله و تشکیل کندل جاری",
+                "forming_candle_not_adjacent": "کندل جاری به تاریخچه متصل نیست",
+                "first_partial_candle_pending": "در انتظار بسته‌شدن کندل ناقص آغاز نشست",
+                "reconnect_continuity_check_pending": "در حال بررسی پیوستگی پس از اتصال مجدد",
+                "reconnect_warmup_pending": "در حال ساخت تاریخچه تازه پس از اتصال مجدد",
+            }
+            blocker_label = "؛ ".join(
+                blocker_labels.get(code, str(code)) for code in blocker_codes
+            ) or "بدون مانع ثبت‌شده"
             restored = snapshot.get("startup_restored_closed_candles")
             restored_label = "--" if restored is None else str(restored)
             session_started = snapshot.get("worker_started_at_ms", 0)
@@ -2294,16 +2308,20 @@ class FuturesAnalyzerApp(App):
             valid = snapshot.get("valid_market_trades", 0)
             connected = bool(snapshot.get("websocket_connected", False))
             message = (
-                "پایش فقط داده: {} | اتصال WS: {} | کندل پیوسته: {} | "
+                "پایش فقط داده: {} | اتصال WS: {} | کندل‌های بسته‌شده: {} | "
+                "قابل‌استفاده برای تحلیل: {}/{} | آمادگی: {} | مانع: {} | "
                 "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
                 "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
                 "شکاف‌ها: {} | پاک‌سازی تاریخچه: {} | دقیقه ازدست‌رفته: {} | "
                 "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {}. "
                 "معامله و سفارش واقعی غیرفعال است."
             ).format(
-                symbol, "متصل" if connected else phase, count, restored_label,
-                durable, session_started, valid, received, reconnects, gaps,
-                clears, missing_label, partials, reset_reason, clear_reason,
+                symbol, "متصل" if connected else phase, count,
+                analysis_count, analysis_required,
+                "آماده" if builder_ready else "در حال تکمیل", blocker_label,
+                restored_label, durable, session_started, valid, received,
+                reconnects, gaps, clears, missing_label, partials,
+                reset_reason, clear_reason,
             )
             Clock.schedule_once(
                 lambda _dt, value=message: self.update_auto_status(value), 0
@@ -2714,6 +2732,9 @@ class FuturesAnalyzerApp(App):
             else:
                 engine = PaperTradingEngine(capital=self.capital_usdt, risk_percent=0.5,
                                             max_leverage=3, max_loss_percent=3.0)
+            # Temporary operator-requested safe mode: existing paper positions keep
+            # receiving tick-level stop/target management, but no new position opens.
+            engine.set_entries_paused(True)
             self._persist_paper_engine_state(engine)
         except Exception as exc:
             self._update_engine_health(
@@ -3808,6 +3829,19 @@ class FuturesAnalyzerApp(App):
                             if (engine.position is not None
                                     or selected_history.get("market_history_ready") is not True):
                                 if scan_stop.wait(0.25):
+                                    return
+                                continue
+                            risk_block = engine.data_gap_rearm_block_reason()
+                            if risk_block is not None:
+                                # Keep the collector alive while a daily/cumulative
+                                # risk lock is active. Do not turn a recoverable
+                                # history wait into a worker shutdown exception.
+                                self._update_engine_health(
+                                    worker_phase="data_gap_recovery_waiting_for_risk_reset",
+                                    builder_ready=True,
+                                    candle_count=int(builder.status().get("closed_candles", 0)),
+                                )
+                                if scan_stop.wait(1.0):
                                     return
                                 continue
                             engine.rearm_after_data_gap()

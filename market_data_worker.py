@@ -70,6 +70,14 @@ class ReadOnlyMarketDataWorker:
             "closed_candles": 0,
             "durable_candle_count": 0,
             "last_error": "",
+            "last_socket_error": "",
+            "last_close_code": None,
+            "last_close_reason": "",
+            "last_disconnect_at_ms": None,
+            "last_connected_at_ms": None,
+            "last_reconnect_delay_seconds": None,
+            "connection_attempts": 0,
+            "successful_connections": 0,
             "live_orders": False,
             "paper_execution": False,
         }
@@ -96,6 +104,18 @@ class ReadOnlyMarketDataWorker:
         values = {
             "closed_candles": snapshot["closed_candles"],
             "builder_ready": snapshot["ready"],
+            # Separate cached/archived bars from the closed bars that may
+            # currently enter the analysis warm-up. The startup partial bar
+            # must not be counted as usable analysis history.
+            "builder_analysis_usable_closed_candles": (
+                0 if snapshot["discard_next_close"]
+                else snapshot["usable_closed_candles"]
+            ),
+            "builder_analysis_required_candles": snapshot["analysis_required_candles"],
+            "builder_contiguous_closed_candles": snapshot["contiguous_closed_candles"],
+            "builder_fresh_contiguous_required": snapshot["fresh_contiguous_required"],
+            "builder_discard_next_close": snapshot["discard_next_close"],
+            "builder_ready_blockers": list(snapshot["ready_blockers"]),
             "builder_gaps": snapshot["gaps"],
             "builder_reconnect_count": snapshot["reconnect_count"],
             "builder_history_clear_count": snapshot["history_clear_count"],
@@ -127,7 +147,7 @@ class ReadOnlyMarketDataWorker:
         latest_closed = (
             self.builder.closed[-1][0] if self.builder.closed else None
         )
-        return self._publish(
+        self._publish(
             closed_candles=closed_count,
             durable_candle_count=durable_count,
             builder_ready=builder_ready,
@@ -135,6 +155,9 @@ class ReadOnlyMarketDataWorker:
             startup_latest_closed_open_time_ms=latest_closed,
             latest_closed_open_time_ms=latest_closed,
         )
+        # Publish the full readiness breakdown immediately, including when
+        # only restored cache exists and no live trade has arrived yet.
+        return self._publish_builder_diagnostics()
 
     def stop(self):
         """Flush verified closed bars before stopping; retain worker on flush failure."""
@@ -252,6 +275,14 @@ class ReadOnlyMarketDataWorker:
                 handshake_complete.set()
                 watchdog.connected()
                 self._ws = ws
+                now_ms = int(time.time() * 1000)
+                with self._lock:
+                    successful_connections = int(self._health.get("successful_connections", 0)) + 1
+                self._publish(
+                    last_connected_at_ms=now_ms,
+                    successful_connections=successful_connections,
+                    websocket_connected=True,
+                )
                 self._publish_builder_diagnostics("websocket_connected")
                 try:
                     # Verified Tabdeal public-feed protocol: plain-text symbol.
@@ -274,11 +305,18 @@ class ReadOnlyMarketDataWorker:
 
             def on_error(ws, error):
                 socket_state["error"] = "{}: {}".format(
-                    type(error).__name__, str(error)[:120]
+                    type(error).__name__, str(error)[:160]
                 )
+                self._publish(last_socket_error=socket_state["error"])
 
             def on_close(ws, code, reason):
-                self._publish(websocket_connected=False)
+                close_reason = str(reason or "")[:160]
+                self._publish(
+                    websocket_connected=False,
+                    last_close_code=code,
+                    last_close_reason=close_reason,
+                    last_disconnect_at_ms=int(time.time() * 1000),
+                )
 
             app = None
             try:
@@ -287,8 +325,12 @@ class ReadOnlyMarketDataWorker:
                     on_error=on_error, on_close=on_close,
                 )
                 self._ws = app
-                self._publish(worker_phase="connecting",
-                              websocket_connected=False, retry_attempt=attempt)
+                self._publish(
+                    worker_phase="connecting",
+                    websocket_connected=False,
+                    retry_attempt=attempt,
+                    connection_attempts=attempt,
+                )
                 def run_socket():
                     app.run_forever(
                         sslopt=tabdeal_websocket_ssl_options(certifi.where()),
@@ -298,16 +340,37 @@ class ReadOnlyMarketDataWorker:
                 socket_thread = threading.Thread(target=run_socket, daemon=True)
                 socket_thread.start()
 
-                # Keep the owning worker thread in control of the deadline.
-                # This avoids timer-thread races and lets it close a stalled
-                # socket even when the websocket library's run_forever blocks.
-                if not handshake_complete.wait(self.handshake_timeout):
-                    if not self.stop_event.is_set():
+                # Distinguish a genuinely stalled handshake from a socket
+                # that failed and returned early (for example TLS/SSL EOF or
+                # HTTP 502). Waiting on the event alone masks those real errors
+                # by reporting a false handshake timeout after the full deadline.
+                handshake_deadline = time.monotonic() + self.handshake_timeout
+                while (
+                    not handshake_complete.is_set()
+                    and socket_thread.is_alive()
+                    and not self.stop_event.is_set()
+                ):
+                    remaining = handshake_deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    handshake_complete.wait(min(0.1, remaining))
+
+                if (
+                    not handshake_complete.is_set()
+                    and not self.stop_event.is_set()
+                ):
+                    if socket_thread.is_alive():
                         socket_state["error"] = "websocket_handshake_timeout"
-                        self._publish(
-                            worker_phase="reconnecting",
-                            last_error="websocket_handshake_timeout",
+                    else:
+                        socket_state["error"] = (
+                            socket_state["error"] or "websocket_closed_before_handshake"
                         )
+                    self._publish(
+                        worker_phase="reconnecting",
+                        last_error=socket_state["error"],
+                        last_socket_error=socket_state["error"],
+                    )
+                    if socket_thread.is_alive():
                         try:
                             app.close()
                         except Exception:
@@ -343,6 +406,10 @@ class ReadOnlyMarketDataWorker:
             self._publish(worker_phase="reconnecting",
                           last_error=socket_state["error"] or "socket_closed")
             delay = reconnect_backoff_seconds(attempt)
+            self._publish(
+                last_reconnect_delay_seconds=delay,
+                last_socket_error=socket_state["error"] or self.status().get("last_socket_error", ""),
+            )
             if self.stop_event.wait(delay):
                 break
         self._publish(worker_phase="stopped", websocket_connected=False)

@@ -1,5 +1,5 @@
 # v1.76: one-minute-only paper entry on the v1.75 single-stream baseline.
-name: Tabdeal Futures CI and signed APK build (v1.83)
+name: Tabdeal Futures CI and signed APK build (v1.84)
 # v1.57: validate Android same-process foreground keepalive and preserve the existing paper-only market worker. Live orders remain disabled.
 # v1.60: regression coverage includes deterministic read-only WebSocket handshake timeout handling.
 # v1.65: persist verified candles immediately on normal minute rollover.
@@ -80,6 +80,7 @@ on:
       - fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206
       - fix/v1.81-per-symbol-candle-watermark-20261206
       - fix/v1.82-market-history-recovery-20261206
+      - fix/v1.84-pause-new-paper-entries-20261207
       # Isolated v1.53 staged-warmup regression verification branch.
     paths:
       - 'main.py'
@@ -519,7 +520,7 @@ jobs:
 
 
       - name: Install Buildozer and Android Python packaging tools
-        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206')) }}
+        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || github.ref == 'refs/heads/fix/v1.84-pause-new-paper-entries-20261207' || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206' || github.head_ref == 'fix/v1.84-pause-new-paper-entries-20261207')) }}
         run: |
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install buildozer==1.5.0 cython==0.29.36
@@ -527,7 +528,7 @@ jobs:
           python -m pip install fonttools
 
       - name: Restore v1.15 unified Arabic and Latin runtime font
-        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206')) }}
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.84-pause-new-paper-entries-20261207' || github.head_ref == 'fix/v1.84-pause-new-paper-entries-20261207' }}
         run: |
           python - <<'PY'
           import os
@@ -544,7 +545,7 @@ jobs:
           PY
 
       - name: Verify bundled fonts and RTL runtime dependencies
-        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206')) }}
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.84-pause-new-paper-entries-20261207' || github.head_ref == 'fix/v1.84-pause-new-paper-entries-20261207' }}
         run: |
           test -s NotoSansArabic-Regular.ttf
           test -s NotoNaskhArabic-Regular.ttf
@@ -586,7 +587,7 @@ jobs:
           python -m compileall -q .
 
       - name: Configure persistent Android signing (required)
-        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206')) }}
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.84-pause-new-paper-entries-20261207' || github.head_ref == 'fix/v1.84-pause-new-paper-entries-20261207' }}
         id: signing
         shell: bash
         env:
@@ -612,7 +613,7 @@ jobs:
           echo "Persistent release keystore validated."
 
       - name: Build signed release APK (paper-only)
-        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206')) }}
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.84-pause-new-paper-entries-20261207' || github.head_ref == 'fix/v1.84-pause-new-paper-entries-20261207' }}
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
         run: |
@@ -628,7 +629,7 @@ jobs:
           buildozer -v android release
 
       - name: Verify persistent APK signing certificate
-        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206')) }}
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.84-pause-new-paper-entries-20261207' || github.head_ref == 'fix/v1.84-pause-new-paper-entries-20261207' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -647,7 +648,7 @@ jobs:
           echo "APK signature verified against the established release certificate."
 
       - name: Verify APK output and packaged Persian fonts
-        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206')) }}
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.84-pause-new-paper-entries-20261207' || github.head_ref == 'fix/v1.84-pause-new-paper-entries-20261207' }}
         run: |
           set -eu
           APK="$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
@@ -663,7 +664,7 @@ jobs:
           sha256sum "$APK"
 
       - name: Upload installable APK
-        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206')) }}
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.84-pause-new-paper-entries-20261207' || github.head_ref == 'fix/v1.84-pause-new-paper-entries-20261207' }}
         uses: actions/upload-artifact@v4
         with:
           name: Futures-Analyzer-APK

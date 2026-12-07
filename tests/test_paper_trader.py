@@ -122,6 +122,49 @@ class PaperTraderTests(unittest.TestCase):
         self.assertTrue(engine.halted)
         self.assertIsNone(engine.position)
 
+    def test_data_gap_risk_lock_does_not_change_halt_reason_or_allow_rearm(self):
+        engine = PaperTradingEngine(capital=8.0, daily_loss_percent=1.0)
+        engine.cash = 7.90
+        engine.halted = True
+        engine.halt_reason = "DATA_GAP"
+        self.assertEqual(engine.data_gap_rearm_block_reason(), "DAILY_MAX_LOSS")
+        self.assertTrue(engine.halted)
+        self.assertEqual(engine.halt_reason, "DATA_GAP")
+        with self.assertRaises(RuntimeError):
+            engine.rearm_after_data_gap()
+
+    def test_data_gap_recovery_is_allowed_when_risk_limits_are_clear(self):
+        engine = PaperTradingEngine(capital=8.0)
+        engine.halted = True
+        engine.halt_reason = "DATA_GAP"
+        self.assertIsNone(engine.data_gap_rearm_block_reason())
+        result = engine.rearm_after_data_gap()
+        self.assertTrue(result["rearmed"])
+        self.assertFalse(engine.halted)
+
+    def test_paused_entries_block_new_position_openings(self):
+        engine = PaperTradingEngine(capital=8.0)
+        state = engine.set_entries_paused(True)
+        self.assertTrue(state["entries_paused"])
+        self.assertFalse(state["open_position_preserved"])
+        result = engine.process_scan([setup()])
+        self.assertEqual(result["events"], [])
+        self.assertIsNone(result["open_position"])
+        self.assertTrue(engine.entries_paused)
+
+    def test_paused_entries_keep_existing_position_stop_management_active(self):
+        engine = PaperTradingEngine(capital=8.0, fee_rate=0.0005, slippage_rate=0)
+        opened = engine.process_scan([setup()])
+        position = opened["open_position"]
+        self.assertIsNotNone(position)
+        engine.set_entries_paused(True)
+        result = engine.process_tick("AAA_USDT", position["stop"] - 0.1)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["event"], "CLOSED")
+        self.assertEqual(result["trade"]["reason"], "STOP_TICK")
+        self.assertIsNone(engine.position)
+        self.assertTrue(engine.entries_paused)
+
     def test_paper_scan_scheduler_uses_five_second_interval(self):
         self.assertEqual(PAPER_SCAN_INTERVAL_SECONDS, 5.0)
         self.assertTrue(paper_scan_due(100.0, 0.0))
