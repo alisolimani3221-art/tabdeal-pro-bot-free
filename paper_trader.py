@@ -1124,9 +1124,8 @@ class PaperTradingEngine:
                 0.0, self.equity - self.daily_loss_floor
             )
             risk_cash = min(
-                self.cash * self.risk_percent / 100.0,
-                remaining_loss_headroom * 0.75,
                 self.max_trade_loss_usdt,
+                remaining_loss_headroom * 0.75,
             )
             # Size for the full estimated stop loss, including entry/exit
             # slippage and both-side fees, rather than price distance alone.
