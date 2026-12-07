@@ -45,10 +45,21 @@ class TradeCandleBuilder:
         self.history = deque(maxlen=max_candles)
         self.last_archived_bucket = None
         if self.archive is not None:
-            for archived_row in self.archive.load_recent(symbol, interval_ms, max_candles):
+            archived_rows = self.archive.load_recent(symbol, interval_ms, max_candles)
+            for archived_row in archived_rows:
                 self.history.append(archived_row)
-            if self.history:
-                self.last_archived_bucket = int(self.history[-1][0])
+            if archived_rows:
+                self.last_archived_bucket = int(archived_rows[-1][0])
+                # Restore only the newest uninterrupted run. Older rows remain
+                # in the durable archive/history, but must never bridge a gap.
+                contiguous_start = len(archived_rows) - 1
+                while contiguous_start > 0:
+                    current_open = int(archived_rows[contiguous_start][0])
+                    previous_open = int(archived_rows[contiguous_start - 1][0])
+                    if current_open - previous_open != interval_ms:
+                        break
+                    contiguous_start -= 1
+                self.closed.extend(archived_rows[contiguous_start:])
         self.current = None
         self.last_timestamp_ms = None
         self.last_sequence = None
