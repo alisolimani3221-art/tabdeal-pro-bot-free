@@ -70,8 +70,10 @@ def build_paper_risk_diagnostic_lines(state, now=None):
         capital = _finite_number(state, "initial_capital")
         cash = _finite_number(state, "cash")
         daily_start = _finite_number(state, "daily_start_equity")
-        daily_pct = _percent(state, "daily_loss_percent")
-        cumulative_pct = _percent(state, "max_loss_percent")
+        daily_limit = _finite_number(state, "daily_loss_limit_usdt") if "daily_loss_limit_usdt" in state else 3.0
+        trade_limit = _finite_number(state, "max_trade_loss_usdt") if "max_trade_loss_usdt" in state else 1.0
+        if daily_limit <= 0 or trade_limit <= 0:
+            raise ValueError("fixed USDT loss limits must be positive")
         if capital <= 0 or daily_start <= 0 or cash < 0:
             raise ValueError("capital, daily baseline or cash is outside its valid range")
         equity, unrealized_pnl = _marked_equity(state, cash)
@@ -85,13 +87,11 @@ def build_paper_risk_diagnostic_lines(state, now=None):
         stored_day = state.get("daily_loss_date")
         if not isinstance(stored_day, str) or len(stored_day) != 10:
             raise ValueError("daily_loss_date is invalid")
-        daily_floor = daily_start * (1.0 - daily_pct / 100.0)
-        cumulative_floor = capital * (1.0 - cumulative_pct / 100.0)
+        daily_floor = daily_start - daily_limit
         daily_loss = max(0.0, daily_start - equity)
         cumulative_loss = max(0.0, capital - equity)
         daily_period_current = stored_day == current.date().isoformat()
         daily_active = equity <= daily_floor
-        cumulative_active = equity <= cumulative_floor
         next_utc = datetime.combine(
             current.date() + timedelta(days=1), time.min, tzinfo=timezone.utc
         )
@@ -123,7 +123,6 @@ def build_paper_risk_diagnostic_lines(state, now=None):
                 except (TypeError, ValueError, OverflowError):
                     rendered = "ثبت‌نشده"
                 position_lines.append(label + ": " + rendered)
-        cumulative_headroom = max(0.0, equity - cumulative_floor)
         daily_headroom = (
             max(0.0, equity - daily_floor) if daily_period_current else None
         )
@@ -135,18 +134,16 @@ def build_paper_risk_diagnostic_lines(state, now=None):
             "مبنای محاسبه زیان روز UTC: " + stored_day,
             "وضعیت تاریخ مبنای روز UTC: " + ("CURRENT" if daily_period_current else "STALE_SNAPSHOT"),
             "سرمایه مبنای روز UTC (USDT): {:.8f}".format(daily_start),
-            "سقف زیان روزانه: {:.4f}%".format(daily_pct),
+            "حداکثر زیان هر معامله (USDT): {:.4f}".format(trade_limit),
+            "سقف زیان روزانه (USDT): {:.4f}".format(daily_limit),
             "مرز توقف زیان روزانه (USDT): {:.8f}".format(daily_floor),
             "زیان روزانه فعلی (USDT): {:.8f}".format(daily_loss),
             "وضعیت عددی سقف زیان روزانه: " + (
                 ("ACTIVE" if daily_active else "CLEAR")
                 if daily_period_current else "STALE_SNAPSHOT (روز جاری تأیید نشده)"
             ),
-            "مرز توقف زیان تجمعی (USDT): {:.8f}".format(cumulative_floor),
-            "سقف زیان تجمعی: {:.4f}%".format(cumulative_pct),
-            "زیان تجمعی فعلی (USDT): {:.8f}".format(cumulative_loss),
-            "وضعیت عددی سقف زیان تجمعی: " + ("ACTIVE" if cumulative_active else "CLEAR"),
-            "فاصله ارزش حساب تا مرز توقف تجمعی (USDT): {:.8f}".format(cumulative_headroom),
+            "زیان تجمعی فعلی از سرمایه اولیه (اطلاعاتی، بدون قفل دائمی) (USDT): {:.8f}".format(cumulative_loss),
+            "قفل زیان تجمعی درصدی: غیرفعال؛ محدودیت تجمعی قدیمی حذف شده است.",
             "فاصله ارزش حساب تا مرز توقف روزانه (USDT): " + (
                 "{:.8f}".format(daily_headroom) if daily_headroom is not None
                 else "تاریخ مبنای روز جاری نیست"
