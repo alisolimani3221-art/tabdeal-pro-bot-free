@@ -296,7 +296,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "last_scan_at": None,
             },
         )
-        rendered = "\\n".join(build_engine_health_report_lines(app))
+        rendered = "\n".join(build_engine_health_report_lines(app))
         self.assertIn("کندل‌های باقی‌مانده تا تحلیل: 22", rendered)
         self.assertIn("بازه هر کندل (ثانیه): 60", rendered)
         self.assertIn("هنوز اجرا نشده؛ در انتظار تکمیل کندل‌های معتبر", rendered)
