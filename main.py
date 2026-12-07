@@ -3813,6 +3813,19 @@ class FuturesAnalyzerApp(App):
                                 if scan_stop.wait(0.25):
                                     return
                                 continue
+                            risk_block = engine.data_gap_rearm_block_reason()
+                            if risk_block is not None:
+                                # Keep the collector alive while a daily/cumulative
+                                # risk lock is active. Do not turn a recoverable
+                                # history wait into a worker shutdown exception.
+                                self._update_engine_health(
+                                    worker_phase="data_gap_recovery_waiting_for_risk_reset",
+                                    builder_ready=True,
+                                    candle_count=int(builder.status().get("closed_candles", 0)),
+                                )
+                                if scan_stop.wait(1.0):
+                                    return
+                                continue
                             engine.rearm_after_data_gap()
                             self._persist_paper_engine_state(engine)
                             self._update_engine_health(
