@@ -161,16 +161,30 @@ def _engine_health(app, worker_alive):
         result["health_state"] = state
     if isinstance(selected_status, dict):
         builder_status = selected_status.get("builder")
+        builder_status = builder_status if isinstance(builder_status, dict) else {}
         counts = selected_status.get("timeframe_closed_candles")
         counts = counts if isinstance(counts, dict) else {}
-        one_minute_count = (
-            builder_status.get("closed_candles")
-            if isinstance(builder_status, dict) else counts.get("1", 0)
+        # Readiness is based on the newest contiguous closed suffix, never
+        # the retained archive total. Keep the older count only as a fallback
+        # for diagnostic snapshots produced before this field existed.
+        one_minute_count = builder_status.get(
+            "contiguous_closed_candles",
+            builder_status.get("closed_candles", counts.get("1", 0)),
         )
         if type(one_minute_count) is int and one_minute_count >= 0:
+            result["selected_symbol_contiguous_closed_candles"] = one_minute_count
             result["timeframe_history_progress"] = (
-                "1m: {}/23 (only contiguous 1m candles required)"
+                "1m: {}/23 (contiguous closed candles)"
             ).format(min(one_minute_count, 23))
+        result["selected_symbol_builder_ready"] = builder_status.get("ready") is True
+        selected_blockers = builder_status.get("ready_blockers")
+        if isinstance(selected_blockers, list):
+            result["selected_symbol_builder_blockers"] = (
+                ",".join(str(item) for item in selected_blockers) or "none"
+            )
+        # Override the broad worker counter with the selected symbol's actual
+        # builder gate so the headline cannot claim readiness prematurely.
+        result["builder_ready"] = builder_status.get("ready") is True
     progress = []
     readiness = []
     if isinstance(per_symbol, dict):
@@ -442,7 +456,10 @@ def build_engine_health_report_lines(app):
         (
             "کندل‌های باقی‌مانده تا تحلیل: " + str(max(
                 0, int(health.get("analysis_required_candles", 23) or 23)
-                - int(health.get("candle_count", 0) or 0)
+                - int(health.get(
+                    "selected_symbol_contiguous_closed_candles",
+                    health.get("candle_count", 0),
+                ) or 0)
             ))
             if health.get("thread_alive")
             and health.get("health_state") not in ("BLOCKED_BY_SAFETY", "WORKER_STOPPED")
@@ -455,6 +472,10 @@ def build_engine_health_report_lines(app):
         ),
         "بازه هر کندل (ثانیه): " + value("candle_interval_seconds", "60"),
         "پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: " + value("timeframe_history_progress", "در انتظار داده"),
+        "آمادگی واقعی کندل‌ساز نماد انتخابی: ready={}, blockers={}".format(
+            value("selected_symbol_builder_ready", value("builder_ready", "false")),
+            value("selected_symbol_builder_blockers", "ثبت نشده"),
+        ),
         "پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
         "علت دقیق آماده‌نبودن کندل‌ساز هر نماد: " + value("per_symbol_readiness", "ثبت نشده"),
         "نمادهای تحت پایش موتور: " + (
