@@ -27,7 +27,7 @@ def snapshot(cash=7.92, daily_start=8.0, capital=8.0,
 class PaperRiskDiagnosticTests(unittest.TestCase):
     def test_reports_daily_loss_limit_even_if_persisted_reason_is_emergency_stop(self):
         lines = build_paper_risk_diagnostic_lines(
-            snapshot(), now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
+            snapshot(cash=4.92), now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
         )
         joined = "\n".join(lines)
         self.assertIn("وضعیت عددی سقف زیان روزانه: ACTIVE", joined)
@@ -45,7 +45,7 @@ class PaperRiskDiagnosticTests(unittest.TestCase):
 
     def test_current_utc_day_keeps_numeric_daily_status(self):
         lines = build_paper_risk_diagnostic_lines(
-            snapshot(), now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
+            snapshot(cash=4.92), now=datetime(2026, 11, 28, 17, 0, tzinfo=timezone.utc)
         )
         joined = "\n".join(lines)
         self.assertIn("وضعیت تاریخ مبنای روز UTC: CURRENT", joined)
