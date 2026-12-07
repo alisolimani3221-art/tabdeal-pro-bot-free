@@ -307,7 +307,19 @@ class ReadOnlyMarketDataWorker:
                 socket_state["error"] = "{}: {}".format(
                     type(error).__name__, str(error)[:160]
                 )
-                self._publish(last_socket_error=socket_state["error"])
+                self._publish(
+                    worker_phase="reconnecting",
+                    websocket_connected=False,
+                    last_error=socket_state["error"],
+                    last_socket_error=socket_state["error"],
+                )
+                # Network/VPN changes commonly surface as SSL or reset errors
+                # while the socket thread is still alive. Close it immediately
+                # so the outer loop can establish a fresh tunnel-bound socket.
+                try:
+                    ws.close()
+                except Exception:
+                    pass
 
             def on_close(ws, code, reason):
                 close_reason = str(reason or "")[:160]
