@@ -1,47 +1,150 @@
-name: Tabdeal Futures CI (APK build paused)
-# Run validation only. APK builds stay paused until all six project gates are verified.
+# v1.76: one-minute-only paper entry on the v1.75 single-stream baseline.
+name: Tabdeal Futures CI and signed APK build (v1.88)
+# v1.57: validate Android same-process foreground keepalive and preserve the existing paper-only market worker. Live orders remain disabled.
+# v1.60: regression coverage includes deterministic read-only WebSocket handshake timeout handling.
+# v1.65: persist verified candles immediately on normal minute rollover.
+# v1.66: keep the market stream alive after a recoverable DATA_GAP so fresh 23-candle warm-up can complete.
 
 on:
   workflow_dispatch:
+    inputs:
+      build_apk:
+        description: 'Build the final APK only after all checks are approved'
+        required: true
+        default: false
+        type: boolean
   pull_request:
     branches:
       - main
+      - work/v1.53-integrated
+      - release/v1.49
+      - fix/v1.33-account-api-connection
+      - fix/v1.37-15s-scan-idempotency
+      - fix/v1.38-live-paper-mark-price
+      - fix/v1.42-worker-health-diagnostics
       - audit/pr12-decimal-safety
+      - audit/v1.28-readonly-account-hardening
+      - fix/v1.45-ai-integrated
+      - feature/v1.54-live-price-chart-20261125
+      - fix/v1.55-websocket-control-message-classification
+      - fix/orderbook-symbol-canonicalization-20261126
+      - fix/persist-and-resume-candle-history-20261126
+      - fix/preserve-closed-candles-on-reconnect-20261127
+      - fix/v1.60-paper-risk-diagnostics-20261128
+      - fix/full-paper-engine-audit-20261201
+      - fix/v1.75-single-market-stream-owner-20261205
+      - fix/v1.76-one-minute-entry-on-v175-20261205
+      - fix/v1.79-remove-30s-forced-paper-exit-20261206
+      - fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206
+      - fix/v1.81-per-symbol-candle-watermark-20261206
+      - fix/v1.69-worker-crash-diagnostics-20261204
+      - fix/v1.85-shared-readonly-market-stream-20261207
+      - fix/v1.87-report-true-contiguous-candle-count-20261207
+      - fix/v1.88-four-reliability-audits-20261207
   push:
+    branches:
+      - release/v1.49
+      - fix/v1.49-safe-paper-rearm
+      - fix/v1.50-orderbook-2s
+      - fix/paper-persistence-fail-closed-20261124
+      - fix/v1.52-legacy-paper-schema-v4-migration
+      - work/v1.53-integrated
+      - fix/v1.53-five-candle-warmup-orderbook-refresh
+      - fix/v1.53-cache-gap-and-diagnostics-20261124
+      - fix/v1.53-stream-phase-diagnostics-20261124
+      - feature/v1.54-live-price-chart-20261125
+      - fix/v1.55-candle-warmup-copy
+      - fix/v1.55-candle-reset-diagnostics-20261125
+      - probe/multisymbol-broadcast-readonly-20261125
+      - fix/orderbook-symbol-canonicalization-20261126
+      - fix/persist-and-resume-candle-history-20261126
+      - fix/watermark-close-candles-20261126
+      - fix/multitimeframe-risk-exit-20261126
+      - fix/preserve-closed-candles-on-reconnect-20261127
+      - fix/android-foreground-market-service-v156-20261127
+      - feature/smart-mtf-trend-analysis-v157-20261128
+      - fix/v1.60-paper-risk-diagnostics-20261128
+      - fix/v1.61-orderbook-diagnostic-freshness-20261129
+      - fix/candle-reset-diagnostics-20261130
+      - fix/full-paper-engine-audit-20261201
+      - fix/one-minute-only-paper-entry-20261201
+      - fix/v1.65-persist-rollover-candles-20261202
+      - fix/v1.66-recoverable-data-gap-worker-20261202
+      - release/v1.67-candidate-20261203
+      - fix/v1.68-startup-lifecycle-guard-20261203
+      - fix/v1.69-worker-crash-diagnostics-20261204
+      - fix/v1.70-stability-candle-stop-diagnostics-20261204
+      - fix/v1.71-external-startup-diagnostics-20261204
+      - fix/v1.73-safe-ui-startup-20261205
+      - fix/v1.75-single-market-stream-owner-20261205
+      - fix/v1.76-one-minute-entry-on-v175-20261205
+      - fix/v1.77-data-gap-exit-diagnostics-20261206
+      - fix/v1.79-remove-30s-forced-paper-exit-20261206
+      - fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206
+      - fix/v1.81-per-symbol-candle-watermark-20261206
+      - fix/v1.82-market-history-recovery-20261206
+      - fix/v1.84-pause-new-paper-entries-20261207
+      - fix/v1.84-retain-candles-after-long-gap-20261207
+      - fix/v1.85-shared-readonly-market-stream-20261207
+      - fix/v1.86-diagnostic-contiguous-candle-readiness-20261207
+      - fix/v1.87-report-true-contiguous-candle-count-20261207
+      - fix/v1.88-four-reliability-audits-20261207
+      # Isolated v1.53 staged-warmup regression verification branch.
     paths:
       - 'main.py'
+      - 'android_tls.py'
+      - 'paper_state_store.py'
+      - 'trade_coordinator_session.py'
+      - 'trade_stream_watchdog.py'
       - 'paper_runner_gate.py'
       - 'tabdeal_account.py'
       - 'ai_assistant.py'
+      - 'openai_assistant.py'
+      - 'ai_diagnostics.py'
       - 'market_format.py'
       - 'trade_stream_probe.py'
+      - 'trade_broadcast_multisymbol_probe.py'
+      - 'trade_broadcast_capacity_probe.py'
+      - 'orderbook_multisymbol_ws_probe.py'
       - 'market_candles.py'
+      - 'market_data_worker.py'
+      - 'candle_history.py'
+      - 'candle_archive.py'
+      - 'multi_symbol_paper_coordinator.py'
       - 'buildozer.spec'
+      - 'android_src/**'
+      - 'android_manifest_application_arguments.xml'
       - 'multi_bot.py'
       - 'orderbook.py'
+      - 'orderbook_poller.py'
       - 'market_symbols.py'
       - 'multi_market_scan.py'
       - 'risk_analysis.py'
       - 'requirements.txt'
       - 'paper_trader.py'
+      - 'paper_risk_diagnostics.py'
+      - 'paper_engine_state_store.py'
       - 'tabdeal_trade.py'
       - 'trade_state_store.py'
       - 'trade_state_lock.py'
       - 'app_runtime_guard.py'
+      - 'secure_credentials.py'
       - 'trade_coordinator.py'
       - 'trade_preflight.py'
       - 'server_paper_trader.py'
       - 'Dockerfile.paper'
       - 'docker-compose.paper.yml'
       - '.env.paper.example'
+      - '.github/workflows/android.yml'
       - 'README.md'
       - 'SERVER_PAPER_TRADING.md'
       - 'tests/**'
       - '.github/workflows/android.yml'
 
 concurrency:
-  # Keep branch verification builds from cancelling the protected main APK build.
-  group: tabdeal-free-apk-build-${{ github.ref }}
+  # Keep push APK packaging and pull_request validation in separate build slots.
+  # The protected base branch (for example main) remains in its own group.
+  group: tabdeal-free-apk-build-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -50,10 +153,13 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - name: Install Linux build tools
+      - name: Install Linux and Android build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf automake autoconf-archive libtool libtool-bin m4 pkg-config build-essential fonts-noto-core
+          sudo apt-get install -y git zip unzip \
+            autoconf automake autoconf-archive libtool libtool-bin m4 pkg-config \
+            build-essential fonts-noto-core zlib1g-dev libncurses5-dev \
+            libffi-dev libssl-dev cmake
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -63,14 +169,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y git zip unzip \
-            autoconf automake autoconf-archive libtool libtool-bin pkg-config \
-            zlib1g-dev libncurses5-dev \
-            libffi-dev libssl-dev cmake
 
       - name: Bundle Persian UI fonts
         run: |
@@ -109,6 +207,18 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Cache Android and Python build dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.cache/pip
+          key: ${{ runner.os }}-android-py311-buildozer-1.5.0-${{ hashFiles('buildozer.spec', 'requirements.txt', '.github/workflows/android.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-android-py311-buildozer-1.5.0-
+
       - name: Install application test dependencies
         run: python -m pip install -r requirements.txt
 
@@ -125,20 +235,32 @@ jobs:
           from pathlib import Path
           app = Path("main.py").read_text(encoding="utf-8")
           spec = Path("buildozer.spec").read_text(encoding="utf-8")
+          diagnostics = Path("ai_diagnostics.py").read_text(encoding="utf-8")
+          workflow_text = Path(".github/workflows/android.yml").read_text(encoding="utf-8")
+          workflow_name = next((line for line in workflow_text.splitlines() if line.startswith("name:")), "")
           app_version = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', app, re.M)
+          diagnostics_version = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', diagnostics, re.M)
           package_version = re.search(r'^version\s*=\s*(\S+)', spec, re.M)
           numeric_version = re.search(r'^android\.numeric_version\s*=\s*(\d+)', spec, re.M)
           if not app_version or not package_version or app_version.group(1) != package_version.group(1):
               raise SystemExit("APP_VERSION in main.py must match version in buildozer.spec")
-          if not numeric_version or int(numeric_version.group(1)) < 120:
+          if not diagnostics_version or diagnostics_version.group(1) != app_version.group(1):
+              raise SystemExit("APP_VERSION in ai_diagnostics.py must match the app version")
+          if f"(v{app_version.group(1)})" not in workflow_name:
+              raise SystemExit("Android workflow display version must match the app version")
+          if not numeric_version or int(numeric_version.group(1)) < 125:
               raise SystemExit("android.numeric_version must be set and monotonically increased")
-          print("App/APK versions match:", app_version.group(1), "versionCode:", numeric_version.group(1))
+          if int(numeric_version.group(1)) != int(app_version.group(1).replace(".", "")):
+              raise SystemExit("android.numeric_version must match the dotted app version")
+          print("App/APK/diagnostics/workflow versions match:", app_version.group(1), "versionCode:", numeric_version.group(1))
           PY
 
       - name: Smoke test live Tabdeal Futures API
         run: |
           python - <<'PY'
           import json
+          import time
+          import urllib.error
           import urllib.parse
           import urllib.request
           from market_symbols import select_market_symbol
@@ -151,10 +273,20 @@ jobs:
               if params:
                   url += "?" + urllib.parse.urlencode(params)
               request = urllib.request.Request(url, headers={"User-Agent": "FuturesAnalyzer-SmokeTest/1.0", "Accept": "application/json"})
-              with urllib.request.urlopen(request, timeout=25) as response:
-                  if response.status != 200:
-                      raise RuntimeError("{} returned HTTP {}".format(path, response.status))
-                  return json.loads(response.read().decode("utf-8"))
+              last_error = None
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(request, timeout=60) as response:
+                          if response.status != 200:
+                              raise RuntimeError("{} returned HTTP {}".format(path, response.status))
+                          return json.loads(response.read().decode("utf-8"))
+                  except (TimeoutError, OSError, urllib.error.URLError) as exc:
+                      last_error = exc
+                      if attempt < 2:
+                          delay = 3 * (attempt + 1)
+                          print("Transient Tabdeal API failure for {} (attempt {}/3): {}; retrying in {}s".format(path, attempt + 1, exc, delay))
+                          time.sleep(delay)
+              raise RuntimeError("Tabdeal API {} failed after 3 attempts: {}".format(path, last_error))
 
           get("/ping")
           info = get("/exchangeInfo")
@@ -188,8 +320,33 @@ jobs:
               symbol, bids[0][0], asks[0][0], sizing["risk_amount"]))
           PY
 
+      - name: Probe Tabdeal public Futures candle history (read-only)
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from tabdeal_candle_endpoint_probe import probe
+
+          report = probe(timeout=12)
+          Path("tabdeal-candle-endpoint-probe.json").write_text(
+              json.dumps(report, sort_keys=True, indent=2), encoding="utf-8"
+          )
+          print(json.dumps(report, sort_keys=True))
+          if report["status"] == "validated_public_klines":
+              print("TABDEAL_PUBLIC_KLINES: validated")
+          else:
+              print("::warning::No validated public Futures kline endpoint; keep candle-history warm-up gated.")
+
+      - name: Upload Tabdeal candle endpoint probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tabdeal-candle-endpoint-probe
+          path: tabdeal-candle-endpoint-probe.json
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Live read-only scan of every active futures order book
-        continue-on-error: true
         timeout-minutes: 5
         run: |
           python - <<'PY'
@@ -211,8 +368,9 @@ jobs:
               "live_orders": report["live_orders"],
               "sample_errors": report["errors"][:5],
           }, sort_keys=True))
-          if report["active_count"] < 1 or report["success_count"] < 1:
-              raise SystemExit("No active futures order books could be verified")
+          if report["active_count"] < 1 or report["success_count"] != report["active_count"] or report["error_count"] != 0:
+              raise SystemExit("Order-book scan incomplete: {}/{} succeeded; {} errors".format(
+                  report["success_count"], report["active_count"], report["error_count"]))
           PY
 
       - name: Upload live market scan report
@@ -224,8 +382,37 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Read-only Futures depth stream format matrix and multi-symbol probe
+        timeout-minutes: 4
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from orderbook_ws_format_probe import probe_futures_depth_formats
+
+          report = probe_futures_depth_formats(
+              symbols=("BTC_USDT", "ETH_USDT"),
+              timeout_seconds=5,
+          )
+          Path("orderbook-ws-format-report.json").write_text(
+              json.dumps(report, sort_keys=True, indent=2), encoding="utf-8"
+          )
+          print(json.dumps(report, sort_keys=True))
+          if report["status"] == "all_symbol_depths_observed":
+              print("FUTURES_MULTI_SYMBOL_DEPTH: verified")
+          else:
+              print("::warning::Futures depth stream remains unverified: " + report["status"])
+
+      - name: Upload Futures depth stream format report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orderbook-ws-format-report
+          path: orderbook-ws-format-report.json
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Read-only Tabdeal trade broadcast probe
-        continue-on-error: true
         timeout-minutes: 2
         run: |
           python - <<'PY'
@@ -233,7 +420,7 @@ jobs:
           from pathlib import Path
           from trade_stream_probe import probe_broadcast
 
-          report = probe_broadcast(symbol="BTC_USDT", timeout_seconds=15)
+          report = probe_broadcast(symbol="BTC_USDT", timeout_seconds=60)
           Path("trade-stream-probe-report.json").write_text(
               json.dumps(report, sort_keys=True, indent=2),
               encoding="utf-8",
@@ -241,7 +428,9 @@ jobs:
           print(json.dumps(report, sort_keys=True))
           if not report["connected"]:
               raise SystemExit("Public trade broadcast connection was not established")
-          if report["messages"] and report["valid_trades"] == 0:
+          if report["messages"] == 0:
+              raise SystemExit("No public trade-broadcast messages received during the 60-second observation")
+          if report["valid_trades"] == 0:
               raise SystemExit("Messages arrived but none matched the observed strict schema")
           PY
 
@@ -255,7 +444,91 @@ jobs:
           retention-days: 7
 
 
+      - name: Read-only same-connection multi-symbol broadcast experiment
+        timeout-minutes: 4
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from trade_broadcast_multisymbol_probe import probe_multiple_symbols
+
+          report = probe_multiple_symbols(
+              symbols=("BTC_USDT", "ETH_USDT"),
+              timeout_seconds=120,
+          )
+          Path("trade-broadcast-multisymbol-report.json").write_text(
+              json.dumps(report, sort_keys=True, indent=2),
+              encoding="utf-8",
+          )
+          print(json.dumps(report, sort_keys=True))
+          if not report["connected"]:
+              raise SystemExit("Public broadcast socket connection failed")
+          if report["status"] == "both_symbols_sustained_after_second_subscription":
+              print("MULTI_SYMBOL_BROADCAST: verified for this observation window")
+          elif report["status"] == "second_symbol_only_after_second_subscription":
+              print("::warning::Second symbol replaced or suppressed first symbol on this connection")
+          else:
+              print("::warning::Multi-symbol broadcast result is inconclusive: " + report["status"])
+          PY
+
+      - name: Upload multi-symbol broadcast experiment report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trade-broadcast-multisymbol-report
+          path: trade-broadcast-multisymbol-report.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Read-only five-symbol broadcast capacity gate
+        timeout-minutes: 4
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+          from pathlib import Path
+          from market_symbols import list_market_symbols
+          from trade_broadcast_capacity_probe import probe_broadcast_capacity
+
+          request = urllib.request.Request(
+              "https://api1.tabdeal.org/r/fapi/v1/exchangeInfo",
+              headers={"User-Agent": "FuturesAnalyzer-CapacityProbe/1.0", "Accept": "application/json"},
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+              if response.status != 200:
+                  raise SystemExit("exchangeInfo returned HTTP {}".format(response.status))
+              payload = json.loads(response.read().decode("utf-8"))
+          rows = payload if isinstance(payload, list) else payload.get("symbols")
+          if rows is None and isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+              rows = payload["data"].get("symbols")
+          if not isinstance(rows, list):
+              raise SystemExit("exchangeInfo did not return a symbols list")
+          active = set(list_market_symbols(rows))
+          preferred = ("BTC_USDT", "ETH_USDT", "XRP_USDT", "BNB_USDT", "SOL_USDT")
+          symbols = tuple(symbol for symbol in preferred if symbol in active)
+          if len(symbols) != 5:
+              raise SystemExit("Five liquid probe symbols are not all active: {}".format(symbols))
+          report = probe_broadcast_capacity(symbols, timeout_seconds=120)
+          Path("trade-broadcast-capacity-report.json").write_text(
+              json.dumps(report, sort_keys=True, indent=2), encoding="utf-8"
+          )
+          print(json.dumps(report, sort_keys=True))
+          if report["status"] != "all_symbols_sustained_after_all_subscriptions":
+              raise SystemExit("Five-symbol broadcast capacity NOT verified: " + report["status"])
+          PY
+
+      - name: Upload five-symbol broadcast capacity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trade-broadcast-capacity-report
+          path: trade-broadcast-capacity-report.json
+          if-no-files-found: warn
+          retention-days: 7
+
+
       - name: Install Buildozer and Android Python packaging tools
+        if: ${{ inputs.build_apk == true || (github.event_name == 'push' && github.ref == 'refs/heads/fix/v1.75-single-market-stream-owner-20261205' || github.ref == 'refs/heads/fix/v1.76-one-minute-entry-on-v175-20261205' || github.ref == 'refs/heads/fix/v1.77-data-gap-exit-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.78-correct-one-minute-diagnostics-20261206' || github.ref == 'refs/heads/fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.ref == 'refs/heads/fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.ref == 'refs/heads/fix/v1.81-per-symbol-candle-watermark-20261206' || github.ref == 'refs/heads/fix/v1.82-market-history-recovery-20261206' || (github.ref == 'refs/heads/fix/v1.84-pause-new-paper-entries-20261207' || (github.ref == 'refs/heads/fix/v1.84-retain-candles-after-long-gap-20261207' || (github.ref == 'refs/heads/fix/v1.85-shared-readonly-market-stream-20261207' || (github.ref == 'refs/heads/fix/v1.86-diagnostic-contiguous-candle-readiness-20261207' || github.ref == 'refs/heads/fix/v1.87-report-true-contiguous-candle-count-20261207' || github.ref == 'refs/heads/fix/v1.88-four-reliability-audits-20261207' || github.ref == 'refs/heads/fix/v1.88-four-reliability-audits-20261207')))) || (github.event_name == 'pull_request' && github.head_ref == 'fix/v1.76-one-minute-entry-on-v175-20261205' || github.head_ref == 'fix/v1.77-data-gap-exit-diagnostics-20261206' || github.head_ref == 'fix/v1.79-remove-30s-forced-paper-exit-20261206' || github.head_ref == 'fix/v1.80-allow-bounded-one-minute-reconnect-gap-20261206' || github.head_ref == 'fix/v1.81-per-symbol-candle-watermark-20261206' || github.head_ref == 'fix/v1.82-market-history-recovery-20261206' || (github.head_ref == 'fix/v1.84-pause-new-paper-entries-20261207' || (github.head_ref == 'fix/v1.84-retain-candles-after-long-gap-20261207' || (github.head_ref == 'fix/v1.85-shared-readonly-market-stream-20261207' || (github.head_ref == 'fix/v1.86-diagnostic-contiguous-candle-readiness-20261207' || github.head_ref == 'fix/v1.87-report-true-contiguous-candle-count-20261207' || github.head_ref == 'fix/v1.88-four-reliability-audits-20261207' || github.head_ref == 'fix/v1.88-four-reliability-audits-20261207')))))) }}
         run: |
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install buildozer==1.5.0 cython==0.29.36
@@ -263,6 +536,7 @@ jobs:
           python -m pip install fonttools
 
       - name: Restore v1.15 unified Arabic and Latin runtime font
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.88-four-reliability-audits-20261207' || github.head_ref == 'fix/v1.88-four-reliability-audits-20261207' || contains(fromJSON('["refs/heads/fix/v1.84-pause-new-paper-entries-20261207","refs/heads/fix/v1.84-retain-candles-after-long-gap-20261207","refs/heads/fix/v1.85-shared-readonly-market-stream-20261207","refs/heads/fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","refs/heads/fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.ref) || contains(fromJSON('["fix/v1.84-pause-new-paper-entries-20261207","fix/v1.84-retain-candles-after-long-gap-20261207","fix/v1.85-shared-readonly-market-stream-20261207","fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.head_ref) }}
         run: |
           python - <<'PY'
           import os
@@ -279,6 +553,7 @@ jobs:
           PY
 
       - name: Verify bundled fonts and RTL runtime dependencies
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.88-four-reliability-audits-20261207' || github.head_ref == 'fix/v1.88-four-reliability-audits-20261207' || contains(fromJSON('["refs/heads/fix/v1.84-pause-new-paper-entries-20261207","refs/heads/fix/v1.84-retain-candles-after-long-gap-20261207","refs/heads/fix/v1.85-shared-readonly-market-stream-20261207","refs/heads/fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","refs/heads/fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.ref) || contains(fromJSON('["fix/v1.84-pause-new-paper-entries-20261207","fix/v1.84-retain-candles-after-long-gap-20261207","fix/v1.85-shared-readonly-market-stream-20261207","fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.head_ref) }}
         run: |
           test -s NotoSansArabic-Regular.ttf
           test -s NotoNaskhArabic-Regular.ttf
@@ -319,12 +594,69 @@ jobs:
           PY
           python -m compileall -q .
 
-      - name: Build Android APK (debug, paper-only)
+      - name: Configure persistent Android signing (required)
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.88-four-reliability-audits-20261207' || github.head_ref == 'fix/v1.88-four-reliability-audits-20261207' || contains(fromJSON('["refs/heads/fix/v1.84-pause-new-paper-entries-20261207","refs/heads/fix/v1.84-retain-candles-after-long-gap-20261207","refs/heads/fix/v1.85-shared-readonly-market-stream-20261207","refs/heads/fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","refs/heads/fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.ref) || contains(fromJSON('["fix/v1.84-pause-new-paper-entries-20261207","fix/v1.84-retain-candles-after-long-gap-20261207","fix/v1.85-shared-readonly-market-stream-20261207","fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.head_ref) }}
+        id: signing
+        shell: bash
+        env:
+          ANDROID_SIGNING_BUNDLE_BASE64: ${{ secrets.ANDROID_SIGNING_BUNDLE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_SIGNING_BUNDLE_BASE64:-}" ]]; then
+            echo "Required GitHub Actions secret ANDROID_SIGNING_BUNDLE_BASE64 is missing." >&2
+            exit 1
+          fi
+          SIGN_DIR="$RUNNER_TEMP/tabdeal-signing"
+          mkdir -p "$SIGN_DIR"
+          printf '%s' "$ANDROID_SIGNING_BUNDLE_BASE64" | base64 --decode > "$SIGN_DIR/bundle.zip"
+          unzip -q "$SIGN_DIR/bundle.zip" -d "$SIGN_DIR"
+          test -s "$SIGN_DIR/tabdeal-release.p12"
+          test -s "$SIGN_DIR/signing.env"
+          source "$SIGN_DIR/signing.env"
+          test -n "${STORE_PASSWORD:-}"
+          test -n "${KEY_ALIAS:-}"
+          test -n "${KEY_PASSWORD:-}"
+          keytool -list -keystore "$SIGN_DIR/tabdeal-release.p12" -storetype PKCS12 \
+            -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          echo "Persistent release keystore validated."
+
+      - name: Build signed release APK (paper-only)
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.88-four-reliability-audits-20261207' || github.head_ref == 'fix/v1.88-four-reliability-audits-20261207' || contains(fromJSON('["refs/heads/fix/v1.84-pause-new-paper-entries-20261207","refs/heads/fix/v1.84-retain-candles-after-long-gap-20261207","refs/heads/fix/v1.85-shared-readonly-market-stream-20261207","refs/heads/fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","refs/heads/fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.ref) || contains(fromJSON('["fix/v1.84-pause-new-paper-entries-20261207","fix/v1.84-retain-candles-after-long-gap-20261207","fix/v1.85-shared-readonly-market-stream-20261207","fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.head_ref) }}
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
-        run: buildozer -v android debug
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/tabdeal-signing/signing.env"
+          # Buildozer prints its environment on failure; register signing passwords for log redaction first.
+          printf '::add-mask::%s\n' "$STORE_PASSWORD"
+          printf '::add-mask::%s\n' "$KEY_PASSWORD"
+          export P4A_RELEASE_KEYSTORE="$RUNNER_TEMP/tabdeal-signing/tabdeal-release.p12"
+          export P4A_RELEASE_KEYSTORE_PASSWD="$STORE_PASSWORD"
+          export P4A_RELEASE_KEYALIAS="$KEY_ALIAS"
+          export P4A_RELEASE_KEYALIAS_PASSWD="$KEY_PASSWORD"
+          buildozer -v android release
+
+      - name: Verify persistent APK signing certificate
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.88-four-reliability-audits-20261207' || github.head_ref == 'fix/v1.88-four-reliability-audits-20261207' || contains(fromJSON('["refs/heads/fix/v1.84-pause-new-paper-entries-20261207","refs/heads/fix/v1.84-retain-candles-after-long-gap-20261207","refs/heads/fix/v1.85-shared-readonly-market-stream-20261207","refs/heads/fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","refs/heads/fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.ref) || contains(fromJSON('["fix/v1.84-pause-new-paper-entries-20261207","fix/v1.84-retain-candles-after-long-gap-20261207","fix/v1.85-shared-readonly-market-stream-20261207","fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.head_ref) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK" && test -s "$APK"
+          APKSIGNER="$(find "$HOME/.buildozer/android/platform/android-sdk/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt"
+          ACTUAL="$(awk -F': ' '/certificate SHA-256 digest:/ {print tolower($NF); exit}' "$RUNNER_TEMP/apk-signature.txt" | tr -d ':')"
+          EXPECTED="9a41c32295b7723ee8dfadd4c40ee7dbdca9fb8a6c62e43aabc09c9bef741ae5"
+          if [[ "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "APK signing certificate does not match the established release certificate." >&2
+            cat "$RUNNER_TEMP/apk-signature.txt"
+            exit 1
+          fi
+          echo "APK signature verified against the established release certificate."
 
       - name: Verify APK output and packaged Persian fonts
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.88-four-reliability-audits-20261207' || github.head_ref == 'fix/v1.88-four-reliability-audits-20261207' || contains(fromJSON('["refs/heads/fix/v1.84-pause-new-paper-entries-20261207","refs/heads/fix/v1.84-retain-candles-after-long-gap-20261207","refs/heads/fix/v1.85-shared-readonly-market-stream-20261207","refs/heads/fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","refs/heads/fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.ref) || contains(fromJSON('["fix/v1.84-pause-new-paper-entries-20261207","fix/v1.84-retain-candles-after-long-gap-20261207","fix/v1.85-shared-readonly-market-stream-20261207","fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.head_ref) }}
         run: |
           set -eu
           APK="$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
@@ -340,6 +672,7 @@ jobs:
           sha256sum "$APK"
 
       - name: Upload installable APK
+        if: ${{ inputs.build_apk == true || github.ref == 'refs/heads/fix/v1.88-four-reliability-audits-20261207' || github.head_ref == 'fix/v1.88-four-reliability-audits-20261207' || contains(fromJSON('["refs/heads/fix/v1.84-pause-new-paper-entries-20261207","refs/heads/fix/v1.84-retain-candles-after-long-gap-20261207","refs/heads/fix/v1.85-shared-readonly-market-stream-20261207","refs/heads/fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","refs/heads/fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.ref) || contains(fromJSON('["fix/v1.84-pause-new-paper-entries-20261207","fix/v1.84-retain-candles-after-long-gap-20261207","fix/v1.85-shared-readonly-market-stream-20261207","fix/v1.86-diagnostic-contiguous-candle-readiness-20261207","fix/v1.87-report-true-contiguous-candle-count-20261207"]'), github.head_ref) }}
         uses: actions/upload-artifact@v4
         with:
           name: Futures-Analyzer-APK
