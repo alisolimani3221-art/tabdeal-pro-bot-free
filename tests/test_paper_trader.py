@@ -920,7 +920,7 @@ class PaperTraderTests(unittest.TestCase):
         engine.halted = True
         engine.halt_reason = "EMERGENCY_STOP"
         engine.halt_detail = "operator emergency stop"
-        engine.cash = 7.9
+        engine.cash = 4.9
         engine.daily_start_equity = 8.0
         engine.daily_loss_date = engine.daily_loss_date
         with self.assertRaisesRegex(RuntimeError, "daily paper loss"):
@@ -1172,8 +1172,10 @@ class PaperTraderTests(unittest.TestCase):
         engine.closed_trades = [dict(trade) for _ in range(15)]
         engine.scans = 27
         legacy = engine.export_state()
+        legacy["schema_version"] = 4
         for field in (
-            "daily_loss_percent", "daily_loss_date", "daily_start_equity"
+            "daily_loss_percent", "daily_loss_date", "daily_start_equity",
+            "max_trade_loss_usdt", "daily_loss_limit_usdt",
         ):
             legacy.pop(field)
 
@@ -1258,16 +1260,32 @@ if __name__ == "__main__":
     unittest.main()
 
 
+    def test_per_trade_fixed_loss_limit_closes_open_position(self):
+        engine = PaperTradingEngine(capital=8.0, max_trade_loss_usdt=1.0)
+        opened = engine.process_scan([setup()])
+        self.assertIsNotNone(opened["open_position"])
+        engine.position["stop"] = 50.0
+        engine.position["target"] = 150.0
+
+        result = engine.process_tick("AAA_USDT", 30.0)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["trade"]["reason"], "MAX_TRADE_LOSS")
+        self.assertLessEqual(result["trade"]["net_pnl"], -1.0)
+        self.assertIsNone(engine.position)
+
+    def test_daily_loss_limit_is_fixed_three_usdt(self):
+        engine = PaperTradingEngine(capital=8.0, daily_loss_limit_usdt=3.0)
+        engine.daily_start_equity = 8.0
+        self.assertEqual(engine.daily_loss_floor, 5.0)
+        self.assertEqual(engine.daily_loss_limit_usdt, 3.0)
+
 class PaperTraderRemainingRiskHeadroomTests(unittest.TestCase):
-    def test_new_entry_is_clamped_to_remaining_cumulative_loss_headroom(self):
-        engine = PaperTradingEngine(capital=8.0, max_loss_percent=3.0)
-        engine.cash = 7.77587789
-        engine.daily_start_equity = engine.cash
-        equity_before = engine.equity
-        cumulative_floor = engine.initial_capital * 0.97
-        remaining_headroom = equity_before - max(
-            cumulative_floor, engine.daily_loss_floor
-        )
+    def test_new_entry_is_clamped_to_remaining_daily_loss_headroom(self):
+        engine = PaperTradingEngine(capital=8.0, daily_loss_limit_usdt=3.0)
+        engine.cash = 5.005
+        engine.daily_start_equity = 8.0
+        remaining_headroom = engine.equity - engine.daily_loss_floor
 
         result = engine.process_scan([setup()])
 
