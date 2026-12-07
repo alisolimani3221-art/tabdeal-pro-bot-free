@@ -353,6 +353,51 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertNotIn("5m=0/3", rendered)
         self.assertNotIn("15m=0/2", rendered)
 
+    def test_selected_symbol_readiness_uses_contiguous_count_and_reports_reconnect_blockers(self):
+        import time
+        from ai_diagnostics import build_engine_health_report_lines
+        worker = Mock()
+        worker.is_alive.return_value = True
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            auto_trader_thread=worker,
+            auto_health={
+                "websocket_connected": True,
+                "last_selected_symbol_trade_at": time.monotonic(),
+                "candle_count": 37,
+                "analysis_required_candles": 23,
+                "builder_ready": True,
+                "per_symbol_health": {
+                    "BTC_USDT": {
+                        "market_history_ready": False,
+                        "timeframe_closed_candles": {"1": 37, "5": 0, "15": 0},
+                        "builder": {
+                            "closed_candles": 37,
+                            "contiguous_closed_candles": 30,
+                            "usable_closed_candles": 30,
+                            "ready": False,
+                            "has_forming_candle": True,
+                            "forming_adjacent": False,
+                            "ready_blockers": [
+                                "forming_candle_not_adjacent",
+                                "reconnect_warmup_pending",
+                            ],
+                        },
+                    }
+                },
+            },
+        )
+        rendered = "\\n".join(build_engine_health_report_lines(app))
+        self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23", rendered)
+        self.assertIn("کندل‌های باقی‌مانده تا تحلیل: 0", rendered)
+        self.assertIn(
+            "آمادگی واقعی کندل‌ساز نماد انتخابی: ready=False, "
+            "blockers=forming_candle_not_adjacent,reconnect_warmup_pending",
+            rendered,
+        )
+        self.assertIn("آماده‌بودن کندل‌ساز: False", rendered)
+        self.assertIn("سلامت جریان معاملات: WARMING_UP", rendered)
+
     def test_dead_worker_is_reported_even_if_socket_flag_is_true(self):
         worker = Mock()
         worker.is_alive.return_value = False
