@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.84"
+APP_VERSION = "1.85"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -635,6 +635,7 @@ class FuturesAnalyzerApp(App):
         self.auto_stop_event = threading.Event()
         self.auto_trader_thread = None
         self.auto_engine = None
+        self.read_only_shared_stream_mode = False
         # The WebSocket callback and periodic scan worker may persist the same
         # engine concurrently. Serialize snapshot creation and atomic replace.
         self._paper_state_lock = threading.RLock()
@@ -2244,10 +2245,31 @@ class FuturesAnalyzerApp(App):
         """Start public candle collection without touching any paper-trading gate."""
         paper_thread = getattr(self, "auto_trader_thread", None)
         if paper_thread is not None and paper_thread.is_alive():
+            # Reuse the already-open public market stream. The paper engine's
+            # pause flag blocks new entries while preserving tick-based risk
+            # management and any existing simulated position.
+            engine = getattr(self, "auto_engine", None)
+            if engine is None:
+                self.update_auto_status(
+                    "پایش فقط داده فعال نشد؛ موتور متصل است اما وضعیت آن برای "
+                    "قفل ورودهای جدید در دسترس نیست. اتصال موجود دست‌نخورده ماند."
+                )
+                return
+            try:
+                engine.set_entries_paused(True)
+                self._persist_paper_engine_state(engine)
+            except Exception as exc:
+                self.update_auto_status(
+                    "فعال‌سازی حالت فقط داده ناموفق بود؛ اتصال موجود حفظ شد: "
+                    + type(exc).__name__
+                )
+                return
+            self.read_only_shared_stream_mode = True
             self.update_auto_status(
-                "پایش فقط داده شروع نشد؛ شبیه‌ساز آزمایشی در حال اجراست و همان "
-                "جریان معاملات عمومی را دریافت می‌کند. برای جلوگیری از اتصال "
-                "تکراری، پایش جداگانه فعال نشد."
+                "پایش فقط داده فعال شد؛ از همان اتصال بازار استفاده می‌شود و "
+                "اتصال تکراری ساخته نشد. ورود معاملات آزمایشی جدید قفل است؛ "
+                "مدیریت حد ضرر و خروج موقعیت باز ادامه دارد. برای بازگشت به "
+                "معامله آزمایشی، دکمه «شروع آزمایش» را بزنید."
             )
             return
         thread = getattr(self, "read_only_market_data_thread", None)
@@ -2359,7 +2381,19 @@ class FuturesAnalyzerApp(App):
         self.update_auto_status(message)
 
     def stop_read_only_market_data(self, timeout=3.0):
-        """Stop only the read-only collector; do not change emergency/risk state."""
+        """Stop the independent collector, or safely explain a shared live stream."""
+        paper_thread = getattr(self, "auto_trader_thread", None)
+        if paper_thread is not None and paper_thread.is_alive() and getattr(
+                self, "read_only_shared_stream_mode", False):
+            # The shared socket may be managing an open paper position. Never
+            # close it from this button because that could remove tick protection.
+            self.read_only_shared_stream_mode = False
+            self.update_auto_status(
+                "پایش داده از اتصال مشترک استفاده می‌کند و برای حفظ دریافت قیمت و "
+                "حفاظت موقعیت احتمالی، اتصال ادامه دارد. ورودهای جدید همچنان قفل "
+                "می‌ماند؛ برای فعال‌کردن دوباره ورود آزمایشی، «شروع آزمایش» را بزنید."
+            )
+            return False
         worker = getattr(self, "read_only_market_data_worker", None)
         thread = getattr(self, "read_only_market_data_thread", None)
         if worker is None or thread is None:
@@ -2577,7 +2611,23 @@ class FuturesAnalyzerApp(App):
         # Do not reset live telemetry when the operator taps Start again
         # while the existing worker is still running.
         if self.auto_trader_thread is not None and self.auto_trader_thread.is_alive():
-            self.update_auto_status("شبیه‌ساز در حال اجراست؛ برای توقف از توقف اضطراری استفاده کنید.")
+            engine = getattr(self, "auto_engine", None)
+            if engine is None:
+                self.update_auto_status("شبیه‌ساز فعال است اما وضعیت موتور در دسترس نیست؛ تغییری اعمال نشد.")
+                return
+            try:
+                engine.set_entries_paused(False)
+                self._persist_paper_engine_state(engine)
+            except Exception as exc:
+                self.update_auto_status(
+                    "بازگشت از حالت فقط داده انجام نشد: " + type(exc).__name__
+                )
+                return
+            self.read_only_shared_stream_mode = False
+            self.update_auto_status(
+                "حالت فقط داده لغو شد؛ ورودهای آزمایشی دوباره مجاز شدند. "
+                "اتصال موجود حفظ شده و اتصال تکراری ساخته نشد."
+            )
             return
 
         self.auto_health_lock = threading.RLock()
