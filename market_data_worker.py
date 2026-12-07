@@ -325,16 +325,37 @@ class ReadOnlyMarketDataWorker:
                 socket_thread = threading.Thread(target=run_socket, daemon=True)
                 socket_thread.start()
 
-                # Keep the owning worker thread in control of the deadline.
-                # This avoids timer-thread races and lets it close a stalled
-                # socket even when the websocket library's run_forever blocks.
-                if not handshake_complete.wait(self.handshake_timeout):
-                    if not self.stop_event.is_set():
+                # Distinguish a genuinely stalled handshake from a socket
+                # that failed and returned early (for example TLS/SSL EOF or
+                # HTTP 502). Waiting on the event alone masks those real errors
+                # by reporting a false handshake timeout after the full deadline.
+                handshake_deadline = time.monotonic() + self.handshake_timeout
+                while (
+                    not handshake_complete.is_set()
+                    and socket_thread.is_alive()
+                    and not self.stop_event.is_set()
+                ):
+                    remaining = handshake_deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    handshake_complete.wait(min(0.1, remaining))
+
+                if (
+                    not handshake_complete.is_set()
+                    and not self.stop_event.is_set()
+                ):
+                    if socket_thread.is_alive():
                         socket_state["error"] = "websocket_handshake_timeout"
-                        self._publish(
-                            worker_phase="reconnecting",
-                            last_error="websocket_handshake_timeout",
+                    else:
+                        socket_state["error"] = (
+                            socket_state["error"] or "websocket_closed_before_handshake"
                         )
+                    self._publish(
+                        worker_phase="reconnecting",
+                        last_error=socket_state["error"],
+                        last_socket_error=socket_state["error"],
+                    )
+                    if socket_thread.is_alive():
                         try:
                             app.close()
                         except Exception:
