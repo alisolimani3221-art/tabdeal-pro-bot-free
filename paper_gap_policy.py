@@ -47,6 +47,18 @@ def effective_position_risk_gap(update, *, persisted_position_recovery=False,
     return risk_gap or persisted_position_recovery or reconnect_force_close
 
 
+def paper_data_gap_history_ready(*, halted, halt_reason, has_position,
+                                market_history_ready):
+    """Allow DATA_GAP recovery from validated history, even before a scan snapshot exists."""
+    if (type(halted) is not bool or type(has_position) is not bool
+            or type(market_history_ready) is not bool):
+        return False
+    return bool(
+        halted and halt_reason == "DATA_GAP"
+        and not has_position and market_history_ready
+    )
+
+
 def paper_halt_requires_worker_stop(*, halted, halt_reason):
     """Stop the stream only for terminal halts; DATA_GAP needs fresh bars to recover.
 
