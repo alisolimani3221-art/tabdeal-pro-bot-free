@@ -43,9 +43,9 @@ class CandleProcessLifecycleTests(unittest.TestCase):
             result = builder.add_trade(self.trade(140))
             self.assertTrue(result["accepted"])
             self.assertTrue(result["gap_detected"])
-            self.assertEqual(builder.status()["closed_candles"], 0)
+            self.assertEqual(builder.status()["closed_candles"], 30)
 
-            # Resetting the analysis window must never delete historical records.
+            # A confirmed gap retains verified history but blocks it from the fresh analysis window.
             self.assertEqual(count_closed_candles(path, "BTC_USDT"), 30)
             self.assertEqual(record_closed_candles(path, "BTC_USDT", original), 30)
 
