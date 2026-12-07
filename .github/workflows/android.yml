@@ -81,6 +81,7 @@ on:
       - fix/v1.81-per-symbol-candle-watermark-20261206
       - fix/v1.82-market-history-recovery-20261206
       - fix/v1.84-pause-new-paper-entries-20261207
+      - fix/v1.84-retain-candles-after-long-gap-20261207
       # Isolated v1.53 staged-warmup regression verification branch.
     paths:
       - 'main.py'
