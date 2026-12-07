@@ -122,6 +122,29 @@ class PaperTraderTests(unittest.TestCase):
         self.assertTrue(engine.halted)
         self.assertIsNone(engine.position)
 
+    def test_paused_entries_block_new_position_openings(self):
+        engine = PaperTradingEngine(capital=8.0)
+        state = engine.set_entries_paused(True)
+        self.assertTrue(state["entries_paused"])
+        self.assertFalse(state["open_position_preserved"])
+        result = engine.process_scan([setup()])
+        self.assertEqual(result["events"], [])
+        self.assertIsNone(result["open_position"])
+        self.assertTrue(engine.entries_paused)
+
+    def test_paused_entries_keep_existing_position_stop_management_active(self):
+        engine = PaperTradingEngine(capital=8.0, fee_rate=0.0005, slippage_rate=0)
+        opened = engine.process_scan([setup()])
+        position = opened["open_position"]
+        self.assertIsNotNone(position)
+        engine.set_entries_paused(True)
+        result = engine.process_tick("AAA_USDT", position["stop"] - 0.1)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["event"], "CLOSED")
+        self.assertEqual(result["trade"]["reason"], "STOP_TICK")
+        self.assertIsNone(engine.position)
+        self.assertTrue(engine.entries_paused)
+
     def test_paper_scan_scheduler_uses_five_second_interval(self):
         self.assertEqual(PAPER_SCAN_INTERVAL_SECONDS, 5.0)
         self.assertTrue(paper_scan_due(100.0, 0.0))
