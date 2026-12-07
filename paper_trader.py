@@ -301,7 +301,7 @@ def diagnose_signal(technical):
 
 
 class PaperTradingEngine:
-    """One-position paper trader with fixed fractional risk and no live orders."""
+    """One-position paper trader with fixed USDT loss limits and no live orders."""
 
     def __init__(self, capital=8.0, risk_percent=0.5, max_leverage=3,
                  fee_rate=0.0005, slippage_rate=0.0002,
@@ -309,6 +309,8 @@ class PaperTradingEngine:
                  max_trade_loss_usdt=1.0, daily_loss_limit_usdt=3.0):
         self.initial_capital = _positive(capital, "capital")
         self.cash = self.initial_capital
+        # Retained and validated for compatibility with older saved settings;
+        # fixed-USDT sizing below is governed by max_trade_loss_usdt.
         self.risk_percent = float(risk_percent)
         if not 0 < self.risk_percent <= 0.5:
             raise ValueError("paper risk must be above 0 and at most 0.5 percent")
