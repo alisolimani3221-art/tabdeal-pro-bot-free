@@ -9,7 +9,7 @@ from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.89")
+        self.assertEqual(APP_VERSION, "1.90")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -88,6 +88,38 @@ class AIDiagnosticContextTests(unittest.TestCase):
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: CONNECTED", report)
         self.assertIn("معاملات معتبر کارگر فقط داده: 12", report)
+
+    def test_read_only_mode_reports_reused_paper_stream_as_shared_active(self):
+        from ai_diagnostics import build_engine_health_report_lines
+        paper_thread = Mock()
+        paper_thread.is_alive.return_value = True
+        app = SimpleNamespace(
+            auto_trader_thread=paper_thread,
+            auto_health={
+                "websocket_connected": True,
+                "worker_phase": "collecting_selected_symbol_candles",
+                "received_messages": 212,
+                "valid_market_trades": 204,
+                "retained_closed_candle_count": 27,
+                "durable_candle_count": 1917,
+                "last_stream_error": "",
+            },
+            read_only_shared_stream_mode=True,
+            read_only_market_data_worker=None,
+            read_only_market_data_thread=None,
+        )
+        data = build_ai_diagnostic_context(app)["read_only_market_data"]
+        self.assertEqual(data["state"], "SHARED_STREAM_ACTIVE")
+        self.assertEqual(data["source"], "shared_paper_market_stream")
+        self.assertTrue(data["thread_alive"])
+        self.assertTrue(data["websocket_connected"])
+        self.assertEqual(data["received_messages"], 212)
+        self.assertEqual(data["valid_market_trades"], 204)
+        self.assertEqual(data["closed_candles"], 27)
+        self.assertEqual(data["durable_candle_count"], 1917)
+        report = "\\n".join(build_engine_health_report_lines(app))
+        self.assertIn("وضعیت پایش فقط داده: SHARED_STREAM_ACTIVE", report)
+        self.assertIn("معاملات معتبر کارگر فقط داده: 204", report)
 
     def test_read_only_worker_not_started_is_explicit(self):
         context = build_ai_diagnostic_context(SimpleNamespace())

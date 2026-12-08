@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.89"
+APP_VERSION = "1.90"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -257,6 +257,56 @@ def _read_only_market_data_health(app):
     worker = getattr(app, "read_only_market_data_worker", None)
     thread = getattr(app, "read_only_market_data_thread", None)
     alive = bool(thread is not None and thread.is_alive())
+
+    # In read-only mode the app deliberately reuses an already-running paper
+    # market socket instead of opening a duplicate Tabdeal broadcast connection.
+    # Report that as an active shared collector, not WORKER_STOPPED merely
+    # because the independent collector thread was never created.
+    paper_thread = getattr(app, "auto_trader_thread", None)
+    shared_stream = bool(
+        getattr(app, "read_only_shared_stream_mode", False)
+        and paper_thread is not None and paper_thread.is_alive()
+    )
+    if shared_stream:
+        engine_health = _engine_health(app, True)
+        return {
+            "state": (
+                "SHARED_STREAM_ACTIVE"
+                if engine_health.get("websocket_connected")
+                else "SHARED_STREAM_DISCONNECTED"
+            ),
+            "source": "shared_paper_market_stream",
+            "thread_alive": True,
+            "websocket_connected": bool(engine_health.get("websocket_connected")),
+            "worker_phase": _safe_status(engine_health.get("worker_phase", "unknown"), 80),
+            "received_messages": engine_health.get("received_messages", 0),
+            "valid_market_trades": engine_health.get("valid_market_trades", 0),
+            "closed_candles": engine_health.get("retained_closed_candle_count", 0),
+            "durable_candle_count": engine_health.get("durable_candle_count", 0),
+            "last_error": _safe_status(engine_health.get("last_stream_error", ""), 240),
+            "last_socket_error": _safe_status(engine_health.get("last_stream_error", ""), 240),
+            "last_close_code": None,
+            "last_close_reason": "",
+            "last_disconnect_at_ms": None,
+            "last_connected_at_ms": None,
+            "last_reconnect_delay_seconds": None,
+            "connection_attempts": engine_health.get("retry_attempt", 0),
+            "successful_connections": engine_health.get("reconnect_count", 0) + 1,
+            "builder_gaps": 0,
+            "builder_reconnect_count": engine_health.get("reconnect_count", 0),
+            "builder_history_clear_count": engine_health.get("reconnect_history_clear_count", 0),
+            "builder_last_history_clear_reason": engine_health.get("reconnect_last_history_clear_reason", ""),
+            "builder_last_gap_missing_minutes": engine_health.get("reconnect_last_gap_missing_minutes"),
+            "builder_partial_buckets_discarded": engine_health.get("reconnect_partial_buckets_discarded", 0),
+            "builder_last_reset_reason": engine_health.get("reconnect_last_reset_reason", ""),
+            "builder_reconnect_check_pending": False,
+            "builder_reconnect_warmup_pending": False,
+            "builder_has_forming_candle": False,
+            "builder_forming_open_time_ms": None,
+            "builder_last_trade_timestamp_ms": None,
+            "last_finalize_reason": "",
+        }
+
     if worker is None:
         return {
             "state": "NOT_STARTED",

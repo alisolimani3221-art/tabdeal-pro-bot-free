@@ -1,9 +1,10 @@
-"""Persist explicit user intent for paper or read-only market monitoring.
+"""Persist the last explicitly selected paper/read-only mode as metadata.
 
 An intent is written only after the user explicitly starts a monitor and is
 removed by an explicit stop or terminal safety halt. Both modes are public-data
-only: this file can never enable live orders. On Activity/process recreation,
-the app may restore the exact requested mode after its normal safety checks.
+only: this file can never enable live orders. A saved intent is NOT permission
+to restart after Activity/process recreation; both controls always require a
+fresh manual tap from the user.
 """
 import json
 import os

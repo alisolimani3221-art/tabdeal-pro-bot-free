@@ -89,7 +89,8 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.89"
+APP_VERSION = "1.90"
+# v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -4553,106 +4554,30 @@ class FuturesAnalyzerApp(App):
         Clock.schedule_once(run_check, max(0.1, float(delay)))
 
     def _resume_paper_monitor_if_requested(self):
-        """Restore only a previously user-started monitor in its saved safe mode."""
+        """Never auto-start a monitor; saved intent is metadata, not permission."""
         self._monitor_resume_pending = False
         path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent = load_market_monitor_intent(path)
-        if not intent:
-            return False
-        mode = intent.get("mode")
-        paper_worker = getattr(self, "auto_trader_thread", None)
-        data_worker = getattr(self, "read_only_market_data_thread", None)
-        paper_alive = paper_worker is not None and paper_worker.is_alive()
-        data_alive = data_worker is not None and data_worker.is_alive()
-        if mode == "read_only":
-            if data_alive:
-                return True
-            if paper_alive:
-                # The paper worker may have survived an Activity recreation
-                # while the persisted intent was changed to read-only. Re-enter
-                # the explicit read-only path so entries are paused on the
-                # existing stream instead of silently accepting the wrong mode.
-                self.current_symbol = intent["symbol"]
-                self.start_read_only_market_data()
-                return bool(
-                    getattr(self, "read_only_shared_stream_mode", False)
-                    or (
-                        getattr(self, "read_only_market_data_thread", None)
-                        is not None
-                        and self.read_only_market_data_thread.is_alive()
-                    )
-                )
-        elif mode == "paper":
-            if paper_alive:
-                return True
-            if data_alive:
-                # Do not launch a second socket. Stop the independent,
-                # read-only collector first; the paper start path rechecks its
-                # own safety gates before it can create a simulated worker.
-                self.stop_read_only_market_data()
-        symbol = intent["symbol"]
-        if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
-            clear_market_monitor_intent(path)
-            return False
-        self.current_symbol = symbol
-        spinner = getattr(self, "symbol_spinner", None)
-        if spinner is not None:
-            try:
-                spinner.text = symbol
-            except Exception:
-                pass
-        if mode == "read_only":
+        if intent:
+            mode_label = "پایش فقط داده" if intent.get("mode") == "read_only" else "موتور آزمایشی"
             self.update_auto_status(
-                "درخواست قبلی پایش فقط داده بازیابی شد؛ فقط داده عمومی بازار دریافت می‌شود و هیچ سیگنال یا معامله‌ای فعال نمی‌شود."
+                "درخواست قبلی {} ذخیره است، اما برای ایمنی پس از بازگشت برنامه "
+                "هیچ بخشی خودکار شروع نمی‌شود؛ برای فعال‌سازی، دکمه مربوطه را دستی بزنید."
+                .format(mode_label)
             )
-            self.start_read_only_market_data()
-            data_worker = getattr(self, "read_only_market_data_thread", None)
-            return bool(
-                (data_worker is not None and data_worker.is_alive())
-                or getattr(self, "read_only_shared_stream_mode", False)
-            )
-        if mode == "paper":
-            self.update_auto_status(
-                "درخواست قبلی پایش آزمایشی بازیابی شد؛ کنترل‌های ایمنی و تاریخچه دوباره بررسی می‌شوند."
-            )
-            self.start_auto_paper_trader()
-            paper_worker = getattr(self, "auto_trader_thread", None)
-            return bool(paper_worker is not None and paper_worker.is_alive())
-        clear_market_monitor_intent(path)
         return False
 
     def _schedule_paper_monitor_resume(self, delay=1.0):
-        if getattr(self, "_monitor_resume_pending", False):
-            return
-        path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
-        if load_market_monitor_intent(path) is None:
-            return
-        self._monitor_resume_pending = True
-        Clock.schedule_once(
-            lambda _dt: self._resume_paper_monitor_if_requested(),
-            max(0.2, float(delay)),
-        )
+        """Intentionally do not schedule monitor startup; activation is always manual."""
+        self._monitor_resume_pending = False
+        return False
 
     def on_resume(self):
-        # Never start a monitor on a fresh install or without a saved user intent.
-        # If the user previously requested monitoring, restore that exact safe
-        # mode and refresh the public connection check without requiring a tap.
+        # Returning to the Activity may refresh an already-verified order-book
+        # display, but it must never start either market monitor or paper engine.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
-        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
-        intent = load_market_monitor_intent(intent_path)
-        if intent:
-            paper_worker = getattr(self, "auto_trader_thread", None)
-            data_worker = getattr(self, "read_only_market_data_thread", None)
-            if not (
-                (paper_worker is not None and paper_worker.is_alive())
-                or (data_worker is not None and data_worker.is_alive())
-            ):
-                self._schedule_paper_monitor_resume(delay=0.8)
-            schedule_check = getattr(self, "_schedule_automatic_market_check", None)
-            if callable(schedule_check):
-                schedule_check(delay=1.4, force=True)
         return True
 
     def _start_order_book_polling_if_verified(self):
@@ -4741,14 +4666,10 @@ class FuturesAnalyzerApp(App):
         # No exchange orders are possible in this release. User-triggered
         # controls remain available after the home screen is stable.
         self._safe_start_mode = True
-        # Do not start a new monitor on a fresh install. Restore only a durable
-        # monitor intent created by an earlier explicit user start.
-        self._schedule_paper_monitor_resume(delay=1.5)
-        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
-        if load_market_monitor_intent(intent_path):
-            # Re-run the public REST connection check after process recreation;
-            # this is read-only and never grants a signal or trading permission.
-            self._schedule_automatic_market_check(delay=2.2, force=True)
+        # Both the read-only collector and paper engine are manual controls.
+        # Persisted intent is diagnostic metadata only; never auto-start either
+        # worker or trigger a connection check after process recreation.
+        self._monitor_resume_pending = False
         try:
             if getattr(self, "connection", None) is not None:
                 self.connection.text = fa(
