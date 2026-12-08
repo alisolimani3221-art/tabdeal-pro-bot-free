@@ -327,6 +327,49 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
         for token in forbidden:
             self.assertNotIn(token, source)
 
+    def test_quiet_but_open_transport_is_not_closed_by_market_silence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            closed = threading.Event()
+            opened = threading.Event()
+            clock_value = [100.0]
+
+            class QuietOpenWebSocketApp:
+                def __init__(self, url, on_open, **kwargs):
+                    self.on_open = on_open
+
+                def run_forever(self, **kwargs):
+                    self.on_open(self)
+                    opened.set()
+                    closed.wait(3.0)
+
+                def send(self, message):
+                    self.subscription = message
+
+                def close(self):
+                    closed.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                websocket_app_factory=QuietOpenWebSocketApp,
+                handshake_timeout=1.0,
+                clock=lambda: clock_value[0],
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch.dict("sys.modules", {
+                "websocket": SimpleNamespace(WebSocketApp=QuietOpenWebSocketApp)
+            }):
+                thread.start()
+                self.assertTrue(opened.wait(1.5), "WebSocket did not open")
+                clock_value[0] += 90.0
+                time.sleep(0.35)
+                self.assertFalse(
+                    closed.is_set(),
+                    "market silence must not close a transport-healthy WebSocket",
+                )
+                worker.stop()
+                thread.join(timeout=2.5)
+            self.assertFalse(thread.is_alive(), "worker did not stop after explicit stop")
+
 
 if __name__ == "__main__":
     unittest.main()
