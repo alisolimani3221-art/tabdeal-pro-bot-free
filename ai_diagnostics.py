@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.90"
+APP_VERSION = "1.91"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -177,11 +177,24 @@ def _engine_health(app, worker_alive):
                 "1m: {}/23 (contiguous closed candles)"
             ).format(min(one_minute_count, 23))
         result["selected_symbol_builder_ready"] = builder_status.get("ready") is True
+        result["selected_symbol_usable_closed_candles"] = builder_status.get(
+            "usable_closed_candles", one_minute_count
+        )
+        result["selected_symbol_fresh_contiguous_required"] = (
+            builder_status.get("fresh_contiguous_required") is True
+        )
+        result["selected_symbol_discard_next_close"] = (
+            builder_status.get("discard_next_close") is True
+        )
+        result["selected_symbol_forming_adjacent"] = (
+            builder_status.get("forming_adjacent") is True
+        )
         selected_blockers = builder_status.get("ready_blockers")
         if isinstance(selected_blockers, list):
             result["selected_symbol_builder_blockers"] = (
                 ",".join(str(item) for item in selected_blockers) or "none"
             )
+            result["selected_symbol_ready_blockers"] = selected_blockers[:8]
         # Override the broad worker counter with the selected symbol's actual
         # builder gate so the headline cannot claim readiness prematurely.
         result["builder_ready"] = builder_status.get("ready") is True
