@@ -169,6 +169,20 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
             with self.subTest(permission=permission):
                 self.assertIn(permission, spec)
 
+    def test_read_only_health_callback_reads_durable_count_from_snapshot(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("        def report_health(snapshot):")
+        end = source.index("\\n        worker = ReadOnlyMarketDataWorker", start)
+        callback = source[start:end]
+
+        # The callback runs immediately when restored candle history is published.
+        # Missing this local used to raise NameError and suppress the health update.
+        self.assertIn(
+            'durable = snapshot.get("durable_candle_count", 0)',
+            callback,
+        )
+        self.assertIn("restored_label, durable, session_started", callback)
+
 
 if __name__ == "__main__":
     unittest.main()
