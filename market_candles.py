@@ -273,6 +273,8 @@ class TradeCandleBuilder:
                 # Do not let indicators bridge an unknown interval.
                 self.closed.clear()
                 self.history_clear_count += 1
+                self._fresh_contiguous_start_open_time = None
+                self._fresh_contiguous_required = False
                 self.last_history_clear_reason = "timestamp_gap"
                 self.last_gap_missing_minutes = max(0, (bucket - previous_bucket) // self.interval_ms - 1)
                 self.last_reset_reason = "timestamp_gap"
@@ -389,6 +391,7 @@ class TradeCandleBuilder:
             self.discard_next_close = True
             self._restored_partial_bucket = False
             self._preserve_history_after_partial = False
+            self._fresh_contiguous_start_open_time = None
             self.last_reset_reason = "reconnect_without_closed_history"
         self.current = None
         self.last_timestamp_ms = None
