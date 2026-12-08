@@ -4084,10 +4084,10 @@ class FuturesAnalyzerApp(App):
                 # ping/pong plus the validated-trade watchdog provide liveness.
                 app.run_forever(
                     # websocket-client requires ping_interval > ping_timeout.
-                    # A 40s interval with a 30s pong deadline leaves a valid
-                    # 10s response margin, including Android radio-resume delays.
-                    ping_interval=40,
-                    ping_timeout=30,
+                    # A 20s interval sends keepalives before common idle-stream limits;
+                    # the 10s pong deadline preserves a response margin.
+                    ping_interval=20,
+                    ping_timeout=10,
                     reconnect=0,
                     sslopt=tabdeal_websocket_ssl_options(certifi.where()),
                 )
