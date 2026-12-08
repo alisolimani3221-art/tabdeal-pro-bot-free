@@ -2810,9 +2810,10 @@ class FuturesAnalyzerApp(App):
                     capital=self.capital_usdt, risk_percent=0.5, max_leverage=3,
                     max_trade_loss_usdt=1.0, daily_loss_limit_usdt=3.0,
                 )
-            # Temporary operator-requested safe mode: existing paper positions keep
-            # receiving tick-level stop/target management, but no new position opens.
-            engine.set_entries_paused(True)
+            # This path is entered only after the user manually starts Paper Trading.
+            # Read-only monitoring pauses entries in its own start path; manual paper
+            # start must explicitly unpause entries after restoring a safe engine state.
+            engine.set_entries_paused(False)
             self._persist_paper_engine_state(engine)
         except Exception as exc:
             self._update_engine_health(
