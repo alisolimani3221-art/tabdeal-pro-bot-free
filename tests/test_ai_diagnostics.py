@@ -95,12 +95,14 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["builder_analysis_usable_closed_candles"], 2)
         self.assertEqual(data["builder_ready_blockers"], ["insufficient_contiguous_closed_candles"])
         self.assertTrue(data["builder_fresh_contiguous_required"])
+        self.assertTrue(data["builder_forming_adjacent"])
         from ai_diagnostics import build_engine_health_report_lines
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: CONNECTED", report)
         self.assertIn("معاملات معتبر کارگر فقط داده: 12", report)
         self.assertIn("کندل‌های معتبر برای تحلیل پس از شکاف فقط داده: 2/۲۳", report)
         self.assertIn("مانع آمادگی کندل‌ساز فقط داده: insufficient_contiguous_closed_candles", report)
+        self.assertIn("اتصال کندل در حال تشکیل به تاریخچه فقط داده: True", report)
 
     def test_read_only_mode_reports_reused_paper_stream_as_shared_active(self):
         from ai_diagnostics import build_engine_health_report_lines
