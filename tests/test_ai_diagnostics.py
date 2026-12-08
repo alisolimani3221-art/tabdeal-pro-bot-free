@@ -66,8 +66,15 @@ class AIDiagnosticContextTests(unittest.TestCase):
             "websocket_connected": True,
             "received_messages": 17,
             "valid_market_trades": 12,
-            "closed_candles": 4,
-            "durable_candle_count": 4,
+            "closed_candles": 27,
+            "builder_contiguous_closed_candles": 2,
+            "builder_analysis_usable_closed_candles": 2,
+            "builder_fresh_contiguous_required": True,
+            "builder_discard_next_close": False,
+            "builder_forming_adjacent": True,
+            "builder_ready": False,
+            "builder_ready_blockers": ["insufficient_contiguous_closed_candles"],
+            "durable_candle_count": 27,
             "last_error": "",
         }
         thread = Mock()
@@ -84,10 +91,15 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["state"], "CONNECTED")
         self.assertTrue(data["websocket_connected"])
         self.assertEqual(data["valid_market_trades"], 12)
+        self.assertEqual(data["builder_contiguous_closed_candles"], 2)
+        self.assertEqual(data["builder_analysis_usable_closed_candles"], 2)
+        self.assertTrue(data["builder_fresh_contiguous_required"])
         from ai_diagnostics import build_engine_health_report_lines
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: CONNECTED", report)
         self.assertIn("معاملات معتبر کارگر فقط داده: 12", report)
+        self.assertIn("کندل‌های معتبر برای تحلیل پس از شکاف فقط داده: 2/۲۳", report)
+        self.assertIn("مانع آمادگی کندل‌ساز فقط داده: insufficient_contiguous_closed_candles", report)
 
     def test_read_only_mode_reports_reused_paper_stream_as_shared_active(self):
         from ai_diagnostics import build_engine_health_report_lines
@@ -101,6 +113,13 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "received_messages": 212,
                 "valid_market_trades": 204,
                 "retained_closed_candle_count": 27,
+                "selected_symbol_contiguous_closed_candles": 1,
+                "selected_symbol_usable_closed_candles": 1,
+                "selected_symbol_fresh_contiguous_required": True,
+                "selected_symbol_discard_next_close": False,
+                "selected_symbol_forming_adjacent": True,
+                "selected_symbol_builder_ready": False,
+                "selected_symbol_ready_blockers": ["insufficient_contiguous_closed_candles"],
                 "durable_candle_count": 1917,
                 "last_stream_error": "",
             },
@@ -116,6 +135,9 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["received_messages"], 212)
         self.assertEqual(data["valid_market_trades"], 204)
         self.assertEqual(data["closed_candles"], 27)
+        self.assertEqual(data["builder_analysis_usable_closed_candles"], 1)
+        self.assertEqual(data["builder_contiguous_closed_candles"], 1)
+        self.assertTrue(data["builder_fresh_contiguous_required"])
         self.assertEqual(data["durable_candle_count"], 1917)
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: SHARED_STREAM_ACTIVE", report)
