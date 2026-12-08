@@ -126,6 +126,7 @@ class ReadOnlyMarketDataWorker:
             "builder_reconnect_check_pending": snapshot["reconnect_check_pending"],
             "builder_reconnect_warmup_pending": snapshot["reconnect_warmup_pending"],
             "builder_has_forming_candle": snapshot["has_forming_candle"],
+            "builder_forming_adjacent": snapshot["forming_adjacent"],
             "builder_forming_open_time_ms": current["open_time"] if current else None,
             "latest_closed_open_time_ms": (
                 self.builder.closed[-1][0] if self.builder.closed else None
