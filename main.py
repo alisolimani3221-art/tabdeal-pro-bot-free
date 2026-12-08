@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.88"
+APP_VERSION = "1.89"
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
 # Release candidate: durable candle recovery and paper-only engine validation.
@@ -2243,7 +2243,20 @@ class FuturesAnalyzerApp(App):
             self.update_auto_status("قفل انحصاری اجرای برنامه در حافظه داخلی برقرار است؛ شبیه‌ساز فقط آزمایشی است و سفارش واقعی ارسال نمی‌کند.")
 
     def start_read_only_market_data(self):
-        """Start public candle collection without touching any paper-trading gate."""
+        """Start public candle collection and persist its explicit read-only intent."""
+        symbol = str(getattr(self, "current_symbol", "BTC_USDT")).upper()
+        if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
+            self.update_auto_status("نماد برای پایش داده معتبر نیست.")
+            return
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        intent_warning = ""
+        try:
+            save_market_monitor_intent(intent_path, symbol, mode="read_only")
+        except Exception as exc:
+            intent_warning = (
+                " درخواست بازیابی خودکار ذخیره نشد: "
+                + type(exc).__name__ + "."
+            )
         paper_thread = getattr(self, "auto_trader_thread", None)
         if paper_thread is not None and paper_thread.is_alive():
             # Reuse the already-open public market stream. The paper engine's
@@ -2271,15 +2284,12 @@ class FuturesAnalyzerApp(App):
                 "اتصال تکراری ساخته نشد. ورود معاملات آزمایشی جدید قفل است؛ "
                 "مدیریت حد ضرر و خروج موقعیت باز ادامه دارد. برای بازگشت به "
                 "معامله آزمایشی، دکمه «شروع آزمایش» را بزنید."
+                + intent_warning
             )
             return
         thread = getattr(self, "read_only_market_data_thread", None)
         if thread is not None and thread.is_alive():
-            self.update_auto_status("پایش فقط داده از قبل فعال است؛ هیچ معامله‌ای اجرا نمی‌شود.")
-            return
-        symbol = str(self.current_symbol).upper()
-        if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
-            self.update_auto_status("نماد برای پایش داده معتبر نیست.")
+            self.update_auto_status("پایش فقط داده از قبل فعال است؛ هیچ معامله‌ای اجرا نمی‌شود." + intent_warning)
             return
         archive_path = os.path.join(self.user_data_dir, "closed-candles.sqlite3")
         cache_path = os.path.join(self.user_data_dir, "candle-cache", symbol + ".json")
@@ -2379,16 +2389,21 @@ class FuturesAnalyzerApp(App):
                 "خاموشی صفحه تضمین‌شده نیست: "
                 + str(getattr(self, "_background_service_error", "unknown"))
             )
-        self.update_auto_status(message)
+        self.update_auto_status(message + intent_warning)
 
     def stop_read_only_market_data(self, timeout=3.0):
-        """Stop the independent collector, or safely explain a shared live stream."""
+        """Stop the independent collector and clear only its explicit resume intent."""
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         paper_thread = getattr(self, "auto_trader_thread", None)
         if paper_thread is not None and paper_thread.is_alive() and getattr(
                 self, "read_only_shared_stream_mode", False):
             # The shared socket may be managing an open paper position. Never
             # close it from this button because that could remove tick protection.
             self.read_only_shared_stream_mode = False
+            try:
+                clear_market_monitor_intent(intent_path)
+            except OSError:
+                pass
             self.update_auto_status(
                 "پایش داده از اتصال مشترک استفاده می‌کند و برای حفظ دریافت قیمت و "
                 "حفاظت موقعیت احتمالی، اتصال ادامه دارد. ورودهای جدید همچنان قفل "
@@ -2398,12 +2413,21 @@ class FuturesAnalyzerApp(App):
         worker = getattr(self, "read_only_market_data_worker", None)
         thread = getattr(self, "read_only_market_data_thread", None)
         if worker is None or thread is None:
+            try:
+                clear_market_monitor_intent(intent_path)
+            except OSError:
+                pass
             self.update_auto_status("پایش فقط داده در حال اجرا نیست.")
             return True
         worker.stop()
         if thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=max(0.0, float(timeout)))
         stopped = not thread.is_alive()
+        if stopped:
+            try:
+                clear_market_monitor_intent(intent_path)
+            except OSError:
+                pass
         paper_thread = getattr(self, "auto_trader_thread", None)
         if stopped and (paper_thread is None or not paper_thread.is_alive()):
             self._stop_background_market_service()
@@ -4529,15 +4553,43 @@ class FuturesAnalyzerApp(App):
         Clock.schedule_once(run_check, max(0.1, float(delay)))
 
     def _resume_paper_monitor_if_requested(self):
-        """Restore only a previously user-started paper monitor after safety checks."""
+        """Restore only a previously user-started monitor in its saved safe mode."""
         self._monitor_resume_pending = False
         path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent = load_market_monitor_intent(path)
-        if not intent or intent.get("mode") != "paper":
+        if not intent:
             return False
-        worker = getattr(self, "auto_trader_thread", None)
-        if worker is not None and worker.is_alive():
-            return True
+        mode = intent.get("mode")
+        paper_worker = getattr(self, "auto_trader_thread", None)
+        data_worker = getattr(self, "read_only_market_data_thread", None)
+        paper_alive = paper_worker is not None and paper_worker.is_alive()
+        data_alive = data_worker is not None and data_worker.is_alive()
+        if mode == "read_only":
+            if data_alive:
+                return True
+            if paper_alive:
+                # The paper worker may have survived an Activity recreation
+                # while the persisted intent was changed to read-only. Re-enter
+                # the explicit read-only path so entries are paused on the
+                # existing stream instead of silently accepting the wrong mode.
+                self.current_symbol = intent["symbol"]
+                self.start_read_only_market_data()
+                return bool(
+                    getattr(self, "read_only_shared_stream_mode", False)
+                    or (
+                        getattr(self, "read_only_market_data_thread", None)
+                        is not None
+                        and self.read_only_market_data_thread.is_alive()
+                    )
+                )
+        elif mode == "paper":
+            if paper_alive:
+                return True
+            if data_alive:
+                # Do not launch a second socket. Stop the independent,
+                # read-only collector first; the paper start path rechecks its
+                # own safety gates before it can create a simulated worker.
+                self.stop_read_only_market_data()
         symbol = intent["symbol"]
         if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
             clear_market_monitor_intent(path)
@@ -4549,14 +4601,25 @@ class FuturesAnalyzerApp(App):
                 spinner.text = symbol
             except Exception:
                 pass
-        self.update_auto_status(
-            "درخواست قبلی پایش آزمایشی بازیابی شد؛ کنترل‌های ایمنی و تاریخچه دوباره بررسی می‌شوند."
-        )
-        self.start_auto_paper_trader()
-        return bool(
-            getattr(self, "auto_trader_thread", None) is not None
-            and self.auto_trader_thread.is_alive()
-        )
+        if mode == "read_only":
+            self.update_auto_status(
+                "درخواست قبلی پایش فقط داده بازیابی شد؛ فقط داده عمومی بازار دریافت می‌شود و هیچ سیگنال یا معامله‌ای فعال نمی‌شود."
+            )
+            self.start_read_only_market_data()
+            data_worker = getattr(self, "read_only_market_data_thread", None)
+            return bool(
+                (data_worker is not None and data_worker.is_alive())
+                or getattr(self, "read_only_shared_stream_mode", False)
+            )
+        if mode == "paper":
+            self.update_auto_status(
+                "درخواست قبلی پایش آزمایشی بازیابی شد؛ کنترل‌های ایمنی و تاریخچه دوباره بررسی می‌شوند."
+            )
+            self.start_auto_paper_trader()
+            paper_worker = getattr(self, "auto_trader_thread", None)
+            return bool(paper_worker is not None and paper_worker.is_alive())
+        clear_market_monitor_intent(path)
+        return False
 
     def _schedule_paper_monitor_resume(self, delay=1.0):
         if getattr(self, "_monitor_resume_pending", False):
@@ -4571,17 +4634,25 @@ class FuturesAnalyzerApp(App):
         )
 
     def on_resume(self):
-        # Safe-start diagnostic release: do not launch a fresh monitor merely
-        # because the Activity resumed. Restore only a previously persisted,
-        # explicit paper-monitor intent if Android ended its worker.
-        # Resume order-book polling and restore the user's existing paper monitor
-        # if Android ended its worker while the Activity was backgrounded.
+        # Never start a monitor on a fresh install or without a saved user intent.
+        # If the user previously requested monitoring, restore that exact safe
+        # mode and refresh the public connection check without requiring a tap.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
-        worker = getattr(self, "auto_trader_thread", None)
-        if worker is None or not worker.is_alive():
-            self._schedule_paper_monitor_resume(delay=0.8)
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        intent = load_market_monitor_intent(intent_path)
+        if intent:
+            paper_worker = getattr(self, "auto_trader_thread", None)
+            data_worker = getattr(self, "read_only_market_data_thread", None)
+            if not (
+                (paper_worker is not None and paper_worker.is_alive())
+                or (data_worker is not None and data_worker.is_alive())
+            ):
+                self._schedule_paper_monitor_resume(delay=0.8)
+            schedule_check = getattr(self, "_schedule_automatic_market_check", None)
+            if callable(schedule_check):
+                schedule_check(delay=1.4, force=True)
         return True
 
     def _start_order_book_polling_if_verified(self):
@@ -4671,8 +4742,13 @@ class FuturesAnalyzerApp(App):
         # controls remain available after the home screen is stable.
         self._safe_start_mode = True
         # Do not start a new monitor on a fresh install. Restore only a durable
-        # paper-monitor intent created by an earlier explicit user start.
+        # monitor intent created by an earlier explicit user start.
         self._schedule_paper_monitor_resume(delay=1.5)
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        if load_market_monitor_intent(intent_path):
+            # Re-run the public REST connection check after process recreation;
+            # this is read-only and never grants a signal or trading permission.
+            self._schedule_automatic_market_check(delay=2.2, force=True)
         try:
             if getattr(self, "connection", None) is not None:
                 self.connection.text = fa(

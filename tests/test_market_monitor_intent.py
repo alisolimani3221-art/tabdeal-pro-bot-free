@@ -19,6 +19,18 @@ class MarketMonitorIntentTests(unittest.TestCase):
             self.assertTrue(clear_market_monitor_intent(path))
             self.assertIsNone(load_market_monitor_intent(path))
 
+    def test_read_only_mode_round_trip_and_clear(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "monitor-intent.json")
+            saved = save_market_monitor_intent(path, "ETH_USDT", mode="read_only")
+            self.assertEqual(saved["mode"], "read_only")
+            loaded = load_market_monitor_intent(path)
+            self.assertEqual(loaded, {
+                "schema": 1, "mode": "read_only", "symbol": "ETH_USDT"
+            })
+            self.assertTrue(clear_market_monitor_intent(path))
+            self.assertIsNone(load_market_monitor_intent(path))
+
     def test_rejects_live_mode_and_malformed_symbols(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "monitor-intent.json")
