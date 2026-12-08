@@ -4717,8 +4717,13 @@ class FuturesAnalyzerApp(App):
         # controls remain available after the home screen is stable.
         self._safe_start_mode = True
         # Do not start a new monitor on a fresh install. Restore only a durable
-        # paper-monitor intent created by an earlier explicit user start.
+        # monitor intent created by an earlier explicit user start.
         self._schedule_paper_monitor_resume(delay=1.5)
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        if load_market_monitor_intent(intent_path):
+            # Re-run the public REST connection check after process recreation;
+            # this is read-only and never grants a signal or trading permission.
+            self._schedule_automatic_market_check(delay=2.2, force=True)
         try:
             if getattr(self, "connection", None) is not None:
                 self.connection.text = fa(
