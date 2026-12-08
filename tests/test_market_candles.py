@@ -132,7 +132,9 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(resumed["missing_minutes"], 0)
         self.assertEqual(len(builder.closed), original_count)
         self.assertEqual(builder.status()["history_clear_count"], original_history_clears)
-        self.assertEqual(builder.status()["usable_closed_candles"], 0)
+        # Pre-reconnect closed bars remain visible as historical diagnostics,
+        # but the interrupted minute means they cannot make the active analysis ready.
+        self.assertEqual(builder.status()["usable_closed_candles"], original_count)
         self.assertFalse(builder.is_ready)
 
         # The first resumed bucket is partial and must be discarded at its
@@ -140,6 +142,7 @@ class TradeCandleBuilderTests(unittest.TestCase):
         builder.add_trade(self.trade(forming_minute + 2, second=2))
         self.assertEqual(len(builder.closed), original_count)
         self.assertEqual(builder.status()["history_clear_count"], original_history_clears)
+        self.assertEqual(builder.status()["usable_closed_candles"], 0)
         builder.add_trade(self.trade(forming_minute + 3, second=2))
         self.assertEqual(len(builder.closed), original_count + 1)
         self.assertEqual(builder.status()["usable_closed_candles"], 1)
