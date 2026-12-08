@@ -113,6 +113,38 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
         self.assertEqual(builder.status()["history_clear_count"], 0)
 
+    def test_reconnect_with_interrupted_forming_candle_and_next_minute_is_not_a_gap(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        for minute in range(100, 125):
+            builder.add_trade(self.trade(minute))
+        self.assertTrue(builder.is_ready)
+        original_count = len(builder.closed)
+        forming_minute = builder.current["open_time"] // 60_000
+        original_history_clears = builder.status()["history_clear_count"]
+
+        builder.reset_after_reconnect()
+        # The socket returns in the next minute. The interrupted forming
+        # minute is partial, but no complete minute was missed.
+        resumed = builder.add_trade(self.trade(forming_minute + 1, second=2))
+        self.assertTrue(resumed["accepted"])
+        self.assertFalse(resumed["gap_detected"])
+        self.assertFalse(resumed["risk_gap_detected"])
+        self.assertEqual(resumed["missing_minutes"], 0)
+        self.assertEqual(len(builder.closed), original_count)
+        self.assertEqual(builder.status()["history_clear_count"], original_history_clears)
+        self.assertEqual(builder.status()["usable_closed_candles"], 0)
+        self.assertFalse(builder.is_ready)
+
+        # The first resumed bucket is retained as forming data only, then
+        # discarded on rollover; the next fully observed minute is appended.
+        builder.add_trade(self.trade(forming_minute + 2, second=2))
+        self.assertEqual(len(builder.closed), original_count)
+        self.assertEqual(builder.status()["history_clear_count"], original_history_clears)
+        builder.add_trade(self.trade(forming_minute + 3, second=2))
+        self.assertEqual(len(builder.closed), original_count + 1)
+        self.assertEqual(builder.status()["usable_closed_candles"], 1)
+        self.assertFalse(builder.is_ready)
+
     def test_long_reconnect_gap_retains_history_but_requires_23_fresh_candles(self):
         builder = TradeCandleBuilder("BTC_USDT")
         for minute in range(100, 125):
