@@ -122,8 +122,17 @@ class TradeCandleBuilder:
             # interrupted, not the preceding closed candle. The latter is one
             # minute older whenever a forming candle existed at disconnect and
             # falsely classifies the normal next-minute rollover as a missing bar.
-            reference_bucket = self._resume_bucket
-            missing_minutes = max(
+            # The immediately following minute is a normal reconnect:
+            # the interrupted forming candle is partial, but no complete
+            # minute was missed. For every later resume, count the omitted
+            # interrupted candle as well as any full minutes absent after it,
+            # anchored to the last verified closed candle (the established
+            # diagnostic contract used by gap thresholds and tests).
+            adjacent_resume = bucket == self._resume_bucket + self.interval_ms
+            reference_bucket = (
+                self.closed[-1][0] if self.closed else self._resume_bucket
+            )
+            missing_minutes = 0 if adjacent_resume else max(
                 0, (bucket - reference_bucket) // self.interval_ms - 1
             )
             if missing_minutes > 0:
@@ -375,9 +384,17 @@ class TradeCandleBuilder:
             # rollover, while retaining the verified closed history. Without
             # this flag, the generic startup-partial path clears all closed bars
             # and incorrectly reports a fatal data gap after an ordinary reconnect.
-            self.discard_next_close = False
-            self._restored_partial_bucket = True
-            self._preserve_history_after_partial = True
+            if self.closed:
+                self.discard_next_close = False
+                self._restored_partial_bucket = True
+                self._preserve_history_after_partial = True
+            else:
+                # With no verified closed history there is nothing to preserve.
+                # Treat the resumed forming minute as a normal partial startup
+                # bucket and release the warm-up gate at its rollover.
+                self.discard_next_close = True
+                self._restored_partial_bucket = False
+                self._preserve_history_after_partial = False
         elif self.closed:
             # The previous candle was already finalized before the disconnect.
             # Anchor continuity to that closed candle instead of erasing all
