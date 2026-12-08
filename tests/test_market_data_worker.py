@@ -358,6 +358,7 @@ class ReadOnlyBuilderAdjacencyDiagnosticsTests(unittest.TestCase):
             worker.builder.closed.extend(rows)
             worker.builder._fresh_contiguous_required = True
             worker.builder._fresh_contiguous_start_open_time = rows[0][0]
+            worker.builder.discard_next_close = False
             worker.builder.current = worker.builder._new_candle(
                 rows[-1][0] + 60_000, 101, 1, rows[-1][0] + 60_001
             )
