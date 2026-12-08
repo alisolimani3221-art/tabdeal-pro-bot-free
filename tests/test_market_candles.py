@@ -128,6 +128,8 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(resumed["missing_minutes"], 45)
         self.assertEqual(len(builder.closed), original_count)
         self.assertTrue(builder.status()["fresh_contiguous_required"])
+        self.assertEqual(builder.status()["usable_closed_candles"], 0)
+        self.assertEqual(len(builder.candles_for_analysis()), 1)
         self.assertFalse(builder.is_ready)
         self.assertEqual(
             builder.status()["last_reset_reason"],
@@ -138,8 +140,10 @@ class TradeCandleBuilderTests(unittest.TestCase):
         # verified pre-gap history remains available for diagnostics.
         builder.add_trade(self.trade(170))
         self.assertEqual(len(builder.closed), original_count)
+        self.assertEqual(builder.status()["usable_closed_candles"], 0)
         builder.add_trade(self.trade(171))
         self.assertEqual(len(builder.closed), original_count + 1)
+        self.assertEqual(builder.status()["usable_closed_candles"], 1)
         self.assertFalse(builder.is_ready)
 
         # Indicators see only the new contiguous segment, never pre-gap rows.
