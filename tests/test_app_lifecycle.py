@@ -574,7 +574,9 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("engine.halt_for_data_gap(", source)
         self.assertIn('current_position.get("stop")', source)
         self.assertIn("position market stale; protective gap close failed", source)
-        self.assertIn("شبیه‌ساز متوقف شد", source)
+        self.assertIn("paper_gap_watchdog_should_keep_worker(", source)
+        self.assertIn('worker_phase="data_gap_rebuilding_history"', source)
+        self.assertIn("موتور متوقف ماند.", source)
 
     def test_brief_position_market_silence_does_not_close_position_or_reset_stream(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")

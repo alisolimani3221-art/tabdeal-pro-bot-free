@@ -73,6 +73,21 @@ def paper_halt_requires_worker_stop(*, halted, halt_reason):
     return halt_reason != "DATA_GAP"
 
 
+def paper_gap_watchdog_should_keep_worker(*, persistence_succeeded, halted,
+                                         halt_reason, has_position):
+    """Keep collecting after a watchdog DATA_GAP flatten; fail closed otherwise."""
+    if (type(persistence_succeeded) is not bool
+            or type(halted) is not bool or type(has_position) is not bool):
+        return False
+    return bool(
+        persistence_succeeded and halted and halt_reason == "DATA_GAP"
+        and not has_position
+        and not paper_halt_requires_worker_stop(
+            halted=halted, halt_reason=halt_reason
+        )
+    )
+
+
 def paper_halt_should_preserve_existing_lock(*, halted, halt_reason, has_position):
     """Preserve durable operator/risk halts instead of relabeling them as exceptions."""
     if type(halted) is not bool or type(has_position) is not bool:

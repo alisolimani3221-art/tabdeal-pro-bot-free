@@ -8,6 +8,7 @@ from paper_gap_policy import (
     reconnect_age_requires_flatten,
     paper_halt_requires_worker_stop,
     paper_halt_should_preserve_existing_lock,
+    paper_gap_watchdog_should_keep_worker,
 )
 
 
@@ -125,6 +126,34 @@ class PaperGapPolicyTests(unittest.TestCase):
             halted=False, halt_reason=None
         ))
 
+
+
+    def test_stale_position_watchdog_keeps_worker_after_persisted_data_gap_flatten(self):
+        self.assertTrue(paper_gap_watchdog_should_keep_worker(
+            persistence_succeeded=True, halted=True,
+            halt_reason="DATA_GAP", has_position=False,
+        ))
+
+    def test_stale_position_watchdog_stops_for_terminal_locks_or_failed_persistence(self):
+        cases = (
+            (False, True, "DATA_GAP", False),
+            (True, True, "EMERGENCY_STOP", False),
+            (True, True, "DAILY_MAX_LOSS", False),
+            (True, True, "DATA_GAP", True),
+            (True, False, None, False),
+        )
+        for persistence, halted, reason, has_position in cases:
+            with self.subTest(persistence=persistence, reason=reason):
+                self.assertFalse(paper_gap_watchdog_should_keep_worker(
+                    persistence_succeeded=persistence, halted=halted,
+                    halt_reason=reason, has_position=has_position,
+                ))
+
+    def test_malformed_watchdog_state_fails_closed(self):
+        self.assertFalse(paper_gap_watchdog_should_keep_worker(
+            persistence_succeeded=1, halted=True,
+            halt_reason="DATA_GAP", has_position=False,
+        ))
 
 
     def test_existing_terminal_risk_locks_are_not_relabelled_as_emergency_errors(self):

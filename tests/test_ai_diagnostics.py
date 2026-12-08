@@ -9,7 +9,7 @@ from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.90")
+        self.assertEqual(APP_VERSION, "1.93")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -66,8 +66,15 @@ class AIDiagnosticContextTests(unittest.TestCase):
             "websocket_connected": True,
             "received_messages": 17,
             "valid_market_trades": 12,
-            "closed_candles": 4,
-            "durable_candle_count": 4,
+            "closed_candles": 27,
+            "builder_contiguous_closed_candles": 2,
+            "builder_analysis_usable_closed_candles": 2,
+            "builder_fresh_contiguous_required": True,
+            "builder_discard_next_close": False,
+            "builder_forming_adjacent": True,
+            "builder_ready": False,
+            "builder_ready_blockers": ["insufficient_contiguous_closed_candles"],
+            "durable_candle_count": 27,
             "last_error": "",
         }
         thread = Mock()
@@ -84,10 +91,18 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["state"], "CONNECTED")
         self.assertTrue(data["websocket_connected"])
         self.assertEqual(data["valid_market_trades"], 12)
+        self.assertEqual(data["builder_contiguous_closed_candles"], 2)
+        self.assertEqual(data["builder_analysis_usable_closed_candles"], 2)
+        self.assertEqual(data["builder_ready_blockers"], ["insufficient_contiguous_closed_candles"])
+        self.assertTrue(data["builder_fresh_contiguous_required"])
+        self.assertTrue(data["builder_forming_adjacent"])
         from ai_diagnostics import build_engine_health_report_lines
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: CONNECTED", report)
         self.assertIn("معاملات معتبر کارگر فقط داده: 12", report)
+        self.assertIn("کندل‌های معتبر برای تحلیل پس از شکاف فقط داده: 2/۲۳", report)
+        self.assertIn("مانع آمادگی کندل‌ساز فقط داده: insufficient_contiguous_closed_candles", report)
+        self.assertIn("اتصال کندل در حال تشکیل به تاریخچه فقط داده: True", report)
 
     def test_read_only_mode_reports_reused_paper_stream_as_shared_active(self):
         from ai_diagnostics import build_engine_health_report_lines
@@ -95,12 +110,26 @@ class AIDiagnosticContextTests(unittest.TestCase):
         paper_thread.is_alive.return_value = True
         app = SimpleNamespace(
             auto_trader_thread=paper_thread,
+            current_symbol="BTC_USDT",
             auto_health={
                 "websocket_connected": True,
                 "worker_phase": "collecting_selected_symbol_candles",
                 "received_messages": 212,
                 "valid_market_trades": 204,
                 "retained_closed_candle_count": 27,
+                "per_symbol_health": {
+                    "BTC_USDT": {
+                        "builder": {
+                            "contiguous_closed_candles": 1,
+                            "usable_closed_candles": 1,
+                            "fresh_contiguous_required": True,
+                            "discard_next_close": False,
+                            "forming_adjacent": True,
+                            "ready": False,
+                            "ready_blockers": ["insufficient_contiguous_closed_candles"],
+                        }
+                    }
+                },
                 "durable_candle_count": 1917,
                 "last_stream_error": "",
             },
@@ -116,6 +145,9 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["received_messages"], 212)
         self.assertEqual(data["valid_market_trades"], 204)
         self.assertEqual(data["closed_candles"], 27)
+        self.assertEqual(data["builder_analysis_usable_closed_candles"], 1)
+        self.assertEqual(data["builder_contiguous_closed_candles"], 1)
+        self.assertTrue(data["builder_fresh_contiguous_required"])
         self.assertEqual(data["durable_candle_count"], 1917)
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: SHARED_STREAM_ACTIVE", report)

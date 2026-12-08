@@ -345,3 +345,46 @@ class ReadOnlyCandleReadinessDiagnosticsTests(unittest.TestCase):
                 "first_partial_candle_pending",
                 snapshot["builder_ready_blockers"],
             )
+
+
+class ReadOnlyBuilderAdjacencyDiagnosticsTests(unittest.TestCase):
+    def test_forming_adjacency_is_published_from_the_same_builder_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            rows = [[minute * 60_000, 100, 102, 99, 101, 4]
+                    for minute in range(100, 123)]
+            worker.builder.closed.extend(rows)
+            worker.builder._fresh_contiguous_required = True
+            worker.builder._fresh_contiguous_start_open_time = rows[0][0]
+            worker.builder.discard_next_close = False
+            worker.builder.current = worker.builder._new_candle(
+                rows[-1][0] + 60_000, 101, 1, rows[-1][0] + 60_001
+            )
+
+            snapshot = worker._publish_builder_diagnostics("adjacency_test")
+
+            self.assertTrue(snapshot["builder_ready"])
+            self.assertTrue(snapshot["builder_forming_adjacent"])
+            self.assertEqual(snapshot["builder_ready_blockers"], [])
+
+    def test_non_adjacent_forming_candle_is_reported_as_blocked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            rows = [[minute * 60_000, 100, 102, 99, 101, 4]
+                    for minute in range(100, 123)]
+            worker.builder.closed.extend(rows)
+            worker.builder._fresh_contiguous_required = True
+            worker.builder._fresh_contiguous_start_open_time = rows[0][0]
+            worker.builder.current = worker.builder._new_candle(
+                rows[-1][0] + 120_000, 101, 1, rows[-1][0] + 120_001
+            )
+
+            snapshot = worker._publish_builder_diagnostics("adjacency_gap_test")
+
+            self.assertFalse(snapshot["builder_ready"])
+            self.assertFalse(snapshot["builder_forming_adjacent"])
+            self.assertIn("forming_candle_not_adjacent", snapshot["builder_ready_blockers"])

@@ -51,6 +51,7 @@ class TradeCandleBuilder:
         self._restored_partial_bucket = False
         self._preserve_history_after_partial = False
         self._fresh_contiguous_required = False
+        self._fresh_contiguous_start_open_time = None
 
     @staticmethod
     def _positive(value, name):
@@ -117,14 +118,30 @@ class TradeCandleBuilder:
             # bucket is partial and is dropped; entry analysis remains blocked
             # until 23 fully observed contiguous post-reconnect candles exist.
             # At most two missing minute bars are tolerated; larger gaps fail closed.
-            reference_bucket = self.closed[-1][0] if self.closed else self._resume_bucket
-            missing_minutes = max(
+            # Compare the resumed event with the bucket that was actually
+            # interrupted, not the preceding closed candle. The latter is one
+            # minute older whenever a forming candle existed at disconnect and
+            # falsely classifies the normal next-minute rollover as a missing bar.
+            # The immediately following minute is a normal reconnect:
+            # the interrupted forming candle is partial, but no complete
+            # minute was missed. For every later resume, count the omitted
+            # interrupted candle as well as any full minutes absent after it,
+            # anchored to the last verified closed candle (the established
+            # diagnostic contract used by gap thresholds and tests).
+            adjacent_resume = bucket == self._resume_bucket + self.interval_ms
+            reference_bucket = (
+                self.closed[-1][0] if self.closed else self._resume_bucket
+            )
+            missing_minutes = 0 if adjacent_resume else max(
                 0, (bucket - reference_bucket) // self.interval_ms - 1
             )
             if missing_minutes > 0:
                 gap_detected = True
                 risk_gap_detected = True
                 self.last_gap_missing_minutes = missing_minutes
+                # The resumed bucket is partial; the next minute is the first
+                # eligible fully observed candle after this confirmed gap.
+                self._fresh_contiguous_start_open_time = bucket + self.interval_ms
                 self.gaps += 1
                 if missing_minutes <= MAX_RETAINED_RECONNECT_MISSING_MINUTES and self.closed:
                     self.last_reset_reason = "short_reconnect_gap_retained"
@@ -180,6 +197,8 @@ class TradeCandleBuilder:
                         self.closed.clear()
                         self.history_clear_count += 1
                         self.gaps += 1
+                        self._fresh_contiguous_start_open_time = None
+                        self._fresh_contiguous_required = False
                         self.last_history_clear_reason = "timestamp_gap_after_finalization"
                         self.last_gap_missing_minutes = max(0, (bucket - last_closed_bucket) // self.interval_ms - 1)
                         self.last_reset_reason = "timestamp_gap_after_finalization"
@@ -219,6 +238,9 @@ class TradeCandleBuilder:
                     # complete epoch-aligned buckets.
                     self._preserve_history_after_partial = False
                     self._fresh_contiguous_required = True
+                    # First fully observed candle after the omitted reconnect bucket.
+                    # Pre-gap rows remain archived but never count toward warm-up.
+                    self._fresh_contiguous_start_open_time = bucket
                     self.last_reset_reason = "reconnect_partial_bucket_discarded_history_retained"
                     # Keep the recovery gate closed until 23 contiguous full
                     # post-reconnect buckets have closed and been appended.
@@ -264,6 +286,8 @@ class TradeCandleBuilder:
                 # Do not let indicators bridge an unknown interval.
                 self.closed.clear()
                 self.history_clear_count += 1
+                self._fresh_contiguous_start_open_time = None
+                self._fresh_contiguous_required = False
                 self.last_history_clear_reason = "timestamp_gap"
                 self.last_gap_missing_minutes = max(0, (bucket - previous_bucket) // self.interval_ms - 1)
                 self.last_reset_reason = "timestamp_gap"
@@ -341,6 +365,7 @@ class TradeCandleBuilder:
         self._resume_last_timestamp_ms = self._resume_bucket + self.interval_ms - 1
         self._reconnect_warmup_pending = False
         self._fresh_contiguous_required = False
+        self._fresh_contiguous_start_open_time = None
         return len(self.closed)
 
     def reset_after_reconnect(self):
@@ -352,10 +377,24 @@ class TradeCandleBuilder:
             # provisionally and verify the first resumed trade against its bucket.
             self._resume_bucket = self.current["open_time"]
             self._resume_last_timestamp_ms = self.last_timestamp_ms
+            self._fresh_contiguous_start_open_time = self._resume_bucket + self.interval_ms
             self._reconnect_warmup_pending = True
-            self.discard_next_close = True
-            self._restored_partial_bucket = False
-            self._preserve_history_after_partial = True
+            # The in-progress candle was interrupted by the socket close. Mark
+            # it as the one partial bucket to discard on the first resumed
+            # rollover, while retaining the verified closed history. Without
+            # this flag, the generic startup-partial path clears all closed bars
+            # and incorrectly reports a fatal data gap after an ordinary reconnect.
+            if self.closed:
+                self.discard_next_close = False
+                self._restored_partial_bucket = True
+                self._preserve_history_after_partial = True
+            else:
+                # With no verified closed history there is nothing to preserve.
+                # Treat the resumed forming minute as a normal partial startup
+                # bucket and release the warm-up gate at its rollover.
+                self.discard_next_close = True
+                self._restored_partial_bucket = False
+                self._preserve_history_after_partial = False
         elif self.closed:
             # The previous candle was already finalized before the disconnect.
             # Anchor continuity to that closed candle instead of erasing all
@@ -364,6 +403,8 @@ class TradeCandleBuilder:
             # never promoted to a full candle; history is cleared at its close.
             self._resume_bucket = self.closed[-1][0]
             self._resume_last_timestamp_ms = self._resume_bucket + self.interval_ms - 1
+            # The first resumed bucket is partial; warm-up starts one minute later.
+            self._fresh_contiguous_start_open_time = self._resume_bucket + 2 * self.interval_ms
             self._reconnect_warmup_pending = True
             self.discard_next_close = False
             self._restored_partial_bucket = True
@@ -376,6 +417,7 @@ class TradeCandleBuilder:
             self.discard_next_close = True
             self._restored_partial_bucket = False
             self._preserve_history_after_partial = False
+            self._fresh_contiguous_start_open_time = None
             self.last_reset_reason = "reconnect_without_closed_history"
         self.current = None
         self.last_timestamp_ms = None
@@ -398,6 +440,7 @@ class TradeCandleBuilder:
         self._restored_partial_bucket = False
         self._preserve_history_after_partial = False
         self._fresh_contiguous_required = False
+        self._fresh_contiguous_start_open_time = None
 
     @staticmethod
     def _new_candle(bucket, price, quantity, timestamp):
@@ -443,8 +486,15 @@ class TradeCandleBuilder:
         rows = list(self.closed)
         if not rows:
             return 0
+        fresh_start = self._fresh_contiguous_start_open_time
+        # A long reconnect gap leaves pre-gap rows in the durable archive and
+        # in diagnostic history. They must not count as fresh warm-up.
+        if fresh_start is not None and rows[-1][0] < fresh_start:
+            return 0
         count = 1
         for index in range(len(rows) - 1, 0, -1):
+            if fresh_start is not None and rows[index - 1][0] < fresh_start:
+                break
             if rows[index][0] - rows[index - 1][0] != self.interval_ms:
                 break
             count += 1
@@ -522,4 +572,5 @@ class TradeCandleBuilder:
                 "history_clear_count": self.history_clear_count,
                 "last_history_clear_reason": self.last_history_clear_reason,
                 "last_gap_missing_minutes": self.last_gap_missing_minutes,
+                "fresh_contiguous_start_open_time_ms": self._fresh_contiguous_start_open_time,
                 "last_reset_reason": self.last_reset_reason}

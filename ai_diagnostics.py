@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.90"
+APP_VERSION = "1.93"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -177,11 +177,24 @@ def _engine_health(app, worker_alive):
                 "1m: {}/23 (contiguous closed candles)"
             ).format(min(one_minute_count, 23))
         result["selected_symbol_builder_ready"] = builder_status.get("ready") is True
+        result["selected_symbol_usable_closed_candles"] = builder_status.get(
+            "usable_closed_candles", one_minute_count
+        )
+        result["selected_symbol_fresh_contiguous_required"] = (
+            builder_status.get("fresh_contiguous_required") is True
+        )
+        result["selected_symbol_discard_next_close"] = (
+            builder_status.get("discard_next_close") is True
+        )
+        result["selected_symbol_forming_adjacent"] = (
+            builder_status.get("forming_adjacent") is True
+        )
         selected_blockers = builder_status.get("ready_blockers")
         if isinstance(selected_blockers, list):
             result["selected_symbol_builder_blockers"] = (
                 ",".join(str(item) for item in selected_blockers) or "none"
             )
+            result["selected_symbol_ready_blockers"] = selected_blockers[:8]
         # Override the broad worker counter with the selected symbol's actual
         # builder gate so the headline cannot claim readiness prematurely.
         result["builder_ready"] = builder_status.get("ready") is True
@@ -293,6 +306,13 @@ def _read_only_market_data_health(app):
             "connection_attempts": engine_health.get("retry_attempt", 0),
             "successful_connections": engine_health.get("reconnect_count", 0) + 1,
             "builder_gaps": 0,
+            "builder_contiguous_closed_candles": engine_health.get("selected_symbol_contiguous_closed_candles", 0),
+            "builder_analysis_usable_closed_candles": engine_health.get("selected_symbol_usable_closed_candles", 0),
+            "builder_fresh_contiguous_required": engine_health.get("selected_symbol_fresh_contiguous_required", False),
+            "builder_discard_next_close": engine_health.get("selected_symbol_discard_next_close", False),
+            "builder_forming_adjacent": engine_health.get("selected_symbol_forming_adjacent", False),
+            "builder_ready": engine_health.get("selected_symbol_builder_ready", False),
+            "builder_ready_blockers": engine_health.get("selected_symbol_ready_blockers", []),
             "builder_reconnect_count": engine_health.get("reconnect_count", 0),
             "builder_history_clear_count": engine_health.get("reconnect_history_clear_count", 0),
             "builder_last_history_clear_reason": engine_health.get("reconnect_last_history_clear_reason", ""),
@@ -323,6 +343,12 @@ def _read_only_market_data_health(app):
             "last_connected_at_ms": None, "last_reconnect_delay_seconds": None,
             "connection_attempts": 0, "successful_connections": 0,
             "builder_gaps": 0, "builder_reconnect_count": 0,
+            "builder_contiguous_closed_candles": 0,
+            "builder_analysis_usable_closed_candles": 0,
+            "builder_fresh_contiguous_required": False,
+            "builder_discard_next_close": False,
+            "builder_forming_adjacent": False,
+            "builder_ready": False, "builder_ready_blockers": [],
             "builder_history_clear_count": 0,
             "builder_last_history_clear_reason": "",
             "builder_last_gap_missing_minutes": None,
@@ -371,6 +397,9 @@ def _read_only_market_data_health(app):
     }
     for key in (
         "builder_gaps", "builder_reconnect_count",
+        "builder_contiguous_closed_candles", "builder_analysis_usable_closed_candles",
+        "builder_fresh_contiguous_required", "builder_discard_next_close",
+        "builder_forming_adjacent", "builder_ready", "builder_ready_blockers",
         "builder_history_clear_count", "builder_last_history_clear_reason",
         "builder_last_gap_missing_minutes", "builder_partial_buckets_discarded",
         "builder_last_reset_reason", "builder_reconnect_check_pending",
@@ -380,14 +409,26 @@ def _read_only_market_data_health(app):
     ):
         result[key] = snapshot.get(
             key, "" if "reason" in key else
-            None if key == "builder_last_gap_missing_minutes" else 0
+            None if key == "builder_last_gap_missing_minutes" else
+            [] if key == "builder_ready_blockers" else
+            False if key in ("builder_fresh_contiguous_required", "builder_discard_next_close",
+                             "builder_forming_adjacent", "builder_ready") else 0
         )
     for key in ("received_messages", "valid_market_trades",
                 "closed_candles", "durable_candle_count",
                 "builder_gaps", "builder_reconnect_count",
+                "builder_contiguous_closed_candles", "builder_analysis_usable_closed_candles",
                 "builder_history_clear_count", "builder_partial_buckets_discarded"):
         value = result[key]
         result[key] = value if type(value) is int and value >= 0 else 0
+    blockers = result.get("builder_ready_blockers", [])
+    result["builder_ready_blockers"] = (
+        [_safe_status(item, 64) for item in blockers[:8]]
+        if isinstance(blockers, (list, tuple)) else []
+    )
+    for key in ("builder_fresh_contiguous_required", "builder_discard_next_close",
+                "builder_forming_adjacent", "builder_ready"):
+        result[key] = result.get(key) if type(result.get(key)) is bool else False
     return result
 
 
@@ -568,6 +609,17 @@ def build_engine_health_report_lines(app):
         "پیام‌های دریافتی کارگر فقط داده: " + str(data["received_messages"]),
         "معاملات معتبر کارگر فقط داده: " + str(data["valid_market_trades"]),
         "کندل‌های بسته کارگر فقط داده: " + str(data["closed_candles"]),
+        "کندل‌های پیوسته کارگر فقط داده: " + str(data["builder_contiguous_closed_candles"]),
+        "کندل‌های معتبر برای تحلیل پس از شکاف فقط داده: {}/۲۳".format(
+            data["builder_analysis_usable_closed_candles"]
+        ),
+        "نیاز به تاریخچه تازه پس از شکاف فقط داده: " + str(data["builder_fresh_contiguous_required"]),
+        "آمادگی کندل‌ساز فقط داده: " + str(data["builder_ready"]),
+        "مانع آمادگی کندل‌ساز فقط داده: " + (
+            ",".join(data["builder_ready_blockers"])
+            if data["builder_ready_blockers"] else "ثبت نشده"
+        ),
+        "اتصال کندل در حال تشکیل به تاریخچه فقط داده: " + str(data["builder_forming_adjacent"]),
         "کندل‌های ذخیره‌شده کارگر فقط داده: " + str(data["durable_candle_count"]),
         "شکاف‌های کندل‌ساز کارگر: " + str(data["builder_gaps"]),
         "اتصال مجدد کارگر: " + str(data["builder_reconnect_count"]),
