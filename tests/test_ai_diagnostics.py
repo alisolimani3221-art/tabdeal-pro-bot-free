@@ -9,7 +9,7 @@ from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.90")
+        self.assertEqual(APP_VERSION, "1.91")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -93,6 +93,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["valid_market_trades"], 12)
         self.assertEqual(data["builder_contiguous_closed_candles"], 2)
         self.assertEqual(data["builder_analysis_usable_closed_candles"], 2)
+        self.assertEqual(data["builder_ready_blockers"], ["insufficient_contiguous_closed_candles"])
         self.assertTrue(data["builder_fresh_contiguous_required"])
         from ai_diagnostics import build_engine_health_report_lines
         report = "\\n".join(build_engine_health_report_lines(app))
