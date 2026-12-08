@@ -172,7 +172,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
     def test_read_only_health_callback_reads_durable_count_from_snapshot(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         start = source.index("        def report_health(snapshot):")
-        end = source.index("\\n        worker = ReadOnlyMarketDataWorker", start)
+        end = source.index("\n        worker = ReadOnlyMarketDataWorker", start)
         callback = source[start:end]
 
         # The callback runs immediately when restored candle history is published.
