@@ -116,9 +116,10 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("_start_background_market_service()", pause)
         self.assertNotIn("_stop_auto_worker(", pause)
         self.assertNotIn("_stop_background_market_service()", resume)
-        self.assertIn("Safe-start diagnostic release", resume)
+        self.assertIn("saved user intent", resume)
+        self.assertIn("load_market_monitor_intent", resume)
+        self.assertIn("_schedule_automatic_market_check", resume)
         self.assertNotIn("start_auto_paper_trader()", resume)
-        self.assertNotIn("_schedule_automatic_market_check", resume)
         self.assertIn("_start_background_market_service()", source[source.index("    def start_auto_paper_trader"):pause_start])
 
     def test_closing_ui_keeps_active_market_worker_and_foreground_service(self):
