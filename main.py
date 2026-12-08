@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.92"
+APP_VERSION = "1.93"
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
@@ -2329,6 +2329,7 @@ class FuturesAnalyzerApp(App):
             ) or "بدون مانع ثبت‌شده"
             restored = snapshot.get("startup_restored_closed_candles")
             restored_label = "--" if restored is None else str(restored)
+            durable = snapshot.get("durable_candle_count", 0)
             session_started = snapshot.get("worker_started_at_ms", 0)
             reconnects = snapshot.get("builder_reconnect_count", 0)
             gaps = snapshot.get("builder_gaps", 0)
