@@ -4562,9 +4562,34 @@ class FuturesAnalyzerApp(App):
         mode = intent.get("mode")
         paper_worker = getattr(self, "auto_trader_thread", None)
         data_worker = getattr(self, "read_only_market_data_thread", None)
-        if ((paper_worker is not None and paper_worker.is_alive())
-                or (data_worker is not None and data_worker.is_alive())):
-            return True
+        paper_alive = paper_worker is not None and paper_worker.is_alive()
+        data_alive = data_worker is not None and data_worker.is_alive()
+        if mode == "read_only":
+            if data_alive:
+                return True
+            if paper_alive:
+                # The paper worker may have survived an Activity recreation
+                # while the persisted intent was changed to read-only. Re-enter
+                # the explicit read-only path so entries are paused on the
+                # existing stream instead of silently accepting the wrong mode.
+                self.current_symbol = intent["symbol"]
+                self.start_read_only_market_data()
+                return bool(
+                    getattr(self, "read_only_shared_stream_mode", False)
+                    or (
+                        getattr(self, "read_only_market_data_thread", None)
+                        is not None
+                        and self.read_only_market_data_thread.is_alive()
+                    )
+                )
+        elif mode == "paper":
+            if paper_alive:
+                return True
+            if data_alive:
+                # Do not launch a second socket. Stop the independent,
+                # read-only collector first; the paper start path rechecks its
+                # own safety gates before it can create a simulated worker.
+                self.stop_read_only_market_data()
         symbol = intent["symbol"]
         if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
             clear_market_monitor_intent(path)
