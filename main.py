@@ -2244,7 +2244,7 @@ class FuturesAnalyzerApp(App):
 
     def start_read_only_market_data(self):
         """Start public candle collection and persist its explicit read-only intent."""
-        symbol = str(self.current_symbol).upper()
+        symbol = str(getattr(self, "current_symbol", "BTC_USDT")).upper()
         if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
             self.update_auto_status("نماد برای پایش داده معتبر نیست.")
             return
@@ -4625,7 +4625,9 @@ class FuturesAnalyzerApp(App):
                 or (data_worker is not None and data_worker.is_alive())
             ):
                 self._schedule_paper_monitor_resume(delay=0.8)
-            self._schedule_automatic_market_check(delay=1.4, force=True)
+            schedule_check = getattr(self, "_schedule_automatic_market_check", None)
+            if callable(schedule_check):
+                schedule_check(delay=1.4, force=True)
         return True
 
     def _start_order_book_polling_if_verified(self):
