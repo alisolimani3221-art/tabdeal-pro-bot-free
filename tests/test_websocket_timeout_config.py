@@ -45,6 +45,17 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertIn("sslopt", kwargs)
         self.assertIn("tabdeal_websocket_ssl_options", ast.unparse(kwargs["sslopt"]))
 
+    def test_market_data_silence_does_not_close_a_transport_healthy_socket(self):
+        main_source = Path("main.py").read_text(encoding="utf-8")
+        worker_source = Path("market_data_worker.py").read_text(encoding="utf-8")
+        self.assertNotIn("monitor_stream_silence", main_source)
+        self.assertNotIn("TradeStreamWatchdog", main_source)
+        self.assertNotIn("watchdog.is_stale()", worker_source)
+        self.assertIn("ping_interval=40", main_source)
+        self.assertIn("ping_timeout=30", main_source)
+        self.assertIn("ping_interval=40", worker_source)
+        self.assertIn("ping_timeout=30", worker_source)
+
 
 if __name__ == "__main__":
     unittest.main()
