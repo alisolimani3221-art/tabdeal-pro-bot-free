@@ -135,14 +135,16 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(builder.status()["usable_closed_candles"], 0)
         self.assertFalse(builder.is_ready)
 
-        # The first resumed bucket is retained as forming data only, then
-        # discarded on rollover; the next fully observed minute is appended.
+        # The interrupted pre-reconnect candle is discarded. The first
+        # bucket opened after the resumed connection is then observed through
+        # its rollover and may join the fresh contiguous tail.
         builder.add_trade(self.trade(forming_minute + 2, second=2))
-        self.assertEqual(len(builder.closed), original_count)
-        self.assertEqual(builder.status()["history_clear_count"], original_history_clears)
-        builder.add_trade(self.trade(forming_minute + 3, second=2))
         self.assertEqual(len(builder.closed), original_count + 1)
+        self.assertEqual(builder.status()["history_clear_count"], original_history_clears)
         self.assertEqual(builder.status()["usable_closed_candles"], 1)
+        builder.add_trade(self.trade(forming_minute + 3, second=2))
+        self.assertEqual(len(builder.closed), original_count + 2)
+        self.assertEqual(builder.status()["usable_closed_candles"], 2)
         self.assertFalse(builder.is_ready)
 
     def test_long_reconnect_gap_retains_history_but_requires_23_fresh_candles(self):
