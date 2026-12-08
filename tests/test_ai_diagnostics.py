@@ -108,19 +108,26 @@ class AIDiagnosticContextTests(unittest.TestCase):
         paper_thread.is_alive.return_value = True
         app = SimpleNamespace(
             auto_trader_thread=paper_thread,
+            current_symbol="BTC_USDT",
             auto_health={
                 "websocket_connected": True,
                 "worker_phase": "collecting_selected_symbol_candles",
                 "received_messages": 212,
                 "valid_market_trades": 204,
                 "retained_closed_candle_count": 27,
-                "selected_symbol_contiguous_closed_candles": 1,
-                "selected_symbol_usable_closed_candles": 1,
-                "selected_symbol_fresh_contiguous_required": True,
-                "selected_symbol_discard_next_close": False,
-                "selected_symbol_forming_adjacent": True,
-                "selected_symbol_builder_ready": False,
-                "selected_symbol_ready_blockers": ["insufficient_contiguous_closed_candles"],
+                "per_symbol_health": {
+                    "BTC_USDT": {
+                        "builder": {
+                            "contiguous_closed_candles": 1,
+                            "usable_closed_candles": 1,
+                            "fresh_contiguous_required": True,
+                            "discard_next_close": False,
+                            "forming_adjacent": True,
+                            "ready": False,
+                            "ready_blockers": ["insufficient_contiguous_closed_candles"],
+                        }
+                    }
+                },
                 "durable_candle_count": 1917,
                 "last_stream_error": "",
             },
