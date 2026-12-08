@@ -4609,17 +4609,23 @@ class FuturesAnalyzerApp(App):
         )
 
     def on_resume(self):
-        # Safe-start diagnostic release: do not launch a fresh monitor merely
-        # because the Activity resumed. Restore only a previously persisted,
-        # explicit paper-monitor intent if Android ended its worker.
-        # Resume order-book polling and restore the user's existing paper monitor
-        # if Android ended its worker while the Activity was backgrounded.
+        # Never start a monitor on a fresh install or without a saved user intent.
+        # If the user previously requested monitoring, restore that exact safe
+        # mode and refresh the public connection check without requiring a tap.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
-        worker = getattr(self, "auto_trader_thread", None)
-        if worker is None or not worker.is_alive():
-            self._schedule_paper_monitor_resume(delay=0.8)
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        intent = load_market_monitor_intent(intent_path)
+        if intent:
+            paper_worker = getattr(self, "auto_trader_thread", None)
+            data_worker = getattr(self, "read_only_market_data_thread", None)
+            if not (
+                (paper_worker is not None and paper_worker.is_alive())
+                or (data_worker is not None and data_worker.is_alive())
+            ):
+                self._schedule_paper_monitor_resume(delay=0.8)
+            self._schedule_automatic_market_check(delay=1.4, force=True)
         return True
 
     def _start_order_book_polling_if_verified(self):
