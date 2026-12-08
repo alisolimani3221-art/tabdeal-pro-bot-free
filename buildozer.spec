@@ -20,7 +20,7 @@ android.permissions = INTERNET, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_U
 android.api = 35
 android.minapi = 24
 android.archs = arm64-v8a
-android.numeric_version = 193
+android.numeric_version = 194
 android.allow_backup = False
 android.release_artifact = apk
 
