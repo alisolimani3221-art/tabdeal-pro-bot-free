@@ -285,7 +285,11 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
         app = LifecycleHarness(self.temp.name)
-        app.start_read_only_market_data = Mock()
+        data_thread = Mock()
+        data_thread.is_alive.return_value = True
+        app.start_read_only_market_data = Mock(
+            side_effect=lambda: setattr(app, "read_only_market_data_thread", data_thread)
+        )
         app.start_auto_paper_trader = Mock()
 
         restored = app._resume_paper_monitor_if_requested()
