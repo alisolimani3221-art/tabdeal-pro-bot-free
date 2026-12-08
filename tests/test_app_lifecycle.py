@@ -262,42 +262,54 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("self.auto_multi_symbol_coordinator = None", start_method)
 
 
-    def test_resume_restores_only_previously_requested_paper_monitor(self):
+    def test_resume_never_autostarts_either_previously_requested_monitor(self):
         clock = Mock()
-        path = os.path.join(self.temp.name, "market-monitor-intent.json")
-        save_market_monitor_intent(path, "ETH_USDT")
-        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
-            app = LifecycleHarness(self.temp.name)
-            app.start_auto_paper_trader = Mock()
-            app._schedule_automatic_market_check = Mock()
-            app.on_resume()
-            app._schedule_automatic_market_check.assert_called_once_with(
-                delay=1.4, force=True
-            )
-            clock.schedule_once.assert_called_once()
-            callback, delay = clock.schedule_once.call_args.args
-            self.assertEqual(delay, 0.8)
-            callback(0)
-        app.start_auto_paper_trader.assert_called_once_with()
-        self.assertEqual(app.current_symbol, "ETH_USDT")
-
-    def test_resume_restores_only_previously_requested_read_only_monitor(self):
-        path = os.path.join(self.temp.name, "market-monitor-intent.json")
-        save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
         app = LifecycleHarness(self.temp.name)
-        data_thread = Mock()
-        data_thread.is_alive.return_value = True
-        app.start_read_only_market_data = Mock(
-            side_effect=lambda: setattr(app, "read_only_market_data_thread", data_thread)
-        )
         app.start_auto_paper_trader = Mock()
+        app.start_read_only_market_data = Mock()
+        app._start_order_book_polling_if_verified = Mock()
+        app._schedule_automatic_market_check = Mock()
 
-        restored = app._resume_paper_monitor_if_requested()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            for mode, symbol in (("paper", "ETH_USDT"), ("read_only", "BTC_USDT")):
+                with self.subTest(mode=mode):
+                    save_market_monitor_intent(
+                        os.path.join(self.temp.name, "market-monitor-intent.json"),
+                        symbol, mode=mode,
+                    )
+                    app.on_resume()
+                    self.assertFalse(app._resume_paper_monitor_if_requested())
+                    self.assertFalse(app._schedule_paper_monitor_resume(delay=0.8))
 
-        self.assertTrue(restored)
-        self.assertEqual(app.current_symbol, "BTC_USDT")
-        app.start_read_only_market_data.assert_called_once_with()
         app.start_auto_paper_trader.assert_not_called()
+        app.start_read_only_market_data.assert_not_called()
+        app._schedule_automatic_market_check.assert_not_called()
+        self.assertEqual(clock.schedule_once.call_count, 0)
+        self.assertIsNone(app.current_symbol)
+        self.assertIsNotNone(load_market_monitor_intent(
+            os.path.join(self.temp.name, "market-monitor-intent.json")
+        ))
+
+    def test_on_start_never_autostarts_a_persisted_monitor_intent(self):
+        for mode in ("paper", "read_only"):
+            with self.subTest(mode=mode):
+                save_market_monitor_intent(
+                    os.path.join(self.temp.name, "market-monitor-intent.json"),
+                    "BTC_USDT", mode=mode,
+                )
+                clock = Mock()
+                with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+                    app = LifecycleHarness(self.temp.name)
+                    app.start_auto_paper_trader = Mock()
+                    app.start_read_only_market_data = Mock()
+                    app.on_start()
+                app.start_auto_paper_trader.assert_not_called()
+                app.start_read_only_market_data.assert_not_called()
+                self.assertEqual(clock.schedule_once.call_count, 0)
+                app.on_stop()
+                clear_market_monitor_intent(
+                    os.path.join(self.temp.name, "market-monitor-intent.json")
+                )
 
     def test_explicit_stop_clears_persisted_monitor_intent(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
