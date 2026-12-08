@@ -3813,6 +3813,7 @@ class FuturesAnalyzerApp(App):
                                 # this scan thread was checking its market age.
                                 position_stale = False
                         if position_stale:
+                            stale_recovery_persisted = False
                             try:
                                 current_position = engine.position
                                 stale_result = None
@@ -3824,8 +3825,8 @@ class FuturesAnalyzerApp(App):
                                     # stop was hit; do not award a hypothetical target
                                     # or keep an unmanaged paper position open.
                                     # Preserve the exact watchdog evidence on the closed
-                                    # trade. This is diagnostic only: the fail-closed DATA_GAP
-                                    # flattening and stop policy remain unchanged.
+                                    # trade. DATA_GAP is recoverable only after fresh
+                                    # contiguous history has been rebuilt.
                                     current_position["exit_source"] = "POSITION_MARKET_STALE_WATCHDOG"
                                     current_position["last_trade_age_seconds_at_exit"] = (
                                         float(position_age)
@@ -3849,6 +3850,7 @@ class FuturesAnalyzerApp(App):
                                             "position market stale; protective gap close failed"
                                         )
                                 self._persist_paper_engine_state(engine)
+                                stale_recovery_persisted = True
                             except Exception as stale_exc:
                                 try:
                                     engine.emergency_close(
@@ -3859,19 +3861,52 @@ class FuturesAnalyzerApp(App):
                                     self._persist_paper_engine_state(engine)
                                 except Exception:
                                     pass
-                            self.auto_stop_event.set()
-                            Clock.schedule_once(
-                                lambda dt, market=position_symbol: self.update_auto_status(
-                                    "دادهٔ نماد دارای موقعیت باز {} بیش از ۵ دقیقه تازه نشد؛ "
-                                    "برای ایمنی، نتیجه با فرض برخورد به حد ضرر محافظه‌کارانه ثبت شد "
-                                    "و شبیه‌ساز متوقف شد.".format(market)
-                                ), 0
+                            # A successful DATA_GAP flatten is not a terminal
+                            # operator/risk halt. Keep this manually-started worker
+                            # alive to collect the fresh 23-candle window. Only
+                            # stop the worker when persistence failed or a terminal
+                            # safety lock is active.
+                            keep_collecting = (
+                                stale_recovery_persisted
+                                and engine.halted
+                                and engine.halt_reason == "DATA_GAP"
+                                and engine.position is None
+                                and not paper_halt_requires_worker_stop(
+                                    halted=engine.halted,
+                                    halt_reason=engine.halt_reason,
+                                )
                             )
-                            try:
-                                app.close()
-                            except Exception:
-                                pass
-                            return
+                            if keep_collecting:
+                                self._update_engine_health(
+                                    worker_phase="data_gap_rebuilding_history",
+                                    builder_ready=False,
+                                    candle_count=int(
+                                        position_market.get("builder", {}).get(
+                                            "contiguous_closed_candles", 0
+                                        )
+                                    ),
+                                )
+                                Clock.schedule_once(
+                                    lambda dt, market=position_symbol: self.update_auto_status(
+                                        "موقعیت {} پس از بیش از ۵ دقیقه بی‌خبری با احتیاط بسته شد؛ "
+                                        "دریافت داده ادامه دارد تا ۲۳ کندل پیوسته ساخته شود. "
+                                        "تا آن زمان ورود جدید قفل است.".format(market)
+                                    ), 0
+                                )
+                            else:
+                                self.auto_stop_event.set()
+                                Clock.schedule_once(
+                                    lambda dt, market=position_symbol: self.update_auto_status(
+                                        "دادهٔ نماد دارای موقعیت باز {} بیش از ۵ دقیقه تازه نشد؛ "
+                                        "موقعیت با فرض برخورد به حد ضرر بسته شد و به‌دلیل خطای "
+                                        "ذخیره‌سازی یا قفل ایمنی، موتور متوقف ماند.".format(market)
+                                    ), 0
+                                )
+                                try:
+                                    app.close()
+                                except Exception:
+                                    pass
+                                return
 
                         # Recover DATA_GAP only after the selected market has
                         # rebuilt the required contiguous one-minute history window.
