@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.91"
+APP_VERSION = "1.92"
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
@@ -2810,9 +2810,11 @@ class FuturesAnalyzerApp(App):
                     capital=self.capital_usdt, risk_percent=0.5, max_leverage=3,
                     max_trade_loss_usdt=1.0, daily_loss_limit_usdt=3.0,
                 )
-            # Temporary operator-requested safe mode: existing paper positions keep
-            # receiving tick-level stop/target management, but no new position opens.
-            engine.set_entries_paused(True)
+            # This handler is the explicit operator action to start paper trading.
+            # Read-only monitoring sets entries_paused=True in its own start path;
+            # a manual paper start must therefore explicitly allow new paper entries.
+            # Persist the selected mode so diagnostics and recovery agree.
+            engine.set_entries_paused(False)
             self._persist_paper_engine_state(engine)
         except Exception as exc:
             self._update_engine_health(
