@@ -51,6 +51,7 @@ class TradeCandleBuilder:
         self._restored_partial_bucket = False
         self._preserve_history_after_partial = False
         self._fresh_contiguous_required = False
+        self._fresh_contiguous_start_open_time = None
 
     @staticmethod
     def _positive(value, name):
@@ -180,6 +181,8 @@ class TradeCandleBuilder:
                         self.closed.clear()
                         self.history_clear_count += 1
                         self.gaps += 1
+                        self._fresh_contiguous_start_open_time = None
+                        self._fresh_contiguous_required = False
                         self.last_history_clear_reason = "timestamp_gap_after_finalization"
                         self.last_gap_missing_minutes = max(0, (bucket - last_closed_bucket) // self.interval_ms - 1)
                         self.last_reset_reason = "timestamp_gap_after_finalization"
@@ -219,6 +222,9 @@ class TradeCandleBuilder:
                     # complete epoch-aligned buckets.
                     self._preserve_history_after_partial = False
                     self._fresh_contiguous_required = True
+                    # First fully observed candle after the omitted reconnect bucket.
+                    # Pre-gap rows remain archived but never count toward warm-up.
+                    self._fresh_contiguous_start_open_time = bucket
                     self.last_reset_reason = "reconnect_partial_bucket_discarded_history_retained"
                     # Keep the recovery gate closed until 23 contiguous full
                     # post-reconnect buckets have closed and been appended.
@@ -341,6 +347,7 @@ class TradeCandleBuilder:
         self._resume_last_timestamp_ms = self._resume_bucket + self.interval_ms - 1
         self._reconnect_warmup_pending = False
         self._fresh_contiguous_required = False
+        self._fresh_contiguous_start_open_time = None
         return len(self.closed)
 
     def reset_after_reconnect(self):
@@ -398,6 +405,7 @@ class TradeCandleBuilder:
         self._restored_partial_bucket = False
         self._preserve_history_after_partial = False
         self._fresh_contiguous_required = False
+        self._fresh_contiguous_start_open_time = None
 
     @staticmethod
     def _new_candle(bucket, price, quantity, timestamp):
@@ -443,8 +451,15 @@ class TradeCandleBuilder:
         rows = list(self.closed)
         if not rows:
             return 0
+        fresh_start = self._fresh_contiguous_start_open_time
+        # A long reconnect gap leaves pre-gap rows in the durable archive and
+        # in diagnostic history. They must not count as fresh warm-up.
+        if fresh_start is not None and rows[-1][0] < fresh_start:
+            return 0
         count = 1
         for index in range(len(rows) - 1, 0, -1):
+            if fresh_start is not None and rows[index - 1][0] < fresh_start:
+                break
             if rows[index][0] - rows[index - 1][0] != self.interval_ms:
                 break
             count += 1
@@ -522,4 +537,5 @@ class TradeCandleBuilder:
                 "history_clear_count": self.history_clear_count,
                 "last_history_clear_reason": self.last_history_clear_reason,
                 "last_gap_missing_minutes": self.last_gap_missing_minutes,
+                "fresh_contiguous_start_open_time_ms": self._fresh_contiguous_start_open_time,
                 "last_reset_reason": self.last_reset_reason}
