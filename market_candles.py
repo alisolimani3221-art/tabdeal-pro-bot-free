@@ -118,7 +118,11 @@ class TradeCandleBuilder:
             # bucket is partial and is dropped; entry analysis remains blocked
             # until 23 fully observed contiguous post-reconnect candles exist.
             # At most two missing minute bars are tolerated; larger gaps fail closed.
-            reference_bucket = self.closed[-1][0] if self.closed else self._resume_bucket
+            # Compare the resumed event with the bucket that was actually
+            # interrupted, not the preceding closed candle. The latter is one
+            # minute older whenever a forming candle existed at disconnect and
+            # falsely classifies the normal next-minute rollover as a missing bar.
+            reference_bucket = self._resume_bucket
             missing_minutes = max(
                 0, (bucket - reference_bucket) // self.interval_ms - 1
             )
@@ -366,8 +370,13 @@ class TradeCandleBuilder:
             self._resume_last_timestamp_ms = self.last_timestamp_ms
             self._fresh_contiguous_start_open_time = self._resume_bucket + self.interval_ms
             self._reconnect_warmup_pending = True
-            self.discard_next_close = True
-            self._restored_partial_bucket = False
+            # The in-progress candle was interrupted by the socket close. Mark
+            # it as the one partial bucket to discard on the first resumed
+            # rollover, while retaining the verified closed history. Without
+            # this flag, the generic startup-partial path clears all closed bars
+            # and incorrectly reports a fatal data gap after an ordinary reconnect.
+            self.discard_next_close = False
+            self._restored_partial_bucket = True
             self._preserve_history_after_partial = True
         elif self.closed:
             # The previous candle was already finalized before the disconnect.
