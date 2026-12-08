@@ -3875,49 +3875,49 @@ class FuturesAnalyzerApp(App):
                                 pass
                             return
 
-                        # Recover DATA_GAP only after the selected market has
-                        # rebuilt the required contiguous one-minute history window.
-                        if engine.halted and engine.halt_reason == "DATA_GAP":
-                            selected_history = coordinator.status(now=now).get(symbol, {})
-                            if not paper_data_gap_history_ready(
-                                    halted=engine.halted,
-                                    halt_reason=engine.halt_reason,
-                                    has_position=engine.position is not None,
-                                    market_history_ready=(
-                                        selected_history.get("market_history_ready") is True
-                                    ),
-                            ):
-                                if scan_stop.wait(0.25):
-                                    return
-                                continue
-                            risk_block = engine.data_gap_rearm_block_reason()
-                            if risk_block is not None:
-                                # Keep the collector alive while a daily/cumulative
-                                # risk lock is active. Do not turn a recoverable
-                                # history wait into a worker shutdown exception.
-                                self._update_engine_health(
-                                    worker_phase="data_gap_recovery_waiting_for_risk_reset",
-                                    builder_ready=True,
-                                    candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
-                                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
-                                )
-                                if scan_stop.wait(1.0):
-                                    return
-                                continue
-                            engine.rearm_after_data_gap()
-                            self._persist_paper_engine_state(engine)
+                    # Recover DATA_GAP only after the selected market has
+                    # rebuilt the required contiguous one-minute history window.
+                    if engine.halted and engine.halt_reason == "DATA_GAP":
+                        selected_history = coordinator.status(now=now).get(symbol, {})
+                        if not paper_data_gap_history_ready(
+                                halted=engine.halted,
+                                halt_reason=engine.halt_reason,
+                                has_position=engine.position is not None,
+                                market_history_ready=(
+                                    selected_history.get("market_history_ready") is True
+                                ),
+                        ):
+                            if scan_stop.wait(0.25):
+                                return
+                            continue
+                        risk_block = engine.data_gap_rearm_block_reason()
+                        if risk_block is not None:
+                            # Keep the collector alive while a daily/cumulative
+                            # risk lock is active. Do not turn a recoverable
+                            # history wait into a worker shutdown exception.
                             self._update_engine_health(
-                                worker_phase="data_gap_recovered_waiting_for_scan",
+                                worker_phase="data_gap_recovery_waiting_for_risk_reset",
                                 builder_ready=True,
                                 candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
                                 retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
                             )
-                            Clock.schedule_once(
-                                lambda dt: self.update_auto_status(
-                                    "تاریخچهٔ پیوسته و تازه آماده شد؛ توقف ناشی از شکاف داده رفع شد. "
-                                    "موتور فقط در حالت آزمایشی ادامه می‌دهد."
-                                ), 0
-                            )
+                            if scan_stop.wait(1.0):
+                                return
+                            continue
+                        engine.rearm_after_data_gap()
+                        self._persist_paper_engine_state(engine)
+                        self._update_engine_health(
+                            worker_phase="data_gap_recovered_waiting_for_scan",
+                            builder_ready=True,
+                            candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
+                            retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                        )
+                        Clock.schedule_once(
+                            lambda dt: self.update_auto_status(
+                                "تاریخچهٔ پیوسته و تازه آماده شد؛ توقف ناشی از شکاف داده رفع شد. "
+                                "موتور فقط در حالت آزمایشی ادامه می‌دهد."
+                            ), 0
+                        )
                     candidates = coordinator.candidate_snapshots(now=now)
                     if not candidates:
                         if scan_stop.wait(0.25):
@@ -3976,12 +3976,32 @@ class FuturesAnalyzerApp(App):
                                     trade["reason"], trade["net_pnl"]
                                 )
                         if result.get("halted"):
-                            event_text += " سقف زیان روزانه ۳ USDT فعال شد؛ موتور متوقف است."
-                            self.auto_stop_event.set()
-                            try:
-                                app.close()
-                            except Exception:
-                                pass
+                            scan_halt_reason = result.get("halt_reason") or engine.halt_reason
+                            if paper_halt_requires_worker_stop(
+                                halted=True, halt_reason=scan_halt_reason
+                            ):
+                                event_text += " توقف ایمنی فعال شد؛ موتور و جریان متوقف هستند: {}.".format(
+                                    scan_halt_reason or "نامشخص"
+                                )
+                                self.auto_stop_event.set()
+                                try:
+                                    app.close()
+                                except Exception:
+                                    pass
+                            else:
+                                # DATA_GAP is recoverable only after a fresh 23-candle
+                                # window. Keep the stream alive; never treat this halt
+                                # as a terminal stop just because process_scan reports it.
+                                event_text += (
+                                    " توقف موقت DATA_GAP؛ دریافت داده ادامه دارد تا "
+                                    "تاریخچهٔ پیوسته و کنترل ریسک دوباره تأیید شوند."
+                                )
+                                self._update_engine_health(
+                                    worker_phase="data_gap_rebuilding_history",
+                                    builder_ready=bool(builder.is_ready),
+                                    candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
+                                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                                )
                         engine_state_text = (
                             "موتور آزمایشی متوقف است؛ علت: {} | جزئیات: {}"
                             if engine.halted else "موتور آزمایشی فعال است"
