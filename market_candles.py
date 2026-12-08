@@ -126,6 +126,9 @@ class TradeCandleBuilder:
                 gap_detected = True
                 risk_gap_detected = True
                 self.last_gap_missing_minutes = missing_minutes
+                # The resumed bucket is partial; the next minute is the first
+                # eligible fully observed candle after this confirmed gap.
+                self._fresh_contiguous_start_open_time = bucket + self.interval_ms
                 self.gaps += 1
                 if missing_minutes <= MAX_RETAINED_RECONNECT_MISSING_MINUTES and self.closed:
                     self.last_reset_reason = "short_reconnect_gap_retained"
@@ -359,6 +362,7 @@ class TradeCandleBuilder:
             # provisionally and verify the first resumed trade against its bucket.
             self._resume_bucket = self.current["open_time"]
             self._resume_last_timestamp_ms = self.last_timestamp_ms
+            self._fresh_contiguous_start_open_time = self._resume_bucket + self.interval_ms
             self._reconnect_warmup_pending = True
             self.discard_next_close = True
             self._restored_partial_bucket = False
@@ -371,6 +375,8 @@ class TradeCandleBuilder:
             # never promoted to a full candle; history is cleared at its close.
             self._resume_bucket = self.closed[-1][0]
             self._resume_last_timestamp_ms = self._resume_bucket + self.interval_ms - 1
+            # The first resumed bucket is partial; warm-up starts one minute later.
+            self._fresh_contiguous_start_open_time = self._resume_bucket + 2 * self.interval_ms
             self._reconnect_warmup_pending = True
             self.discard_next_close = False
             self._restored_partial_bucket = True
