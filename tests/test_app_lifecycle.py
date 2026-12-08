@@ -285,7 +285,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.start_read_only_market_data.assert_not_called()
         app._schedule_automatic_market_check.assert_not_called()
         self.assertEqual(clock.schedule_once.call_count, 0)
-        self.assertIsNone(app.current_symbol)
+        self.assertFalse(hasattr(app, "current_symbol"))
         self.assertIsNotNone(load_market_monitor_intent(
             os.path.join(self.temp.name, "market-monitor-intent.json")
         ))
