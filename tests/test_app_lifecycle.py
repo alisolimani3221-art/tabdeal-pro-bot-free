@@ -269,13 +269,31 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app = LifecycleHarness(self.temp.name)
             app.start_auto_paper_trader = Mock()
+            app._schedule_automatic_market_check = Mock()
             app.on_resume()
+            app._schedule_automatic_market_check.assert_called_once_with(
+                delay=1.4, force=True
+            )
             clock.schedule_once.assert_called_once()
             callback, delay = clock.schedule_once.call_args.args
             self.assertEqual(delay, 0.8)
             callback(0)
         app.start_auto_paper_trader.assert_called_once_with()
         self.assertEqual(app.current_symbol, "ETH_USDT")
+
+    def test_resume_restores_only_previously_requested_read_only_monitor(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
+        app = LifecycleHarness(self.temp.name)
+        app.start_read_only_market_data = Mock()
+        app.start_auto_paper_trader = Mock()
+
+        restored = app._resume_paper_monitor_if_requested()
+
+        self.assertTrue(restored)
+        self.assertEqual(app.current_symbol, "BTC_USDT")
+        app.start_read_only_market_data.assert_called_once_with()
+        app.start_auto_paper_trader.assert_not_called()
 
     def test_explicit_stop_clears_persisted_monitor_intent(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
