@@ -168,6 +168,7 @@ from paper_gap_policy import (
     position_recovery_requires_flatten, effective_position_risk_gap,
     paper_data_gap_history_ready,
     paper_halt_requires_worker_stop, paper_halt_should_preserve_existing_lock,
+    paper_gap_watchdog_should_keep_worker,
 )
 from market_monitor_intent import (
     save_market_monitor_intent, load_market_monitor_intent,
@@ -3866,15 +3867,11 @@ class FuturesAnalyzerApp(App):
                             # alive to collect the fresh 23-candle window. Only
                             # stop the worker when persistence failed or a terminal
                             # safety lock is active.
-                            keep_collecting = (
-                                stale_recovery_persisted
-                                and engine.halted
-                                and engine.halt_reason == "DATA_GAP"
-                                and engine.position is None
-                                and not paper_halt_requires_worker_stop(
-                                    halted=engine.halted,
-                                    halt_reason=engine.halt_reason,
-                                )
+                            keep_collecting = paper_gap_watchdog_should_keep_worker(
+                                persistence_succeeded=stale_recovery_persisted,
+                                halted=engine.halted,
+                                halt_reason=engine.halt_reason,
+                                has_position=engine.position is not None,
                             )
                             if keep_collecting:
                                 self._update_engine_health(
