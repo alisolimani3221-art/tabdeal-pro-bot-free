@@ -1,9 +1,9 @@
-"""Persist explicit user intent to keep the paper market monitor running.
+"""Persist explicit user intent for paper or read-only market monitoring.
 
-A saved intent is written only after the user starts paper monitoring and is
-removed only by an explicit stop or a terminal safety halt. It never enables
-live orders. On Activity/process recreation the app may restore this same
-paper-only monitor after the normal safety gate has been rechecked.
+An intent is written only after the user explicitly starts a monitor and is
+removed by an explicit stop or terminal safety halt. Both modes are public-data
+only: this file can never enable live orders. On Activity/process recreation,
+the app may restore the exact requested mode after its normal safety checks.
 """
 import json
 import os
@@ -18,11 +18,11 @@ def save_market_monitor_intent(path, symbol, mode="paper"):
         raise ValueError("intent path must be nonempty")
     if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol.strip().upper()):
         raise ValueError("invalid futures symbol")
-    if mode != "paper":
-        raise ValueError("only paper monitoring can be persisted")
+    if mode not in ("paper", "read_only"):
+        raise ValueError("unsupported market monitor mode")
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
-    payload = {"schema": 1, "mode": "paper", "symbol": symbol.strip().upper()}
+    payload = {"schema": 1, "mode": mode, "symbol": symbol.strip().upper()}
     fd, temporary = tempfile.mkstemp(prefix=".monitor-intent-", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -52,11 +52,15 @@ def load_market_monitor_intent(path):
     except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError):
         return None
     if (not isinstance(payload, dict) or payload.get("schema") != 1
-            or payload.get("mode") != "paper"
+            or payload.get("mode") not in ("paper", "read_only")
             or not isinstance(payload.get("symbol"), str)
             or not _SYMBOL.fullmatch(payload["symbol"])):
         return None
-    return {"schema": 1, "mode": "paper", "symbol": payload["symbol"]}
+    return {
+        "schema": 1,
+        "mode": payload["mode"],
+        "symbol": payload["symbol"],
+    }
 
 
 def clear_market_monitor_intent(path):
