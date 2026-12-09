@@ -4582,11 +4582,13 @@ class FuturesAnalyzerApp(App):
             )
             return False
         if not os.path.exists(state_path):
+            # A clean install must not start a worker or enable paper entries
+            # without an explicit tap. Both monitoring modes remain manual.
             self.update_auto_status(
-                "نصب تازه شناسایی شد؛ پایش BTC و موتور فقط آزمایشی خودکار شروع می‌شوند."
+                "نصب تازه شناسایی شد؛ پایش داده و موتور معامله خاموش‌اند. "
+                "برای شروع هرکدام، دکمه مربوط را دستی بزنید."
             )
-            self.start_auto_paper_trader()
-            return True
+            return False
         self.update_auto_status(
             "شروع خودکار خاموش است؛ توقف قبلی شما حفظ شده است. برای شروع، «شروع آزمایش» را بزنید."
         )
@@ -4620,7 +4622,18 @@ class FuturesAnalyzerApp(App):
             paper_alive = paper_thread is not None and paper_thread.is_alive()
             data_alive = data_thread is not None and data_thread.is_alive()
             mode = intent.get("mode", "paper")
-            monitor_alive = paper_alive or (mode == "read_only" and data_alive)
+            # A live paper thread is not proof that an independent read-only
+            # worker is running. In read-only mode, accept the shared paper
+            # socket only when the explicit hand-off flag and engine both exist.
+            if mode == "read_only":
+                shared_read_only_alive = bool(
+                    paper_alive
+                    and getattr(self, "read_only_shared_stream_mode", False)
+                    and getattr(self, "auto_engine", None) is not None
+                )
+                monitor_alive = data_alive or shared_read_only_alive
+            else:
+                monitor_alive = paper_alive
             if not monitor_alive:
                 self._schedule_paper_monitor_resume(0.5)
         return True
