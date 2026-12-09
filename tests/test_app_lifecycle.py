@@ -344,6 +344,30 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.start_auto_paper_trader.assert_called_once_with()
         app.on_stop()
 
+    def test_on_resume_rearms_saved_monitor_when_worker_died(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="paper")
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            app = LifecycleHarness(self.temp.name)
+            app._start_order_book_polling_if_verified = Mock()
+            app._schedule_paper_monitor_resume = Mock()
+            self.assertTrue(app.on_resume())
+        app._start_order_book_polling_if_verified.assert_called_once_with()
+        app._schedule_paper_monitor_resume.assert_called_once_with(0.5)
+
+    def test_on_resume_does_not_duplicate_a_live_monitor(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="paper")
+        live_thread = Mock()
+        live_thread.is_alive.return_value = True
+        app = LifecycleHarness(self.temp.name)
+        app.auto_trader_thread = live_thread
+        app._start_order_book_polling_if_verified = Mock()
+        app._schedule_paper_monitor_resume = Mock()
+        app.on_resume()
+        app._schedule_paper_monitor_resume.assert_not_called()
+
     def test_explicit_stop_clears_persisted_monitor_intent(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT")
