@@ -3272,10 +3272,34 @@ class FuturesAnalyzerApp(App):
             # Keep the first transport/callback error so on_close cannot hide
             # the actionable cause behind a generic "no close reason" message.
             socket_diagnostics = {"opened": False, "error": None}
+            # Bound only the TCP/TLS/WebSocket handshake. Once on_open fires,
+            # restore the process default and return the established socket to
+            # blocking reads so quiet markets are not mistaken for dead streams.
+            handshake_timeout_state = {"previous": None, "active": False}
+
+            def restore_handshake_socket_timeout():
+                if handshake_timeout_state["active"]:
+                    try:
+                        websocket.setdefaulttimeout(handshake_timeout_state["previous"])
+                    finally:
+                        handshake_timeout_state["active"] = False
 
             def on_open(ws):
                 nonlocal connected_once, last_processed_bucket, total_reconnects
                 nonlocal reconnect_force_close_symbol
+                # websocket-client inherits socket.setdefaulttimeout during
+                # connect(). Remove that timeout from the established socket
+                # immediately, then restore the process-wide default.
+                try:
+                    raw_socket = getattr(getattr(ws, "sock", None), "sock", None)
+                    if raw_socket is not None:
+                        raw_socket.settimeout(None)
+                except Exception as timeout_reset_exc:
+                    socket_diagnostics["error"] = "socket_timeout_reset_failed: {}".format(
+                        type(timeout_reset_exc).__name__
+                    )
+                finally:
+                    restore_handshake_socket_timeout()
                 socket_diagnostics["opened"] = True
                 market_connection_state["opened_at"] = time.monotonic()
                 if connected_once:
@@ -4124,15 +4148,13 @@ class FuturesAnalyzerApp(App):
             )
             scan_thread.start()
 
-            # Market-data silence is not transport failure. Keep the socket open
-            # while websocket-client's ping/pong loop confirms transport liveness;
-            # candle freshness/continuity gates remain responsible for blocking entries.
+            # Market-data silence is not transport failure. Bound the initial
+            # TCP/TLS/WebSocket handshake, but remove the timeout as soon as the
+            # socket opens; ping/pong and trade freshness govern the live stream.
             try:
-                # Do not change socket.setdefaulttimeout globally here. A short
-                # process-wide default can also become the live WebSocket read
-                # timeout and close an otherwise healthy, quiet market stream.
-                # websocket-client 1.8.0 has no run_forever(timeout=...) argument;
-                # ping/pong plus the validated-trade watchdog provide liveness.
+                handshake_timeout_state["previous"] = websocket.getdefaulttimeout()
+                websocket.setdefaulttimeout(12.0)
+                handshake_timeout_state["active"] = True
                 app.run_forever(
                     # websocket-client requires ping_interval > ping_timeout.
                     # A 20s interval sends keepalives before common idle-stream limits;
@@ -4154,6 +4176,7 @@ class FuturesAnalyzerApp(App):
                     ), 0
                 )
             finally:
+                restore_handshake_socket_timeout()
                 self._update_engine_health(
                     websocket_connected=False,
                     worker_phase=("stopping" if self.auto_stop_event.is_set() else "reconnecting"),
