@@ -44,7 +44,16 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
             and node.func.value.id == "app"
         ]
         self.assertTrue(settimeout_calls, "established socket needs bounded polling")
-        self.assertEqual(ast.literal_eval(settimeout_calls[0].args[0]), 1.0)
+        self.assertEqual(ast.unparse(settimeout_calls[0].args[0]), "socket_poll_seconds")
+        assignments = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name)
+                    and target.id == "socket_poll_seconds"
+                    for target in node.targets)
+        ]
+        self.assertTrue(assignments)
+        self.assertEqual(ast.literal_eval(assignments[0].value), 1.0)
 
         self.assertTrue(any(
             isinstance(node, ast.Call)
