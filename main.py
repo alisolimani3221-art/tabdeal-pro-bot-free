@@ -2403,10 +2403,14 @@ class FuturesAnalyzerApp(App):
                 self, "read_only_shared_stream_mode", False):
             # The shared socket may be managing an open paper position. Never
             # close it from this button because that could remove tick protection.
-            self.read_only_shared_stream_mode = False
+            # Keep the persisted mode read-only and keep entries paused.
+            self.read_only_shared_stream_mode = True
             try:
-                clear_market_monitor_intent(intent_path)
-            except OSError:
+                save_market_monitor_intent(
+                    intent_path, str(getattr(self, "current_symbol", "BTC_USDT")).upper(),
+                    mode="read_only",
+                )
+            except Exception:
                 pass
             self.update_auto_status(
                 "پایش داده از اتصال مشترک استفاده می‌کند و برای حفظ دریافت قیمت و "
@@ -2418,10 +2422,13 @@ class FuturesAnalyzerApp(App):
         thread = getattr(self, "read_only_market_data_thread", None)
         if worker is None or thread is None:
             try:
-                clear_market_monitor_intent(intent_path)
-            except OSError:
+                save_market_monitor_intent(
+                    intent_path, str(getattr(self, "current_symbol", "BTC_USDT")).upper(),
+                    mode="stopped",
+                )
+            except Exception:
                 pass
-            self.update_auto_status("پایش فقط داده در حال اجرا نیست.")
+            self.update_auto_status("پایش فقط داده در حال اجرا نیست؛ توقف صریح ذخیره شد.")
             return True
         worker.stop(reason=reason)
         if thread.is_alive() and thread is not threading.current_thread():
@@ -2429,8 +2436,11 @@ class FuturesAnalyzerApp(App):
         stopped = not thread.is_alive()
         if stopped:
             try:
-                clear_market_monitor_intent(intent_path)
-            except OSError:
+                save_market_monitor_intent(
+                    intent_path, str(getattr(self, "current_symbol", "BTC_USDT")).upper(),
+                    mode="stopped",
+                )
+            except Exception:
                 pass
         paper_thread = getattr(self, "auto_trader_thread", None)
         if stopped and (paper_thread is None or not paper_thread.is_alive()):
@@ -2915,12 +2925,15 @@ class FuturesAnalyzerApp(App):
 
     def stop_auto_paper_trader(self):
         """Halt the paper engine immediately; worker joining is best-effort cleanup."""
-        # An explicit operator stop cancels automatic lifecycle restoration.
+        # Emergency-stop the paper engine, but keep the safe read-only market
+        # collector as the automatic background mode. This never rearms entries.
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         try:
-            clear_market_monitor_intent(os.path.join(
-                self.user_data_dir, "market-monitor-intent.json"
-            ))
-        except OSError:
+            save_market_monitor_intent(
+                intent_path, str(getattr(self, "current_symbol", "BTC_USDT")).upper(),
+                mode="read_only",
+            )
+        except Exception:
             pass
         # First prevent new stream work and close the socket. Do not make the
         # simulated-position close conditional on the worker's join timeout:
@@ -2981,6 +2994,13 @@ class FuturesAnalyzerApp(App):
             message += " خروج رشته پس‌زمینه هنوز کامل نشده؛ موتور قفل و متوقف باقی می‌ماند."
         self._stop_background_market_service()
         self.update_auto_status(message)
+        # Once the paper worker has exited, resume public-data collection only.
+        # The coordinator emergency halt remains persisted and the paper engine
+        # is never restarted by this handoff.
+        if worker_stopped:
+            Clock.schedule_once(
+                lambda _dt: self.start_read_only_market_data(), 0.5
+            )
 
     def _update_engine_health(self, **values):
         """Publish worker telemetry; thread liveness alone is not engine health."""
@@ -4561,9 +4581,14 @@ class FuturesAnalyzerApp(App):
         state_path = os.path.join(self.user_data_dir, "paper-engine-state.json")
         intent = load_market_monitor_intent(intent_path)
         if intent:
-            # Restore the exact symbol before invoking either start path. The
-            # start methods intentionally use current_symbol so UI state,
-            # candle archive, and the persisted intent must agree.
+            mode = intent.get("mode")
+            if mode == "stopped":
+                self.update_auto_status(
+                    "پایش خودکار طبق توقف صریح قبلی خاموش مانده است؛ "
+                    "برای شروع، دکمهٔ پایش یا شروع آزمایش را دستی بزنید."
+                )
+                return False
+            # Restore the exact symbol before invoking either start path.
             saved_symbol = str(intent.get("symbol", "")).upper()
             if not re.fullmatch(r"[A-Z0-9]+_USDT", saved_symbol):
                 self.update_auto_status(
@@ -4571,10 +4596,15 @@ class FuturesAnalyzerApp(App):
                 )
                 return False
             self.current_symbol = saved_symbol
-            if intent.get("mode") == "read_only":
+            if mode == "read_only":
                 self.start_read_only_market_data()
-            else:
+            elif mode == "paper":
+                # Paper mode is restored only from a previously explicit
+                # operator start; a clean install never starts the engine.
                 self.start_auto_paper_trader()
+            else:
+                self.update_auto_status("حالت ذخیره‌شده نامعتبر است؛ شروع خودکار مسدود شد.")
+                return False
             return True
         if os.path.exists(intent_path):
             self.update_auto_status(
@@ -4582,13 +4612,16 @@ class FuturesAnalyzerApp(App):
             )
             return False
         if not os.path.exists(state_path):
-            # A clean install must not start a worker or enable paper entries
-            # without an explicit tap. Both monitoring modes remain manual.
+            # First launch defaults to public read-only collection. The paper
+            # engine remains OFF until the operator explicitly taps Start.
+            # start_read_only_market_data persists this choice so later process
+            # recreation resumes the collector without enabling trade entries.
             self.update_auto_status(
-                "نصب تازه شناسایی شد؛ پایش داده و موتور معامله خاموش‌اند. "
-                "برای شروع هرکدام، دکمه مربوط را دستی بزنید."
+                "نصب تازه شناسایی شد؛ پایش عمومی بازار به‌صورت فقط‌داده شروع می‌شود. "
+                "موتور معامله خاموش می‌ماند و فقط با فرمان دستی فعال خواهد شد."
             )
-            return False
+            self.start_read_only_market_data()
+            return True
         self.update_auto_status(
             "شروع خودکار خاموش است؛ توقف قبلی شما حفظ شده است. برای شروع، «شروع آزمایش» را بزنید."
         )
@@ -4625,6 +4658,8 @@ class FuturesAnalyzerApp(App):
             # A live paper thread is not proof that an independent read-only
             # worker is running. In read-only mode, accept the shared paper
             # socket only when the explicit hand-off flag and engine both exist.
+            if mode == "stopped":
+                return True
             if mode == "read_only":
                 shared_read_only_alive = bool(
                     paper_alive
