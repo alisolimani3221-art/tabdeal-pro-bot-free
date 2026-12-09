@@ -347,8 +347,8 @@ class MultiSymbolPaperCoordinator:
                 # Keep the exact event timestamp beside the same locked
                 # builder snapshot so shared-stream diagnostics never combine
                 # fields from different candle updates.
-                builder_status["last_trade_timestamp_ms"] = (
-                    state["builder"].last_timestamp_ms
+                builder_status["last_trade_timestamp_ms"] = getattr(
+                    state["builder"], "last_timestamp_ms", None
                 )
                 result[symbol] = {
                     "accepted_trades": state["accepted_trades"],
