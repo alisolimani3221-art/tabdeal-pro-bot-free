@@ -4602,7 +4602,6 @@ class FuturesAnalyzerApp(App):
         """
         self._monitor_resume_pending = False
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
-        state_path = os.path.join(self.user_data_dir, "paper-engine-state.json")
         intent = load_market_monitor_intent(intent_path)
         if intent:
             mode = intent.get("mode")
@@ -4636,21 +4635,16 @@ class FuturesAnalyzerApp(App):
                 "درخواست شروع قبلی قابل‌خواندن نیست؛ برای ایمنی شروع خودکار انجام نشد."
             )
             return False
-        if not os.path.exists(state_path):
-            # First launch defaults to public read-only collection. The paper
-            # engine remains OFF until the operator explicitly taps Start.
-            # start_read_only_market_data persists this choice so later process
-            # recreation resumes the collector without enabling trade entries.
-            self.update_auto_status(
-                "نصب تازه شناسایی شد؛ پایش عمومی بازار به‌صورت فقط‌داده شروع می‌شود. "
-                "موتور معامله خاموش می‌ماند و فقط با فرمان دستی فعال خواهد شد."
-            )
-            self.start_read_only_market_data()
-            return True
+        # No saved choice means the safe default is read-only collection,
+        # including upgrades from older releases that cleared their intent.
+        # An explicit stop in this release is represented by mode="stopped".
+        # Never infer permission to start paper entries from an absent intent.
         self.update_auto_status(
-            "شروع خودکار خاموش است؛ توقف قبلی شما حفظ شده است. برای شروع، «شروع آزمایش» را بزنید."
+            "پایش عمومی بازار به‌صورت فقط‌داده شروع می‌شود. "
+            "موتور معامله خاموش می‌ماند و فقط با فرمان دستی فعال خواهد شد."
         )
-        return False
+        self.start_read_only_market_data()
+        return True
 
     def _schedule_paper_monitor_resume(self, delay=1.5):
         """Start the saved monitor after the Kivy UI and safety locks are ready."""
