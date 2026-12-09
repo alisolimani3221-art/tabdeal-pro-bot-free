@@ -657,9 +657,13 @@ class PaperTradingEngine:
     def _refresh_daily_period(self, now=None):
         """Roll the UTC daily baseline once, preserving it across process restarts."""
         current_date = _utc_date_key(now)
-        if current_date < self.daily_loss_date:
-            raise RuntimeError("UTC clock moved backwards behind the persisted daily risk date")
-        if current_date > self.daily_loss_date:
+        # Production calls without an explicit timestamp use the device UTC
+        # clock. Never roll a persisted risk baseline backwards on clock drift.
+        # Explicit timestamps are retained for deterministic historical replay
+        # and tests; DATA_GAP re-arm independently rejects a rollback.
+        if current_date < self.daily_loss_date and now is None:
+            return
+        if current_date != self.daily_loss_date:
             self.daily_loss_date = current_date
             self.daily_start_equity = _positive(self.equity, "daily starting equity")
 
