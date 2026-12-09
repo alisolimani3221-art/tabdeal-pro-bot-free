@@ -2312,6 +2312,7 @@ class FuturesAnalyzerApp(App):
 
         def report_health(snapshot):
             phase = snapshot.get("worker_phase", "running")
+            exit_reason = str(snapshot.get("worker_exit_reason") or "—")[:80]
             count = snapshot.get("closed_candles", 0)
             analysis_count = snapshot.get("builder_analysis_usable_closed_candles", 0)
             analysis_required = snapshot.get("builder_analysis_required_candles", 23)
@@ -2349,15 +2350,15 @@ class FuturesAnalyzerApp(App):
                 "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
                 "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
                 "شکاف‌ها: {} | پاک‌سازی تاریخچه: {} | دقیقه ازدست‌رفته: {} | "
-                "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {}. "
-                "معامله و سفارش واقعی غیرفعال است."
+                "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {} | "
+                "علت توقف کارگر: {}. معامله و سفارش واقعی غیرفعال است."
             ).format(
                 symbol, "متصل" if connected else phase, count,
                 analysis_count, analysis_required,
                 "آماده" if builder_ready else "در حال تکمیل", blocker_label,
                 restored_label, durable, session_started, valid, received,
                 reconnects, gaps, clears, missing_label, partials,
-                reset_reason, clear_reason,
+                reset_reason, clear_reason, exit_reason,
             )
             Clock.schedule_once(
                 lambda _dt, value=message: self.update_auto_status(value), 0
@@ -2394,7 +2395,7 @@ class FuturesAnalyzerApp(App):
             )
         self.update_auto_status(message + intent_warning)
 
-    def stop_read_only_market_data(self, timeout=3.0):
+    def stop_read_only_market_data(self, timeout=3.0, reason="manual_stop"):
         """Stop the independent collector and clear only its explicit resume intent."""
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         paper_thread = getattr(self, "auto_trader_thread", None)
@@ -2422,7 +2423,7 @@ class FuturesAnalyzerApp(App):
                 pass
             self.update_auto_status("پایش فقط داده در حال اجرا نیست.")
             return True
-        worker.stop()
+        worker.stop(reason=reason)
         if thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=max(0.0, float(timeout)))
         stopped = not thread.is_alive()
@@ -2699,7 +2700,9 @@ class FuturesAnalyzerApp(App):
         # collector be handed off. If the gate fails, candle collection stays up.
         data_thread = getattr(self, "read_only_market_data_thread", None)
         if data_thread is not None and data_thread.is_alive():
-            self.stop_read_only_market_data(timeout=3.0)
+            self.stop_read_only_market_data(
+                timeout=3.0, reason="handed_off_to_paper_engine"
+            )
             if data_thread.is_alive():
                 self.update_auto_status(
                     "شروع شبیه‌ساز انجام نشد؛ ابتدا باید پایش فقط داده کاملاً متوقف شود."
