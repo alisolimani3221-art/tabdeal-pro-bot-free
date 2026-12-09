@@ -1,10 +1,9 @@
 """Persist the last explicitly selected paper/read-only mode as metadata.
 
-An intent is written only after the user explicitly starts a monitor and is
-removed by an explicit stop or terminal safety halt. Both modes are public-data
-only: this file can never enable live orders. A saved intent is NOT permission
-to restart after Activity/process recreation; both controls always require a
-fresh manual tap from the user.
+The intent records the desired startup mode: read-only collection, explicitly
+started paper simulation, or an explicit stopped state. Read-only collection
+never enables entries. Paper mode is restored only when it was explicitly
+started before; a clean install defaults to read-only collection.
 """
 import json
 import os
@@ -19,7 +18,7 @@ def save_market_monitor_intent(path, symbol, mode="paper"):
         raise ValueError("intent path must be nonempty")
     if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol.strip().upper()):
         raise ValueError("invalid futures symbol")
-    if mode not in ("paper", "read_only"):
+    if mode not in ("paper", "read_only", "stopped"):
         raise ValueError("unsupported market monitor mode")
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
@@ -53,7 +52,7 @@ def load_market_monitor_intent(path):
     except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError):
         return None
     if (not isinstance(payload, dict) or payload.get("schema") != 1
-            or payload.get("mode") not in ("paper", "read_only")
+            or payload.get("mode") not in ("paper", "read_only", "stopped")
             or not isinstance(payload.get("symbol"), str)
             or not _SYMBOL.fullmatch(payload["symbol"])):
         return None
