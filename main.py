@@ -2253,7 +2253,7 @@ class FuturesAnalyzerApp(App):
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent_warning = ""
         try:
-            save_market_monitor_intent(intent_path, symbol, mode="read_only")
+            save_market_monitor_intent(intent_path, symbol, mode="paper_monitor")
         except Exception as exc:
             intent_warning = (
                 " درخواست بازیابی خودکار ذخیره نشد: "
@@ -2408,7 +2408,7 @@ class FuturesAnalyzerApp(App):
             try:
                 save_market_monitor_intent(
                     intent_path, str(getattr(self, "current_symbol", "BTC_USDT")).upper(),
-                    mode="read_only",
+                    mode="paper_monitor",
                 )
             except Exception:
                 pass
