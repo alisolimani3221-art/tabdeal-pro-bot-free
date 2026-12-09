@@ -21,6 +21,33 @@ from trade_stream_probe import (
 from trade_stream_watchdog import reconnect_backoff_seconds
 
 
+_WS_CLOSE_LOCK = threading.RLock()
+_WS_MISSING = object()
+
+
+def _safe_close_websocket(ws):
+    """Close only a live transport; tolerate websocket-client teardown races."""
+    if ws is None:
+        return False
+    with _WS_CLOSE_LOCK:
+        try:
+            app_socket = getattr(ws, "sock", _WS_MISSING)
+            if app_socket is None:
+                return False
+            if app_socket is not _WS_MISSING:
+                transport_socket = getattr(app_socket, "sock", _WS_MISSING)
+                if transport_socket is None:
+                    return False
+            close = getattr(ws, "close", None)
+            if not callable(close):
+                return False
+            close()
+            return True
+        except (AttributeError, OSError, RuntimeError):
+            # The socket may finish teardown between the state check and close.
+            return False
+
+
 class ReadOnlyMarketDataWorker:
     """Collect and persist verified candles; never evaluates or executes trades."""
 
@@ -172,7 +199,7 @@ class ReadOnlyMarketDataWorker:
         ws = self._ws
         if ws is not None:
             try:
-                ws.close()
+                _safe_close_websocket(ws)
             except Exception:
                 pass
         return True
@@ -290,7 +317,7 @@ class ReadOnlyMarketDataWorker:
                                   last_error="")
                 except Exception as exc:
                     socket_state["error"] = "subscribe: {}".format(type(exc).__name__)
-                    ws.close()
+                    _safe_close_websocket(ws)
 
             def on_message(ws, message):
                 outcome = self.process_message(message)
@@ -314,7 +341,7 @@ class ReadOnlyMarketDataWorker:
                 # while the socket thread is still alive. Close it immediately
                 # so the outer loop can establish a fresh tunnel-bound socket.
                 try:
-                    ws.close()
+                    _safe_close_websocket(ws)
                 except Exception:
                     pass
 
@@ -381,14 +408,14 @@ class ReadOnlyMarketDataWorker:
                     )
                     if socket_thread.is_alive():
                         try:
-                            app.close()
+                            _safe_close_websocket(app)
                         except Exception:
                             pass
 
                 while socket_thread.is_alive():
                     if self.stop_event.is_set():
                         try:
-                            app.close()
+                            _safe_close_websocket(app)
                         except Exception:
                             pass
                         break
