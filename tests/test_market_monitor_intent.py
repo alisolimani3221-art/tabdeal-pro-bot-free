@@ -31,6 +31,13 @@ class MarketMonitorIntentTests(unittest.TestCase):
             self.assertTrue(clear_market_monitor_intent(path))
             self.assertIsNone(load_market_monitor_intent(path))
 
+    def test_explicit_stopped_mode_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "monitor-intent.json")
+            saved = save_market_monitor_intent(path, "BTC_USDT", mode="stopped")
+            self.assertEqual(saved["mode"], "stopped")
+            self.assertEqual(load_market_monitor_intent(path)["mode"], "stopped")
+
     def test_rejects_live_mode_and_malformed_symbols(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "monitor-intent.json")
