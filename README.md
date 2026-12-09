@@ -2,8 +2,8 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current development status (1.70)
-- Active validation branch: `fix/v1.70-stability-candle-stop-diagnostics-20261204`. App/build/diagnostics version is 1.70 (Android versionCode 170).
+## Current development status (1.96)
+- Active validation branch: `fix/v1.96-auto-start-btc-worker-recovery-20261209`. App/build/diagnostics version is 1.96 (Android versionCode 196).
 - Version 1.69 adds guarded logging for unexpected Python paper-worker exceptions. Version 1.70 preserves Python startup failures that derive from BaseException, reports a safety halt distinctly from a generic STOPPED state, and exposes the durable archived-candle count when the contiguous analysis window resets.
 - The archived candle total is historical storage only; it is never substituted for the contiguous candle window required by indicators or the 23-candle entry gate. A confirmed data gap still requires fresh contiguous warm-up because no validated public historical kline endpoint is available.
 - These source changes do not prove that a native Android process crash is fixed. Native crashes (for example a Java/native signal termination) require the device's Android logcat/FATAL EXCEPTION report. A signed APK is not considered ready until CI, artifact, signing certificate, packaged fonts, and on-device launch are verified.
@@ -19,7 +19,7 @@ Android APK build and Tabdeal USDT-margined futures market analyzer.
 - The tested public Futures `/klines` route returned HTTP 404 for both `BTC_USDT` and `BTCUSDT`; no historical candle endpoint is currently validated. A gap therefore requires safe live warm-up rather than fabricated historical candles.
 - The WebSocket trade payload schema is an empirical observation only; it is not treated as an official contract. See `TRADE_STREAM_SCHEMA.md`.
 
-## Version 1.49 — Groq conversational assistant
+## Version 1.96 — safe automatic paper startup and socket recovery\n- A clean install starts one BTC paper-only stream after the UI and runtime safety locks are ready. Saved read-only or paper intent is restored on relaunch; an explicit previous stop is respected.\n- The read-only market-data worker checks the transport socket before closing it, preventing a teardown race from dereferencing an already-cleared socket.\n- No verified historical BTC kline endpoint is available in this source; after a fresh install the app must collect 23 contiguous closed one-minute candles from live public trades before evaluating entries. Candles are never fabricated and live exchange orders remain disabled.\n\n## Version 1.49 — Groq conversational assistant
 - The in-app multi-turn assistant uses the Groq OpenAI-compatible chat completions API and the `qwen/qwen3.8-27b` model.
 - The API key is entered for the current app session only and is not persisted by the app.
 - Only a bounded, allow-listed, read-only diagnostics and public-market snapshot is sent; account credentials, balances, positions, and order controls are excluded.
