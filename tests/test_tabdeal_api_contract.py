@@ -90,15 +90,16 @@ class TabdealApiContractTests(unittest.TestCase):
         self.assertIn("trade-stream-probe-report.json", workflow)
         self.assertIn("Upload redacted trade-stream probe report", workflow)
 
-    def test_websocket_app_uses_supported_default_timeout_api(self):
+    def test_websocket_runner_uses_supported_per_socket_timeout_api(self):
         source = self.read("main.py")
         probe = self.read("trade_stream_probe.py")
-        run_block = source[source.index("app.run_forever("):source.index("except Exception as stream_exc:")]
-        self.assertNotRegex(run_block, r"(?<![A-Za-z0-9_])timeout\s*=")
-        # The Android runner must not apply a process-wide default timeout:
-        # it would also constrain reads after the WebSocket handshake.
+        connect_block = source[source.index("app.connect("):source.index("except Exception as stream_exc:")]
+        self.assertIn("timeout=12.0", connect_block)
+        self.assertIn("app.settimeout(socket_poll_seconds)", connect_block)
+        self.assertIn("app.recv_data(control_frame=True)", connect_block)
+        self.assertIn("app.ping()", connect_block)
+        # The Android runner must never apply a process-wide default timeout.
         self.assertNotIn("websocket.setdefaulttimeout(", source)
-        self.assertIn("Do not change socket.setdefaulttimeout globally here.", source)
         # The standalone probe may bound its short-lived handshake, but must
         # not pass the unsupported timeout keyword to run_forever().
         self.assertIn("websocket.setdefaulttimeout(min(12.0, timeout_value))", probe)
