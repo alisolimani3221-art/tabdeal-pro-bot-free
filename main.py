@@ -3272,34 +3272,9 @@ class FuturesAnalyzerApp(App):
             # Keep the first transport/callback error so on_close cannot hide
             # the actionable cause behind a generic "no close reason" message.
             socket_diagnostics = {"opened": False, "error": None}
-            # Bound only the TCP/TLS/WebSocket handshake. Once on_open fires,
-            # restore the process default and return the established socket to
-            # blocking reads so quiet markets are not mistaken for dead streams.
-            handshake_timeout_state = {"previous": None, "active": False}
-
-            def restore_handshake_socket_timeout():
-                if handshake_timeout_state["active"]:
-                    try:
-                        websocket.setdefaulttimeout(handshake_timeout_state["previous"])
-                    finally:
-                        handshake_timeout_state["active"] = False
-
             def on_open(ws):
                 nonlocal connected_once, last_processed_bucket, total_reconnects
                 nonlocal reconnect_force_close_symbol
-                # websocket-client inherits socket.setdefaulttimeout during
-                # connect(). Remove that timeout from the established socket
-                # immediately, then restore the process-wide default.
-                try:
-                    raw_socket = getattr(getattr(ws, "sock", None), "sock", None)
-                    if raw_socket is not None:
-                        raw_socket.settimeout(None)
-                except Exception as timeout_reset_exc:
-                    socket_diagnostics["error"] = "socket_timeout_reset_failed: {}".format(
-                        type(timeout_reset_exc).__name__
-                    )
-                finally:
-                    restore_handshake_socket_timeout()
                 socket_diagnostics["opened"] = True
                 market_connection_state["opened_at"] = time.monotonic()
                 if connected_once:
@@ -4137,10 +4112,9 @@ class FuturesAnalyzerApp(App):
             # may need to close it immediately on a persistence or scan failure.
             # Starting the thread first created a race where app was not yet
             # bound when the exception handler attempted app.close().
-            app = websocket.WebSocketApp(
-                BROADCAST_URL, on_open=on_open, on_message=on_message,
-                on_error=on_error, on_close=on_close,
-            )
+            # Use the low-level WebSocket so connect(timeout=...) applies to
+            # this socket only; never change Python's process-wide socket default.
+            app = websocket.WebSocket(enable_multithread=True)
             self.auto_ws = app
 
             scan_thread = threading.Thread(
@@ -4148,23 +4122,57 @@ class FuturesAnalyzerApp(App):
             )
             scan_thread.start()
 
-            # Market-data silence is not transport failure. Bound the initial
-            # TCP/TLS/WebSocket handshake, but remove the timeout as soon as the
-            # socket opens; ping/pong and trade freshness govern the live stream.
+            # Bound the initial handshake on this socket only. After a successful
+            # connect, use a short per-socket read timeout to service ping/pong;
+            # a quiet market is not itself a transport failure.
+            close_code = None
+            close_message = ""
+            ping_interval_seconds = 20.0
+            pong_timeout_seconds = 10.0
+            socket_poll_seconds = 1.0
+            last_ping_at = time.monotonic()
+            pending_ping_at = None
             try:
-                handshake_timeout_state["previous"] = websocket.getdefaulttimeout()
-                websocket.setdefaulttimeout(12.0)
-                handshake_timeout_state["active"] = True
-                app.run_forever(
-                    # websocket-client requires ping_interval > ping_timeout.
-                    # A 20s interval sends keepalives before common idle-stream limits;
-                    # the 10s pong deadline preserves a response margin.
-                    ping_interval=20,
-                    ping_timeout=10,
-                    reconnect=0,
+                app.connect(
+                    BROADCAST_URL,
+                    timeout=12.0,
                     sslopt=tabdeal_websocket_ssl_options(certifi.where()),
                 )
+                app.settimeout(socket_poll_seconds)
+                on_open(app)
+                while not self.auto_stop_event.is_set():
+                    now = time.monotonic()
+                    if (pending_ping_at is not None
+                            and now - pending_ping_at >= pong_timeout_seconds):
+                        raise websocket.WebSocketTimeoutException(
+                            "WebSocket pong timeout after {} seconds".format(
+                                int(pong_timeout_seconds)
+                            )
+                        )
+                    if (pending_ping_at is None
+                            and now - last_ping_at >= ping_interval_seconds):
+                        app.ping()
+                        pending_ping_at = now
+                        last_ping_at = now
+                    try:
+                        opcode, payload = app.recv_data(control_frame=True)
+                    except websocket.WebSocketTimeoutException:
+                        continue
+                    if opcode in (websocket.ABNF.OPCODE_TEXT,
+                                  websocket.ABNF.OPCODE_BINARY):
+                        on_message(app, payload)
+                    elif opcode == websocket.ABNF.OPCODE_PONG:
+                        pending_ping_at = None
+                    elif opcode == websocket.ABNF.OPCODE_CLOSE:
+                        if isinstance(payload, bytes) and len(payload) >= 2:
+                            close_code = int.from_bytes(payload[:2], "big")
+                            close_message = payload[2:].decode(
+                                "utf-8", errors="replace"
+                            )[:100]
+                        break
             except Exception as stream_exc:
+                if not self.auto_stop_event.is_set():
+                    on_error(app, stream_exc)
                 detail = "{}: {}".format(type(stream_exc).__name__, str(stream_exc)[:140])
                 self._update_engine_health(
                     worker_phase="reconnecting", websocket_connected=False,
@@ -4176,7 +4184,11 @@ class FuturesAnalyzerApp(App):
                     ), 0
                 )
             finally:
-                restore_handshake_socket_timeout()
+                try:
+                    app.close()
+                except Exception:
+                    pass
+                on_close(app, close_code, close_message)
                 self._update_engine_health(
                     websocket_connected=False,
                     worker_phase=("stopping" if self.auto_stop_event.is_set() else "reconnecting"),
