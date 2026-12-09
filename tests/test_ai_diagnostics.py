@@ -123,6 +123,18 @@ class AIDiagnosticContextTests(unittest.TestCase):
                             "fresh_contiguous_required": True,
                             "discard_next_close": False,
                             "forming_adjacent": True,
+                            "has_forming_candle": True,
+                            "forming_open_time_ms": 1799990000,
+                            "last_trade_timestamp_ms": 1800000000,
+                            "gaps": 12,
+                            "reconnect_count": 19,
+                            "history_clear_count": 2,
+                            "last_history_clear_reason": "confirmed_gap",
+                            "last_gap_missing_minutes": 14,
+                            "partial_buckets_discarded": 3,
+                            "last_reset_reason": "confirmed_reconnect_gap_history_retained",
+                            "reconnect_check_pending": False,
+                            "reconnect_warmup_pending": True,
                             "ready": False,
                             "ready_blockers": ["insufficient_contiguous_closed_candles"],
                         }
@@ -146,6 +158,13 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["builder_analysis_usable_closed_candles"], 1)
         self.assertEqual(data["builder_contiguous_closed_candles"], 1)
         self.assertTrue(data["builder_fresh_contiguous_required"])
+        self.assertEqual(data["builder_gaps"], 12)
+        self.assertEqual(data["builder_reconnect_count"], 19)
+        self.assertTrue(data["builder_has_forming_candle"])
+        self.assertEqual(data["builder_forming_open_time_ms"], 1799990000)
+        self.assertEqual(data["builder_last_trade_timestamp_ms"], 1800000000)
+        self.assertTrue(data["builder_reconnect_warmup_pending"])
+        self.assertEqual(data["builder_last_reset_reason"], "confirmed_reconnect_gap_history_retained")
         self.assertEqual(data["durable_candle_count"], 1917)
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: SHARED_STREAM_ACTIVE", report)
