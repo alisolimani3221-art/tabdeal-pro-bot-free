@@ -657,7 +657,9 @@ class PaperTradingEngine:
     def _refresh_daily_period(self, now=None):
         """Roll the UTC daily baseline once, preserving it across process restarts."""
         current_date = _utc_date_key(now)
-        if current_date != self.daily_loss_date:
+        if current_date < self.daily_loss_date:
+            raise RuntimeError("UTC clock moved backwards behind the persisted daily risk date")
+        if current_date > self.daily_loss_date:
             self.daily_loss_date = current_date
             self.daily_start_equity = _positive(self.equity, "daily starting equity")
 
@@ -795,8 +797,13 @@ class PaperTradingEngine:
                 raise RuntimeError("risk readiness is only available during a DATA_GAP halt")
             if self.position is not None:
                 return "OPEN_POSITION"
-            self._refresh_daily_period(now)
-            if self.cash <= self.daily_loss_floor:
+            current_date = _utc_date_key(now)
+            if current_date < self.daily_loss_date:
+                return "UTC_CLOCK_INVALID"
+            # This is a read-only readiness check. A newer UTC day would use
+            # current equity as its baseline, but only the explicit re-arm
+            # operation may persist that rollover.
+            if current_date == self.daily_loss_date and self.cash <= self.daily_loss_floor:
                 return "DAILY_MAX_LOSS"
             return None
 
