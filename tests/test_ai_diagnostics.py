@@ -313,6 +313,33 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
         self.assertIn("آخرین خطای جریان: ندارد", rendered)
 
+    def test_missing_contiguous_metadata_never_uses_archived_candle_total(self):
+        import time
+        from ai_diagnostics import _engine_health
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            auto_health={
+                "websocket_connected": True,
+                "last_selected_symbol_trade_at": time.monotonic(),
+                "last_scan_at": time.monotonic(),
+                "per_symbol_health": {
+                    "BTC_USDT": {
+                        "timeframe_closed_candles": {"1": 2300},
+                        "builder": {
+                            "closed_candles": 2300,
+                            "usable_closed_candles": 2300,
+                            "ready": False,
+                            "ready_blockers": ["missing_contiguous_history_metadata"],
+                        },
+                    },
+                },
+            },
+        )
+        health = _engine_health(app, True)
+        self.assertEqual(health["selected_symbol_contiguous_closed_candles"], 0)
+        self.assertEqual(health["timeframe_history_progress"], "1m: 0/23 (contiguous closed candles)")
+        self.assertEqual(health["per_symbol_candle_progress"], "BTC_USDT 1m=0/23")
+
     def test_report_distinguishes_contiguous_candles_from_retained_history(self):
         import time
         from ai_diagnostics import build_engine_health_report_lines
