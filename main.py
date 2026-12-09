@@ -2245,7 +2245,7 @@ class FuturesAnalyzerApp(App):
             self.update_auto_status("قفل انحصاری اجرای برنامه در حافظه داخلی برقرار است؛ شبیه‌ساز فقط آزمایشی است و سفارش واقعی ارسال نمی‌کند.")
 
     def start_read_only_market_data(self):
-        """Start public candle collection and persist its explicit read-only intent."""
+        """Start public collection and persist read-only or paused-position monitor mode."""
         symbol = str(getattr(self, "current_symbol", "BTC_USDT")).upper()
         if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
             self.update_auto_status("نماد برای پایش داده معتبر نیست.")
@@ -2396,7 +2396,7 @@ class FuturesAnalyzerApp(App):
         self.update_auto_status(message + intent_warning)
 
     def stop_read_only_market_data(self, timeout=3.0, reason="manual_stop"):
-        """Stop the independent collector and clear only its explicit resume intent."""
+        """Stop independent collection, or retain a shared stream needed for position protection."""
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         paper_thread = getattr(self, "auto_trader_thread", None)
         if paper_thread is not None and paper_thread.is_alive() and getattr(
@@ -2865,9 +2865,10 @@ class FuturesAnalyzerApp(App):
             args=(symbol, builder, engine),
             daemon=True,
         )
-        # Persist only an explicit paper-mode request. A later Activity/process
-        # recreation may restore this monitor, but the normal safety gate and
-        # persisted position reconciliation still run before any paper scan.
+        # Persist whether this is an explicitly enabled paper runner or a
+        # paused recovery worker. Activity/process recreation may restore the
+        # latter for position protection, but entries stay disabled until a
+        # fresh manual Start action.
         self.market_monitor_intent_path = os.path.join(
             self.user_data_dir, "market-monitor-intent.json"
         )
@@ -4662,7 +4663,7 @@ class FuturesAnalyzerApp(App):
     def on_resume(self):
         # Refresh the verified order book, then recover a monitor whose worker
         # died while Android suspended or reclaimed the process. An explicit
-        # stop clears the durable intent, so it is never overridden here.
+        # stopped intent is durable and is never overridden here.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
