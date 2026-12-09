@@ -182,10 +182,9 @@ def _engine_health(app, worker_alive):
         # Readiness is based on the newest contiguous closed suffix, never
         # the retained archive total. Keep the older count only as a fallback
         # for diagnostic snapshots produced before this field existed.
-        one_minute_count = builder_status.get(
-            "contiguous_closed_candles",
-            builder_status.get("closed_candles", counts.get("1", 0)),
-        )
+        # Archived/retained candles do not prove a continuous suffix.
+        # Missing continuity metadata must remain a hard zero in diagnostics.
+        one_minute_count = builder_status.get("contiguous_closed_candles", 0)
         if type(one_minute_count) is int and one_minute_count >= 0:
             result["selected_symbol_contiguous_closed_candles"] = one_minute_count
             result["timeframe_history_progress"] = (
@@ -221,12 +220,10 @@ def _engine_health(app, worker_alive):
             builder_status = status.get("builder") if isinstance(status, dict) else None
             counts = status.get("timeframe_closed_candles") if isinstance(status, dict) else None
             counts = counts if isinstance(counts, dict) else {}
+            # Never substitute retained archive totals for continuity.
             one = (
-                builder_status.get(
-                    "contiguous_closed_candles",
-                    builder_status.get("closed_candles", counts.get("1")),
-                )
-                if isinstance(builder_status, dict) else counts.get("1")
+                builder_status.get("contiguous_closed_candles", 0)
+                if isinstance(builder_status, dict) else 0
             )
             if type(one) is int and one >= 0:
                 progress.append("{} 1m={}/23".format(market, min(one, 23)))
