@@ -282,6 +282,15 @@ def _read_only_market_data_health(app):
     )
     if shared_stream:
         engine_health = _engine_health(app, True)
+        per_symbol = engine_health.get("per_symbol_health")
+        selected_symbol = str(getattr(app, "current_symbol", "")).upper()
+        selected_status = (
+            per_symbol.get(selected_symbol)
+            if isinstance(per_symbol, dict) else None
+        )
+        selected_status = selected_status if isinstance(selected_status, dict) else {}
+        builder_status = selected_status.get("builder")
+        builder_status = builder_status if isinstance(builder_status, dict) else {}
         return {
             "state": (
                 "SHARED_STREAM_ACTIVE"
@@ -305,7 +314,7 @@ def _read_only_market_data_health(app):
             "last_reconnect_delay_seconds": None,
             "connection_attempts": engine_health.get("retry_attempt", 0),
             "successful_connections": engine_health.get("reconnect_count", 0) + 1,
-            "builder_gaps": 0,
+            "builder_gaps": builder_status.get("gaps", 0),
             "builder_contiguous_closed_candles": engine_health.get("selected_symbol_contiguous_closed_candles", 0),
             "builder_analysis_usable_closed_candles": engine_health.get("selected_symbol_usable_closed_candles", 0),
             "builder_fresh_contiguous_required": engine_health.get("selected_symbol_fresh_contiguous_required", False),
@@ -313,17 +322,17 @@ def _read_only_market_data_health(app):
             "builder_forming_adjacent": engine_health.get("selected_symbol_forming_adjacent", False),
             "builder_ready": engine_health.get("selected_symbol_builder_ready", False),
             "builder_ready_blockers": engine_health.get("selected_symbol_ready_blockers", []),
-            "builder_reconnect_count": engine_health.get("reconnect_count", 0),
-            "builder_history_clear_count": engine_health.get("reconnect_history_clear_count", 0),
-            "builder_last_history_clear_reason": engine_health.get("reconnect_last_history_clear_reason", ""),
-            "builder_last_gap_missing_minutes": engine_health.get("reconnect_last_gap_missing_minutes"),
-            "builder_partial_buckets_discarded": engine_health.get("reconnect_partial_buckets_discarded", 0),
-            "builder_last_reset_reason": engine_health.get("reconnect_last_reset_reason", ""),
-            "builder_reconnect_check_pending": False,
-            "builder_reconnect_warmup_pending": False,
-            "builder_has_forming_candle": False,
-            "builder_forming_open_time_ms": None,
-            "builder_last_trade_timestamp_ms": None,
+            "builder_reconnect_count": builder_status.get("reconnect_count", engine_health.get("reconnect_count", 0)),
+            "builder_history_clear_count": builder_status.get("history_clear_count", engine_health.get("reconnect_history_clear_count", 0)),
+            "builder_last_history_clear_reason": builder_status.get("last_history_clear_reason", engine_health.get("reconnect_last_history_clear_reason", "")),
+            "builder_last_gap_missing_minutes": builder_status.get("last_gap_missing_minutes", engine_health.get("reconnect_last_gap_missing_minutes")),
+            "builder_partial_buckets_discarded": builder_status.get("partial_buckets_discarded", engine_health.get("reconnect_partial_buckets_discarded", 0)),
+            "builder_last_reset_reason": builder_status.get("last_reset_reason", engine_health.get("reconnect_last_reset_reason", "")),
+            "builder_reconnect_check_pending": builder_status.get("reconnect_check_pending", False),
+            "builder_reconnect_warmup_pending": builder_status.get("reconnect_warmup_pending", False),
+            "builder_has_forming_candle": builder_status.get("has_forming_candle", False),
+            "builder_forming_open_time_ms": builder_status.get("forming_open_time_ms"),
+            "builder_last_trade_timestamp_ms": builder_status.get("last_trade_timestamp_ms"),
             "last_finalize_reason": "",
         }
 
