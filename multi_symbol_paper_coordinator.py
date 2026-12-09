@@ -344,6 +344,12 @@ class MultiSymbolPaperCoordinator:
                 fifteen_minute_confirmation_ready = False
                 timeframe_agreement = False
                 timeframe_entry_trigger = one_minute_ready
+                # Keep the exact event timestamp beside the same locked
+                # builder snapshot so shared-stream diagnostics never combine
+                # fields from different candle updates.
+                builder_status["last_trade_timestamp_ms"] = (
+                    state["builder"].last_timestamp_ms
+                )
                 result[symbol] = {
                     "accepted_trades": state["accepted_trades"],
                     "rejected_trades": state["rejected_trades"],
