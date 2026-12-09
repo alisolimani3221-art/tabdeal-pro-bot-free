@@ -268,54 +268,66 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("self.auto_multi_symbol_coordinator = None", start_method)
 
 
-    def test_resume_never_autostarts_either_previously_requested_monitor(self):
-        clock = Mock()
+    def test_saved_monitor_intent_restores_the_matching_mode(self):
         app = LifecycleHarness(self.temp.name)
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
         app._start_order_book_polling_if_verified = Mock()
         app._schedule_automatic_market_check = Mock()
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
 
-        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
-            for mode, symbol in (("paper", "ETH_USDT"), ("read_only", "BTC_USDT")):
-                with self.subTest(mode=mode):
-                    save_market_monitor_intent(
-                        os.path.join(self.temp.name, "market-monitor-intent.json"),
-                        symbol, mode=mode,
-                    )
-                    app.on_resume()
-                    self.assertFalse(app._resume_paper_monitor_if_requested())
-                    self.assertFalse(app._schedule_paper_monitor_resume(delay=0.8))
+        for mode, symbol in (("paper", "ETH_USDT"), ("read_only", "BTC_USDT")):
+            with self.subTest(mode=mode):
+                save_market_monitor_intent(path, symbol, mode=mode)
+                self.assertTrue(app._resume_paper_monitor_if_requested())
+                if mode == "paper":
+                    app.start_auto_paper_trader.assert_called_once_with()
+                    app.start_read_only_market_data.assert_not_called()
+                else:
+                    app.start_read_only_market_data.assert_called_once_with()
+                app.start_auto_paper_trader.reset_mock()
+                app.start_read_only_market_data.reset_mock()
+                clear_market_monitor_intent(path)
 
+        app._schedule_automatic_market_check.assert_not_called()
+        self.assertIsNone(load_market_monitor_intent(path))
+
+    def test_clean_install_defaults_to_paper_only_btc(self):
+        app = LifecycleHarness(self.temp.name)
+        app.start_auto_paper_trader = Mock()
+        app.start_read_only_market_data = Mock()
+        self.assertTrue(app._resume_paper_monitor_if_requested())
+        app.start_auto_paper_trader.assert_called_once_with()
+        app.start_read_only_market_data.assert_not_called()
+
+    def test_explicit_stop_is_not_overridden_on_next_start(self):
+        state_path = os.path.join(self.temp.name, "paper-engine-state.json")
+        Path(state_path).write_text("{}", encoding="utf-8")
+        app = LifecycleHarness(self.temp.name)
+        app.start_auto_paper_trader = Mock()
+        app.start_read_only_market_data = Mock()
+        self.assertFalse(app._resume_paper_monitor_if_requested())
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
-        app._schedule_automatic_market_check.assert_not_called()
-        self.assertEqual(clock.schedule_once.call_count, 0)
-        self.assertFalse(hasattr(app, "current_symbol"))
-        self.assertIsNotNone(load_market_monitor_intent(
-            os.path.join(self.temp.name, "market-monitor-intent.json")
-        ))
 
-    def test_on_start_never_autostarts_a_persisted_monitor_intent(self):
-        for mode in ("paper", "read_only"):
-            with self.subTest(mode=mode):
-                save_market_monitor_intent(
-                    os.path.join(self.temp.name, "market-monitor-intent.json"),
-                    "BTC_USDT", mode=mode,
-                )
-                clock = Mock()
-                with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
-                    app = LifecycleHarness(self.temp.name)
-                    app.start_auto_paper_trader = Mock()
-                    app.start_read_only_market_data = Mock()
-                    app.on_start()
-                app.start_auto_paper_trader.assert_not_called()
-                app.start_read_only_market_data.assert_not_called()
-                self.assertEqual(clock.schedule_once.call_count, 0)
-                app.on_stop()
-                clear_market_monitor_intent(
-                    os.path.join(self.temp.name, "market-monitor-intent.json")
-                )
+    def test_on_start_schedules_saved_monitor_restore_after_ui_start(self):
+        save_market_monitor_intent(
+            os.path.join(self.temp.name, "market-monitor-intent.json"),
+            "BTC_USDT", mode="paper",
+        )
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            app = LifecycleHarness(self.temp.name)
+            app.start_auto_paper_trader = Mock()
+            app.start_read_only_market_data = Mock()
+            app.on_start()
+        self.assertEqual(clock.schedule_once.call_count, 1)
+        callback, delay = clock.schedule_once.call_args.args
+        self.assertEqual(delay, 1.5)
+        app.start_auto_paper_trader.assert_not_called()
+        callback(0)
+        app.start_auto_paper_trader.assert_called_once_with()
+        app.on_stop()
 
     def test_explicit_stop_clears_persisted_monitor_intent(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
@@ -326,7 +338,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.stop_auto_paper_trader()
         self.assertIsNone(load_market_monitor_intent(path))
 
-    def test_on_start_keeps_ui_in_safe_mode_without_spawning_workers(self):
+    def test_on_start_keeps_ui_safe_and_schedules_deferred_monitor_start(self):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app = LifecycleHarness(self.temp.name)
@@ -334,7 +346,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app.start_read_only_market_data = Mock()
             app.on_start()
 
-        self.assertEqual(clock.schedule_once.call_count, 0)
+        self.assertEqual(clock.schedule_once.call_count, 1)
         self.assertTrue(app._safe_start_mode)
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
