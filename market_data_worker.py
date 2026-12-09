@@ -294,10 +294,10 @@ class ReadOnlyMarketDataWorker:
 
             def on_message(ws, message):
                 outcome = self.process_message(message)
-                if outcome.get("accepted"):
-                elif outcome.get("reason") not in {
-                    "non_trade_event", "symbol_mismatch", "stale_trade"
-                }:
+                if (not outcome.get("accepted")
+                        and outcome.get("reason") not in {
+                            "non_trade_event", "symbol_mismatch", "stale_trade"
+                        }):
                     self._publish(last_rejected_message=outcome.get("reason", "invalid"))
 
             def on_error(ws, error):
