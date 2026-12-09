@@ -122,6 +122,12 @@ class FakePopup:
 
 
 class AppLifecycleIntegrationTests(unittest.TestCase):
+    def test_startup_warmup_uses_contiguous_not_archived_candle_count(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        self.assertIn('startup_builder_status.get("contiguous_closed_candles", 0)', source)
+        self.assertIn(').format(contiguous_count)', source)
+        self.assertNotIn('retained_count = min(builder.status()["closed_candles"], 23)', source)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
 
