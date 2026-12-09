@@ -2645,8 +2645,8 @@ class FuturesAnalyzerApp(App):
         confirm.bind(on_press=confirm_rearm)
         popup.open()
 
-    def start_auto_paper_trader(self):
-        """Start a one-symbol, foreground-only paper simulation; never live orders."""
+    def start_auto_paper_trader(self, entries_paused=False):
+        """Start the paper worker; entries are enabled only by an explicit manual tap."""
         # Do not reset live telemetry when the operator taps Start again
         # while the existing worker is still running.
         if self.auto_trader_thread is not None and self.auto_trader_thread.is_alive():
@@ -2655,18 +2655,30 @@ class FuturesAnalyzerApp(App):
                 self.update_auto_status("شبیه‌ساز فعال است اما وضعیت موتور در دسترس نیست؛ تغییری اعمال نشد.")
                 return
             try:
-                engine.set_entries_paused(False)
+                engine.set_entries_paused(bool(entries_paused))
                 self._persist_paper_engine_state(engine)
+                save_market_monitor_intent(
+                    os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                    str(getattr(self, "current_symbol", "BTC_USDT")).upper(),
+                    mode="paper_monitor" if entries_paused else "paper",
+                )
             except Exception as exc:
                 self.update_auto_status(
-                    "بازگشت از حالت فقط داده انجام نشد: " + type(exc).__name__
+                    "تغییر مجوز ورودهای آزمایشی انجام نشد: " + type(exc).__name__
                 )
                 return
-            self.read_only_shared_stream_mode = False
-            self.update_auto_status(
-                "حالت فقط داده لغو شد؛ ورودهای آزمایشی دوباره مجاز شدند. "
-                "اتصال موجود حفظ شده و اتصال تکراری ساخته نشد."
-            )
+            self.read_only_shared_stream_mode = bool(entries_paused)
+            if entries_paused:
+                self.update_auto_status(
+                    "پایش خودکار فقط‌داده ادامه دارد؛ ورود جدید قفل است و "
+                    "مدیریت موقعیت احتمالی فعال می‌ماند. برای اجازهٔ معامله، "
+                    "دکمهٔ «شروع آزمایش» را دستی بزنید."
+                )
+            else:
+                self.update_auto_status(
+                    "ورودهای آزمایشی با فرمان دستی فعال شدند؛ اتصال موجود حفظ شد "
+                    "و اتصال تکراری ساخته نشد."
+                )
             return
 
         self.auto_health_lock = threading.RLock()
@@ -2825,11 +2837,11 @@ class FuturesAnalyzerApp(App):
                     capital=self.capital_usdt, risk_percent=0.5, max_leverage=3,
                     max_trade_loss_usdt=1.0, daily_loss_limit_usdt=3.0,
                 )
-            # This handler is the explicit operator action to start paper trading.
-            # Read-only monitoring sets entries_paused=True in its own start path;
-            # a manual paper start must therefore explicitly allow new paper entries.
-            # Persist the selected mode so diagnostics and recovery agree.
-            engine.set_entries_paused(False)
+            # A process/activity recovery may run the paper worker in paused
+            # monitor mode so an already-open position remains protected. The
+            # normal UI button passes entries_paused=False and explicitly allows
+            # new paper entries.
+            engine.set_entries_paused(bool(entries_paused))
             self._persist_paper_engine_state(engine)
         except Exception as exc:
             self._update_engine_health(
@@ -2860,7 +2872,10 @@ class FuturesAnalyzerApp(App):
             self.user_data_dir, "market-monitor-intent.json"
         )
         try:
-            save_market_monitor_intent(self.market_monitor_intent_path, symbol, mode="paper")
+            save_market_monitor_intent(
+                self.market_monitor_intent_path, symbol,
+                mode="paper_monitor" if entries_paused else "paper",
+            )
         except Exception as intent_error:
             # Keep the current foreground session usable, but make the lost
             # lifecycle persistence visible rather than silently claiming recovery.
@@ -2868,6 +2883,7 @@ class FuturesAnalyzerApp(App):
                 "ذخیرهٔ درخواست ادامهٔ پایش ناموفق بود: "
                 + type(intent_error).__name__
             )
+        self.read_only_shared_stream_mode = bool(entries_paused)
         self.auto_trader_thread.start()
         # Start the foreground service while the Activity is visibly active;
         # Android 12+ restricts starting foreground services from background.
@@ -2895,9 +2911,17 @@ class FuturesAnalyzerApp(App):
                 "گرم‌سازی یک‌دقیقه‌ای: {}/۲۳ کندل بسته و پیوسته؛ "
                 "تا تکمیل تاریخچه، ورود آزمایشی قفل است."
             ).format(contiguous_count)
-        status_text = (
-            "در حال اتصال به جریان معاملات " + symbol + ".\n"
-            "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ سقف زیان هر معامله: ۱ USDT؛ "
+        if entries_paused:
+            status_text = (
+                "پایش خودکار فقط‌داده فعال است؛ موتور برای مدیریت موقعیت احتمالی زنده است، "
+                "اما ورودهای جدید قفل‌اند. برای فعال‌کردن معامله، دکمه شروع را دستی بزنید.\n"
+                + warmup_text + "\n" + candle_cache_note
+                + " هیچ سفارش واقعی ارسال نمی‌شود."
+            )
+        else:
+            status_text = (
+                "در حال اتصال به جریان معاملات " + symbol + ".\n"
+                "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ سقف زیان هر معامله: ۱ USDT؛ "
             "سقف زیان روزانه: ۳ USDT با بازنشانی هر روز UTC.\n"
             + warmup_text + "\n" + candle_cache_note
             + " هیچ سفارش واقعی ارسال نمی‌شود."
@@ -4598,10 +4622,11 @@ class FuturesAnalyzerApp(App):
             self.current_symbol = saved_symbol
             if mode == "read_only":
                 self.start_read_only_market_data()
-            elif mode == "paper":
-                # Paper mode is restored only from a previously explicit
-                # operator start; a clean install never starts the engine.
-                self.start_auto_paper_trader()
+            elif mode in ("paper", "paper_monitor"):
+                # Restore the market/risk worker only in entry-paused mode.
+                # Any open paper position still receives stop/target management,
+                # but a new position requires a fresh manual Start action.
+                self.start_auto_paper_trader(entries_paused=True)
             else:
                 self.update_auto_status("حالت ذخیره‌شده نامعتبر است؛ شروع خودکار مسدود شد.")
                 return False
@@ -4656,8 +4681,8 @@ class FuturesAnalyzerApp(App):
             data_alive = data_thread is not None and data_thread.is_alive()
             mode = intent.get("mode", "paper")
             # A live paper thread is not proof that an independent read-only
-            # worker is running. In read-only mode, accept the shared paper
-            # socket only when the explicit hand-off flag and engine both exist.
+            # worker is running. In read-only or paused-paper mode, accept the
+            # shared socket only when the hand-off flag and engine both exist.
             if mode == "stopped":
                 return True
             if mode == "read_only":
@@ -4667,8 +4692,10 @@ class FuturesAnalyzerApp(App):
                     and getattr(self, "auto_engine", None) is not None
                 )
                 monitor_alive = data_alive or shared_read_only_alive
-            else:
+            elif mode in ("paper", "paper_monitor"):
                 monitor_alive = paper_alive
+            else:
+                monitor_alive = False
             if not monitor_alive:
                 self._schedule_paper_monitor_resume(0.5)
         return True
