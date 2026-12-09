@@ -818,6 +818,8 @@ class PaperTradingEngine:
                 raise RuntimeError("only a DATA_GAP halt can use market-history recovery")
             if self.position is not None:
                 raise RuntimeError("open paper position must be closed before data-gap recovery")
+            if _utc_date_key() < self.daily_loss_date:
+                raise RuntimeError("UTC clock moved backwards behind the persisted daily risk date")
             self._refresh_daily_period()
             if self.cash <= self.daily_loss_floor:
                 self.halt_reason = "DAILY_MAX_LOSS"
