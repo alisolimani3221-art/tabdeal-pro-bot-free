@@ -268,8 +268,9 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("self.auto_multi_symbol_coordinator = None", start_method)
 
 
-    def test_saved_monitor_intent_restores_the_matching_mode(self):
+    def test_saved_monitor_intent_restores_the_matching_mode_and_symbol(self):
         app = LifecycleHarness(self.temp.name)
+        app.current_symbol = "BTC_USDT"
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
         app._start_order_book_polling_if_verified = Mock()
@@ -280,6 +281,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 save_market_monitor_intent(path, symbol, mode=mode)
                 self.assertTrue(app._resume_paper_monitor_if_requested())
+                self.assertEqual(app.current_symbol, symbol)
                 if mode == "paper":
                     app.start_auto_paper_trader.assert_called_once_with()
                     app.start_read_only_market_data.assert_not_called()
@@ -291,6 +293,19 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
         app._schedule_automatic_market_check.assert_not_called()
         self.assertIsNone(load_market_monitor_intent(path))
+
+    def test_invalid_saved_monitor_symbol_fails_closed(self):
+        app = LifecycleHarness(self.temp.name)
+        app.start_auto_paper_trader = Mock()
+        app.start_read_only_market_data = Mock()
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        Path(path).write_text(
+            '{"symbol":"BTC/USDT","mode":"paper","version":1}',
+            encoding="utf-8",
+        )
+        self.assertFalse(app._resume_paper_monitor_if_requested())
+        app.start_auto_paper_trader.assert_not_called()
+        app.start_read_only_market_data.assert_not_called()
 
     def test_clean_install_defaults_to_paper_only_btc(self):
         app = LifecycleHarness(self.temp.name)
