@@ -4603,11 +4603,23 @@ class FuturesAnalyzerApp(App):
         return True
 
     def on_resume(self):
-        # Returning to the Activity may refresh an already-verified order-book
-        # display, but it must never start either market monitor or paper engine.
+        # Refresh the verified order book, then recover a monitor whose worker
+        # died while Android suspended or reclaimed the process. An explicit
+        # stop clears the durable intent, so it is never overridden here.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        intent = load_market_monitor_intent(intent_path)
+        if intent:
+            paper_thread = getattr(self, "auto_trader_thread", None)
+            data_thread = getattr(self, "read_only_market_data_thread", None)
+            paper_alive = paper_thread is not None and paper_thread.is_alive()
+            data_alive = data_thread is not None and data_thread.is_alive()
+            mode = intent.get("mode", "paper")
+            monitor_alive = paper_alive or (mode == "read_only" and data_alive)
+            if not monitor_alive:
+                self._schedule_paper_monitor_resume(0.5)
         return True
 
     def _start_order_book_polling_if_verified(self):
