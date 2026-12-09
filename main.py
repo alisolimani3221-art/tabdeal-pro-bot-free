@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.95"
+APP_VERSION = "1.96"
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
@@ -4547,23 +4547,50 @@ class FuturesAnalyzerApp(App):
         Clock.schedule_once(run_check, max(0.1, float(delay)))
 
     def _resume_paper_monitor_if_requested(self):
-        """Never auto-start a monitor; saved intent is metadata, not permission."""
+        """Restore a saved mode, or start paper-only BTC monitoring on first install.
+
+        A cleared intent plus an existing engine-state file means the operator
+        stopped the monitor; never override that choice. A clean install has
+        neither file and starts the safe paper-only mode automatically.
+        """
         self._monitor_resume_pending = False
-        path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
-        intent = load_market_monitor_intent(path)
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        state_path = os.path.join(self.user_data_dir, "paper-engine-state.json")
+        intent = load_market_monitor_intent(intent_path)
         if intent:
-            mode_label = "پایش فقط داده" if intent.get("mode") == "read_only" else "موتور آزمایشی"
+            if intent.get("mode") == "read_only":
+                self.start_read_only_market_data()
+            else:
+                self.start_auto_paper_trader()
+            return True
+        if os.path.exists(intent_path):
             self.update_auto_status(
-                "درخواست قبلی {} ذخیره است، اما برای ایمنی پس از بازگشت برنامه "
-                "هیچ بخشی خودکار شروع نمی‌شود؛ برای فعال‌سازی، دکمه مربوطه را دستی بزنید."
-                .format(mode_label)
+                "درخواست شروع قبلی قابل‌خواندن نیست؛ برای ایمنی شروع خودکار انجام نشد."
             )
+            return False
+        if not os.path.exists(state_path):
+            self.update_auto_status(
+                "نصب تازه شناسایی شد؛ پایش BTC و موتور فقط آزمایشی خودکار شروع می‌شوند."
+            )
+            self.start_auto_paper_trader()
+            return True
+        self.update_auto_status(
+            "شروع خودکار خاموش است؛ توقف قبلی شما حفظ شده است. برای شروع، «شروع آزمایش» را بزنید."
+        )
         return False
 
-    def _schedule_paper_monitor_resume(self, delay=1.0):
-        """Intentionally do not schedule monitor startup; activation is always manual."""
-        self._monitor_resume_pending = False
-        return False
+    def _schedule_paper_monitor_resume(self, delay=1.5):
+        """Start the saved monitor after the Kivy UI and safety locks are ready."""
+        if getattr(self, "_monitor_resume_pending", False):
+            return False
+        self._monitor_resume_pending = True
+
+        def resume(_dt):
+            if getattr(self, "_monitor_resume_pending", False):
+                self._resume_paper_monitor_if_requested()
+
+        Clock.schedule_once(resume, max(0.2, float(delay)))
+        return True
 
     def on_resume(self):
         # Returning to the Activity may refresh an already-verified order-book
@@ -4651,29 +4678,24 @@ class FuturesAnalyzerApp(App):
                     "{}: {}".format(type(exc).__name__, str(exc)[:160])
                 )
 
-        # v1.73 safe-start isolation:
-        # Keep launch limited to the Kivy UI and local diagnostics. The previous
-        # startup path launched the paper stream, a fallback read-only stream,
-        # and a REST connectivity scan within 1.5 seconds of each other. This
-        # diagnostic build intentionally starts none of them automatically.
-        # No exchange orders are possible in this release. User-triggered
-        # controls remain available after the home screen is stable.
+        # Keep the UI-first startup boundary, then start exactly one market
+        # stream after the screen and runtime safety locks are ready. A clean
+        # install defaults to paper-only BTC; saved mode intent is restored.
+        # An explicit prior stop is respected. Live orders remain disabled.
         self._safe_start_mode = True
-        # Both the read-only collector and paper engine are manual controls.
-        # Persisted intent is diagnostic metadata only; never auto-start either
-        # worker or trigger a connection check after process recreation.
         self._monitor_resume_pending = False
         try:
             if getattr(self, "connection", None) is not None:
                 self.connection.text = fa(
-                    "برنامه در حالت شروع ایمن اجرا شد؛ برای اتصال بازار، بررسی اتصال را دستی بزنید."
+                    "برنامه آماده شد؛ پایش بازار و موتور فقط آزمایشی پس از آماده‌شدن صفحه شروع می‌شوند."
                 )
             if getattr(self, "analysis", None) is not None:
                 self.analysis.text = fa(
-                    "شروع خودکار موتور و جریان بازار در این نسخهٔ تشخیصی غیرفعال است."
+                    "حالت خودکار فقط آزمایشی است؛ ورود فقط پس از تکمیل ۲۳ کندل معتبر BTC بررسی می‌شود."
                 )
         except Exception:
             pass
+        self._schedule_paper_monitor_resume(1.5)
 
     def on_stop(self):
         # on_stop can run when the Activity closes even though the user only
