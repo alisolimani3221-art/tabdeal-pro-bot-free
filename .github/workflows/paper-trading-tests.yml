@@ -20,6 +20,7 @@ on:
       - fix/v1.86-diagnostic-contiguous-candle-readiness-20261207
       - fix/v1.87-report-true-contiguous-candle-count-20261207
       - fix/v1.88-four-reliability-audits-20261207
+      - fix/v1.98-auto-readonly-manual-paper-20261209
     paths:
       - '**.py'
       - 'tests/**'
