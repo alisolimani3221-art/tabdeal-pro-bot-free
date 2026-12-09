@@ -142,6 +142,34 @@ class PaperTraderTests(unittest.TestCase):
         self.assertTrue(result["rearmed"])
         self.assertFalse(engine.halted)
 
+    def test_data_gap_risk_readiness_is_read_only_across_utc_rollover(self):
+        from datetime import date
+        engine = PaperTradingEngine(capital=8.0)
+        engine.daily_loss_date = "2026-12-08"
+        engine.daily_start_equity = 7.5
+        engine.halted = True
+        engine.halt_reason = "DATA_GAP"
+        self.assertIsNone(engine.data_gap_rearm_block_reason(date(2026, 12, 9)))
+        self.assertEqual(engine.daily_loss_date, "2026-12-08")
+        self.assertEqual(engine.daily_start_equity, 7.5)
+        result = engine.rearm_after_data_gap()
+        self.assertTrue(result["rearmed"])
+        self.assertEqual(engine.daily_loss_date, date.today().isoformat())
+        self.assertEqual(engine.daily_start_equity, engine.cash)
+
+    def test_data_gap_risk_readiness_rejects_utc_clock_rollback(self):
+        from datetime import date
+        engine = PaperTradingEngine(capital=8.0)
+        engine.daily_loss_date = "2026-12-09"
+        engine.halted = True
+        engine.halt_reason = "DATA_GAP"
+        self.assertEqual(
+            engine.data_gap_rearm_block_reason(date(2026, 12, 8)),
+            "UTC_CLOCK_INVALID",
+        )
+        with self.assertRaisesRegex(RuntimeError, "UTC clock moved backwards"):
+            engine._refresh_daily_period(date(2026, 12, 8))
+
     def test_paused_entries_block_new_position_openings(self):
         engine = PaperTradingEngine(capital=8.0)
         state = engine.set_entries_paused(True)
