@@ -2859,7 +2859,10 @@ class FuturesAnalyzerApp(App):
         # Start the foreground service while the Activity is visibly active;
         # Android 12+ restricts starting foreground services from background.
         keepalive_started = self._start_background_market_service()
-        retained_count = min(builder.status()["closed_candles"], 23)
+        startup_builder_status = builder.status()
+        contiguous_count = min(
+            int(startup_builder_status.get("contiguous_closed_candles", 0)), 23
+        )
         # The worker may not have finished constructing its coordinator yet.
         # Startup status is informational only: never let a missing asynchronous
         # object raise on Kivy's UI thread and close the whole application.
@@ -2878,7 +2881,7 @@ class FuturesAnalyzerApp(App):
             warmup_text = (
                 "گرم‌سازی یک‌دقیقه‌ای: {}/۲۳ کندل بسته و پیوسته؛ "
                 "تا تکمیل تاریخچه، ورود آزمایشی قفل است."
-            ).format(retained_count)
+            ).format(contiguous_count)
         status_text = (
             "در حال اتصال به جریان معاملات " + symbol + ".\n"
             "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ سقف زیان هر معامله: ۱ USDT؛ "
