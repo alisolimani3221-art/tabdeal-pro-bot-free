@@ -375,6 +375,38 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertFalse(thread.is_alive(), "worker did not stop after explicit stop")
 
 
+class SafeWebSocketCloseTests(unittest.TestCase):
+    def test_already_cleared_app_socket_is_ignored(self):
+        from market_data_worker import _safe_close_websocket
+        app = SimpleNamespace(sock=None)
+        app.close = lambda: self.fail("close must not run after app.sock is cleared")
+        self.assertFalse(_safe_close_websocket(app))
+
+    def test_already_cleared_transport_socket_is_ignored(self):
+        from market_data_worker import _safe_close_websocket
+        app = SimpleNamespace(sock=SimpleNamespace(sock=None))
+        app.close = lambda: self.fail("close must not run after transport socket is cleared")
+        self.assertFalse(_safe_close_websocket(app))
+
+    def test_live_socket_is_closed(self):
+        from market_data_worker import _safe_close_websocket
+        transport = object()
+        app = SimpleNamespace(sock=SimpleNamespace(sock=transport), closed=False)
+        def close():
+            app.closed = True
+            app.sock = None
+        app.close = close
+        self.assertTrue(_safe_close_websocket(app))
+        self.assertTrue(app.closed)
+
+    def test_test_double_without_sock_attribute_still_closes(self):
+        from market_data_worker import _safe_close_websocket
+        app = SimpleNamespace(closed=False)
+        app.close = lambda: setattr(app, "closed", True)
+        self.assertTrue(_safe_close_websocket(app))
+        self.assertTrue(app.closed)
+
+
 if __name__ == "__main__":
     unittest.main()
 
