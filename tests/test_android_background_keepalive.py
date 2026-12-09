@@ -151,12 +151,12 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("data_worker.is_alive()", start)
         self.assertIn("self._stop_background_market_service()", start)
 
-    def test_safe_start_does_not_launch_market_workers_automatically(self):
+    def test_safe_start_defers_automatic_paper_start_until_ui_is_ready(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         start = source[source.index("    def _on_start_unprotected(self):"):]
         self.assertIn("self._safe_start_mode = True", start)
-        self.assertIn("شروع خودکار موتور و جریان بازار", start)
-        self.assertNotIn("Clock.schedule_once(\\n            lambda _dt: self.start_auto_paper_trader()", start)
+        self.assertIn("self._schedule_paper_monitor_resume(1.5)", start)
+        self.assertNotIn("self.start_auto_paper_trader()", start)
         self.assertNotIn("self.start_read_only_market_data()", start)
         self.assertNotIn("auto_check(delay=1.2, force=True)", start)
 
