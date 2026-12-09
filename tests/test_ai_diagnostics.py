@@ -284,8 +284,14 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "subscribed_symbols": ["BTC_USDT", "BNB_USDT"],
                 "candidate_symbols": ["BNB_USDT"],
                 "per_symbol_health": {
-                    "BTC_USDT": {"builder": {"closed_candles": 33}},
-                    "BNB_USDT": {"builder": {"closed_candles": 20}},
+                    "BTC_USDT": {"builder": {
+                        "closed_candles": 33,
+                        "contiguous_closed_candles": 23,
+                    }},
+                    "BNB_USDT": {"builder": {
+                        "closed_candles": 20,
+                        "contiguous_closed_candles": 20,
+                    }},
                 },
             },
             current_symbol="BTC_USDT",
@@ -488,7 +494,10 @@ class AIDiagnosticContextTests(unittest.TestCase):
                         "timeframe_closed_candles": {
                             "1": 0, "5": 0, "15": 0,
                         },
-                        "builder": {"closed_candles": 6},
+                        "builder": {
+                            "closed_candles": 6,
+                            "contiguous_closed_candles": 6,
+                        },
                     }
                 },
             },
