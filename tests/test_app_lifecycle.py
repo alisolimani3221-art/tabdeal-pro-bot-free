@@ -253,7 +253,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_start_callback_does_not_read_worker_local_coordinator_before_ready(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        start_at = source.index("    def start_auto_paper_trader(self):")
+        start_at = source.index("    def start_auto_paper_trader(self, entries_paused=False):")
         end_at = source.index("\n    def _stop_auto_worker", start_at)
         start_method = source[start_at:end_at]
 
@@ -359,7 +359,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(delay, 1.5)
         app.start_auto_paper_trader.assert_not_called()
         callback(0)
-        app.start_auto_paper_trader.assert_called_once_with()
+        app.start_auto_paper_trader.assert_called_once_with(entries_paused=True)
         app.on_stop()
 
     def test_stopped_intent_is_not_restarted_on_resume(self):
