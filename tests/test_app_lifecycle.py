@@ -122,6 +122,12 @@ class FakePopup:
 
 
 class AppLifecycleIntegrationTests(unittest.TestCase):
+    def test_startup_warmup_uses_contiguous_not_archived_candle_count(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        self.assertIn('startup_builder_status.get("contiguous_closed_candles", 0)', source)
+        self.assertIn(').format(contiguous_count)', source)
+        self.assertNotIn('retained_count = min(builder.status()["closed_candles"], 23)', source)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
 
@@ -576,14 +582,12 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("position market stale; protective gap close failed", source)
         self.assertIn("شبیه‌ساز متوقف شد", source)
 
-    def test_brief_position_market_silence_does_not_close_position_or_reset_stream(self):
+    def test_market_silence_is_not_misclassified_as_transport_failure(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        start = source.index("            def monitor_stream_silence():")
-        end = source.index("\n            watchdog_thread =", start)
-        monitor = source[start:end]
-        self.assertNotIn("position_age", monitor)
-        self.assertNotIn("reconnect_force_close_symbol = position_symbol", monitor)
-        self.assertIn("stream_watchdog.is_stale()", monitor)
+        self.assertNotIn("monitor_stream_silence", source)
+        self.assertNotIn("TradeStreamWatchdog", source)
+        self.assertIn("ping_interval=20", source)
+        self.assertIn("ping_timeout=10", source)
 
     def test_websocket_close_callback_records_close_reason_for_diagnostics(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")

@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.93"
+APP_VERSION = "1.95"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -162,15 +162,29 @@ def _engine_health(app, worker_alive):
     if isinstance(selected_status, dict):
         builder_status = selected_status.get("builder")
         builder_status = builder_status if isinstance(builder_status, dict) else {}
+        # Preserve a bounded, explicit snapshot for the shared-stream view.
+        # The complete per-symbol mapping is intentionally not copied into
+        # diagnostics because it can contain unbounded or unrelated data.
+        snapshot_keys = (
+            "gaps", "reconnect_count", "history_clear_count",
+            "last_history_clear_reason", "last_gap_missing_minutes",
+            "partial_buckets_discarded", "last_reset_reason",
+            "reconnect_check_pending", "reconnect_warmup_pending",
+            "has_forming_candle", "forming_open_time_ms",
+            "last_trade_timestamp_ms",
+        )
+        result["selected_symbol_builder_status"] = {
+            key: _safe_value(builder_status[key])
+            for key in snapshot_keys if key in builder_status
+        }
         counts = selected_status.get("timeframe_closed_candles")
         counts = counts if isinstance(counts, dict) else {}
         # Readiness is based on the newest contiguous closed suffix, never
         # the retained archive total. Keep the older count only as a fallback
         # for diagnostic snapshots produced before this field existed.
-        one_minute_count = builder_status.get(
-            "contiguous_closed_candles",
-            builder_status.get("closed_candles", counts.get("1", 0)),
-        )
+        # Archived/retained candles do not prove a continuous suffix.
+        # Missing continuity metadata must remain a hard zero in diagnostics.
+        one_minute_count = builder_status.get("contiguous_closed_candles", 0)
         if type(one_minute_count) is int and one_minute_count >= 0:
             result["selected_symbol_contiguous_closed_candles"] = one_minute_count
             result["timeframe_history_progress"] = (
@@ -206,12 +220,10 @@ def _engine_health(app, worker_alive):
             builder_status = status.get("builder") if isinstance(status, dict) else None
             counts = status.get("timeframe_closed_candles") if isinstance(status, dict) else None
             counts = counts if isinstance(counts, dict) else {}
+            # Never substitute retained archive totals for continuity.
             one = (
-                builder_status.get(
-                    "contiguous_closed_candles",
-                    builder_status.get("closed_candles", counts.get("1")),
-                )
-                if isinstance(builder_status, dict) else counts.get("1")
+                builder_status.get("contiguous_closed_candles", 0)
+                if isinstance(builder_status, dict) else 0
             )
             if type(one) is int and one >= 0:
                 progress.append("{} 1m={}/23".format(market, min(one, 23)))
@@ -282,6 +294,15 @@ def _read_only_market_data_health(app):
     )
     if shared_stream:
         engine_health = _engine_health(app, True)
+        per_symbol = engine_health.get("per_symbol_health")
+        selected_symbol = str(getattr(app, "current_symbol", "")).upper()
+        selected_status = (
+            per_symbol.get(selected_symbol)
+            if isinstance(per_symbol, dict) else None
+        )
+        selected_status = selected_status if isinstance(selected_status, dict) else {}
+        builder_status = engine_health.get("selected_symbol_builder_status")
+        builder_status = builder_status if isinstance(builder_status, dict) else {}
         return {
             "state": (
                 "SHARED_STREAM_ACTIVE"
@@ -305,7 +326,7 @@ def _read_only_market_data_health(app):
             "last_reconnect_delay_seconds": None,
             "connection_attempts": engine_health.get("retry_attempt", 0),
             "successful_connections": engine_health.get("reconnect_count", 0) + 1,
-            "builder_gaps": 0,
+            "builder_gaps": builder_status.get("gaps", 0),
             "builder_contiguous_closed_candles": engine_health.get("selected_symbol_contiguous_closed_candles", 0),
             "builder_analysis_usable_closed_candles": engine_health.get("selected_symbol_usable_closed_candles", 0),
             "builder_fresh_contiguous_required": engine_health.get("selected_symbol_fresh_contiguous_required", False),
@@ -313,17 +334,17 @@ def _read_only_market_data_health(app):
             "builder_forming_adjacent": engine_health.get("selected_symbol_forming_adjacent", False),
             "builder_ready": engine_health.get("selected_symbol_builder_ready", False),
             "builder_ready_blockers": engine_health.get("selected_symbol_ready_blockers", []),
-            "builder_reconnect_count": engine_health.get("reconnect_count", 0),
-            "builder_history_clear_count": engine_health.get("reconnect_history_clear_count", 0),
-            "builder_last_history_clear_reason": engine_health.get("reconnect_last_history_clear_reason", ""),
-            "builder_last_gap_missing_minutes": engine_health.get("reconnect_last_gap_missing_minutes"),
-            "builder_partial_buckets_discarded": engine_health.get("reconnect_partial_buckets_discarded", 0),
-            "builder_last_reset_reason": engine_health.get("reconnect_last_reset_reason", ""),
-            "builder_reconnect_check_pending": False,
-            "builder_reconnect_warmup_pending": False,
-            "builder_has_forming_candle": False,
-            "builder_forming_open_time_ms": None,
-            "builder_last_trade_timestamp_ms": None,
+            "builder_reconnect_count": builder_status.get("reconnect_count", engine_health.get("reconnect_count", 0)),
+            "builder_history_clear_count": builder_status.get("history_clear_count", engine_health.get("reconnect_history_clear_count", 0)),
+            "builder_last_history_clear_reason": builder_status.get("last_history_clear_reason", engine_health.get("reconnect_last_history_clear_reason", "")),
+            "builder_last_gap_missing_minutes": builder_status.get("last_gap_missing_minutes", engine_health.get("reconnect_last_gap_missing_minutes")),
+            "builder_partial_buckets_discarded": builder_status.get("partial_buckets_discarded", engine_health.get("reconnect_partial_buckets_discarded", 0)),
+            "builder_last_reset_reason": builder_status.get("last_reset_reason", engine_health.get("reconnect_last_reset_reason", "")),
+            "builder_reconnect_check_pending": builder_status.get("reconnect_check_pending", False),
+            "builder_reconnect_warmup_pending": builder_status.get("reconnect_warmup_pending", False),
+            "builder_has_forming_candle": builder_status.get("has_forming_candle", False),
+            "builder_forming_open_time_ms": builder_status.get("forming_open_time_ms"),
+            "builder_last_trade_timestamp_ms": builder_status.get("last_trade_timestamp_ms"),
             "last_finalize_reason": "",
         }
 

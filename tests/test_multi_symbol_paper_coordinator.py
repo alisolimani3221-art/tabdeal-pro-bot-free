@@ -282,7 +282,10 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         coordinator = self.make_coordinator()
         state = coordinator.states["BTC_USDT"]
         state["builder"].is_ready = True
-        state["builder"].status = lambda: {"ready": True, "closed_candles": 23}
+        state["builder"].status = lambda: {
+            "ready": True, "closed_candles": 23,
+            "contiguous_closed_candles": 23,
+        }
         state["last_trade_monotonic"] = 10
         state["latest_technical"] = {
             "signal": "BULLISH",
@@ -298,6 +301,18 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         self.assertTrue(status["entry_ready"])
         self.assertTrue(status["market_history_ready"])
         self.assertEqual(status["timeframe_closed_candles"]["15"], 0)
+
+    def test_status_fails_closed_when_contiguous_history_metadata_is_missing(self):
+        coordinator = self.make_coordinator()
+        state = coordinator.states["BTC_USDT"]
+        state["builder"].is_ready = True
+        state["builder"].status = lambda: {"ready": True, "closed_candles": 2300}
+        state["last_trade_monotonic"] = 10
+        state["latest_technical"] = {"signal": "BULLISH"}
+        status = coordinator.status(now=11)["BTC_USDT"]
+        self.assertEqual(status["timeframe_closed_candles"]["1"], 0)
+        self.assertFalse(status["market_history_ready"])
+        self.assertFalse(status["entry_ready"])
 
     def test_reconcile_tick_rejects_malformed_events_before_engine_mutation(self):
         coordinator = self.make_coordinator()

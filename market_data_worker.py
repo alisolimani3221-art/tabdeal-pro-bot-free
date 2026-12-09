@@ -18,7 +18,7 @@ from trade_stream_probe import (
     is_trade_timestamp_fresh,
     parse_trade_message,
 )
-from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
+from trade_stream_watchdog import reconnect_backoff_seconds
 
 
 class ReadOnlyMarketDataWorker:
@@ -262,7 +262,6 @@ class ReadOnlyMarketDataWorker:
         connected_once = False
         while not self.stop_event.is_set():
             attempt += 1
-            watchdog = TradeStreamWatchdog(silence_timeout=75.0, clock=self.clock)
             socket_state = {"opened": False, "error": None}
             handshake_complete = threading.Event()
 
@@ -273,7 +272,6 @@ class ReadOnlyMarketDataWorker:
                 connected_once = True
                 socket_state["opened"] = True
                 handshake_complete.set()
-                watchdog.connected()
                 self._ws = ws
                 now_ms = int(time.time() * 1000)
                 with self._lock:
@@ -296,11 +294,10 @@ class ReadOnlyMarketDataWorker:
 
             def on_message(ws, message):
                 outcome = self.process_message(message)
-                if outcome.get("accepted"):
-                    watchdog.mark_valid_trade()
-                elif outcome.get("reason") not in {
-                    "non_trade_event", "symbol_mismatch", "stale_trade"
-                }:
+                if (not outcome.get("accepted")
+                        and outcome.get("reason") not in {
+                            "non_trade_event", "symbol_mismatch", "stale_trade"
+                        }):
                     self._publish(last_rejected_message=outcome.get("reason", "invalid"))
 
             def on_error(ws, error):
@@ -346,7 +343,7 @@ class ReadOnlyMarketDataWorker:
                 def run_socket():
                     app.run_forever(
                         sslopt=tabdeal_websocket_ssl_options(certifi.where()),
-                        ping_interval=40, ping_timeout=30,
+                        ping_interval=20, ping_timeout=10,
                     )
 
                 socket_thread = threading.Thread(target=run_socket, daemon=True)
@@ -390,14 +387,6 @@ class ReadOnlyMarketDataWorker:
 
                 while socket_thread.is_alive():
                     if self.stop_event.is_set():
-                        try:
-                            app.close()
-                        except Exception:
-                            pass
-                        break
-                    if socket_state["opened"] and watchdog.is_stale():
-                        socket_state["error"] = "valid_trade_watchdog_timeout"
-                        self._publish(last_error="valid_trade_watchdog_timeout")
                         try:
                             app.close()
                         except Exception:

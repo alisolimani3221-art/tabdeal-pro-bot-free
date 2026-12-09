@@ -9,7 +9,7 @@ from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,
 class AIDiagnosticContextTests(unittest.TestCase):
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
-        self.assertEqual(APP_VERSION, "1.93")
+        self.assertEqual(APP_VERSION, "1.95")
         self.assertEqual(context["app_version"], APP_VERSION)
 
     def test_context_is_allow_listed_and_excludes_account_data(self):
@@ -123,6 +123,18 @@ class AIDiagnosticContextTests(unittest.TestCase):
                             "fresh_contiguous_required": True,
                             "discard_next_close": False,
                             "forming_adjacent": True,
+                            "has_forming_candle": True,
+                            "forming_open_time_ms": 1799990000,
+                            "last_trade_timestamp_ms": 1800000000,
+                            "gaps": 12,
+                            "reconnect_count": 19,
+                            "history_clear_count": 2,
+                            "last_history_clear_reason": "confirmed_gap",
+                            "last_gap_missing_minutes": 14,
+                            "partial_buckets_discarded": 3,
+                            "last_reset_reason": "confirmed_reconnect_gap_history_retained",
+                            "reconnect_check_pending": False,
+                            "reconnect_warmup_pending": True,
                             "ready": False,
                             "ready_blockers": ["insufficient_contiguous_closed_candles"],
                         }
@@ -146,6 +158,13 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["builder_analysis_usable_closed_candles"], 1)
         self.assertEqual(data["builder_contiguous_closed_candles"], 1)
         self.assertTrue(data["builder_fresh_contiguous_required"])
+        self.assertEqual(data["builder_gaps"], 12)
+        self.assertEqual(data["builder_reconnect_count"], 19)
+        self.assertTrue(data["builder_has_forming_candle"])
+        self.assertEqual(data["builder_forming_open_time_ms"], 1799990000)
+        self.assertEqual(data["builder_last_trade_timestamp_ms"], 1800000000)
+        self.assertTrue(data["builder_reconnect_warmup_pending"])
+        self.assertEqual(data["builder_last_reset_reason"], "confirmed_reconnect_gap_history_retained")
         self.assertEqual(data["durable_candle_count"], 1917)
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: SHARED_STREAM_ACTIVE", report)
@@ -265,8 +284,14 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "subscribed_symbols": ["BTC_USDT", "BNB_USDT"],
                 "candidate_symbols": ["BNB_USDT"],
                 "per_symbol_health": {
-                    "BTC_USDT": {"builder": {"closed_candles": 33}},
-                    "BNB_USDT": {"builder": {"closed_candles": 20}},
+                    "BTC_USDT": {"builder": {
+                        "closed_candles": 33,
+                        "contiguous_closed_candles": 23,
+                    }},
+                    "BNB_USDT": {"builder": {
+                        "closed_candles": 20,
+                        "contiguous_closed_candles": 20,
+                    }},
                 },
             },
             current_symbol="BTC_USDT",
@@ -293,6 +318,33 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("نمادهای تحت پایش موتور: BTC_USDT، BNB_USDT", rendered)
         self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
         self.assertIn("آخرین خطای جریان: ندارد", rendered)
+
+    def test_missing_contiguous_metadata_never_uses_archived_candle_total(self):
+        import time
+        from ai_diagnostics import _engine_health
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            auto_health={
+                "websocket_connected": True,
+                "last_selected_symbol_trade_at": time.monotonic(),
+                "last_scan_at": time.monotonic(),
+                "per_symbol_health": {
+                    "BTC_USDT": {
+                        "timeframe_closed_candles": {"1": 2300},
+                        "builder": {
+                            "closed_candles": 2300,
+                            "usable_closed_candles": 2300,
+                            "ready": False,
+                            "ready_blockers": ["missing_contiguous_history_metadata"],
+                        },
+                    },
+                },
+            },
+        )
+        health = _engine_health(app, True)
+        self.assertEqual(health["selected_symbol_contiguous_closed_candles"], 0)
+        self.assertEqual(health["timeframe_history_progress"], "1m: 0/23 (contiguous closed candles)")
+        self.assertEqual(health["per_symbol_candle_progress"], "BTC_USDT 1m=0/23")
 
     def test_report_distinguishes_contiguous_candles_from_retained_history(self):
         import time
@@ -442,7 +494,10 @@ class AIDiagnosticContextTests(unittest.TestCase):
                         "timeframe_closed_candles": {
                             "1": 0, "5": 0, "15": 0,
                         },
-                        "builder": {"closed_candles": 6},
+                        "builder": {
+                            "closed_candles": 6,
+                            "contiguous_closed_candles": 6,
+                        },
                     }
                 },
             },

@@ -89,7 +89,8 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.93"
+APP_VERSION = "1.95"
+# v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
 # Worker wrapper also finalizes every ordinary return, including early exits.
@@ -151,7 +152,7 @@ from ai_diagnostics import (build_ai_diagnostic_context,
                              build_engine_health_report_lines,
                              build_orderbook_health_report_lines,
                              build_worker_status_line)
-from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
+from trade_stream_watchdog import reconnect_backoff_seconds
 from app_runtime_guard import AppRuntimeGuard
 from trade_coordinator_session import TradeCoordinatorSession
 from paper_runner_gate import ensure_paper_runner_ready, PaperRunnerGateError
@@ -2858,7 +2859,10 @@ class FuturesAnalyzerApp(App):
         # Start the foreground service while the Activity is visibly active;
         # Android 12+ restricts starting foreground services from background.
         keepalive_started = self._start_background_market_service()
-        retained_count = min(builder.status()["closed_candles"], 23)
+        startup_builder_status = builder.status()
+        contiguous_count = min(
+            int(startup_builder_status.get("contiguous_closed_candles", 0)), 23
+        )
         # The worker may not have finished constructing its coordinator yet.
         # Startup status is informational only: never let a missing asynchronous
         # object raise on Kivy's UI thread and close the whole application.
@@ -2877,7 +2881,7 @@ class FuturesAnalyzerApp(App):
             warmup_text = (
                 "گرم‌سازی یک‌دقیقه‌ای: {}/۲۳ کندل بسته و پیوسته؛ "
                 "تا تکمیل تاریخچه، ورود آزمایشی قفل است."
-            ).format(retained_count)
+            ).format(contiguous_count)
         status_text = (
             "در حال اتصال به جریان معاملات " + symbol + ".\n"
             "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ سقف زیان هر معامله: ۱ USDT؛ "
@@ -3217,8 +3221,6 @@ class FuturesAnalyzerApp(App):
                     .format(number)
                 ), 0
             )
-            stream_watchdog = TradeStreamWatchdog(silence_timeout=45.0)
-            watchdog_stop = threading.Event()
             # Keep the first transport/callback error so on_close cannot hide
             # the actionable cause behind a generic "no close reason" message.
             socket_diagnostics = {"opened": False, "error": None}
@@ -3228,7 +3230,6 @@ class FuturesAnalyzerApp(App):
                 nonlocal reconnect_force_close_symbol
                 socket_diagnostics["opened"] = True
                 market_connection_state["opened_at"] = time.monotonic()
-                stream_watchdog.connected()
                 if connected_once:
                     total_reconnects += 1
                     # Distinguish a brief in-process reconnect from an unknown
@@ -3348,7 +3349,6 @@ class FuturesAnalyzerApp(App):
                 )
                 # Only a fresh, fully validated broadcast trade refreshes liveness.
                 # Only the selected symbol may enter its candle builder.
-                stream_watchdog.mark_valid_trade()
                 # Accept only the exact symbols subscribed on this socket.
                 # Each market has its own candle builder and technical snapshot.
                 event_symbol = parsed.get("symbol")
@@ -3875,49 +3875,49 @@ class FuturesAnalyzerApp(App):
                                 pass
                             return
 
-                        # Recover DATA_GAP only after the selected market has
-                        # rebuilt the required contiguous one-minute history window.
-                        if engine.halted and engine.halt_reason == "DATA_GAP":
-                            selected_history = coordinator.status(now=now).get(symbol, {})
-                            if not paper_data_gap_history_ready(
-                                    halted=engine.halted,
-                                    halt_reason=engine.halt_reason,
-                                    has_position=engine.position is not None,
-                                    market_history_ready=(
-                                        selected_history.get("market_history_ready") is True
-                                    ),
-                            ):
-                                if scan_stop.wait(0.25):
-                                    return
-                                continue
-                            risk_block = engine.data_gap_rearm_block_reason()
-                            if risk_block is not None:
-                                # Keep the collector alive while a daily/cumulative
-                                # risk lock is active. Do not turn a recoverable
-                                # history wait into a worker shutdown exception.
-                                self._update_engine_health(
-                                    worker_phase="data_gap_recovery_waiting_for_risk_reset",
-                                    builder_ready=True,
-                                    candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
-                                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
-                                )
-                                if scan_stop.wait(1.0):
-                                    return
-                                continue
-                            engine.rearm_after_data_gap()
-                            self._persist_paper_engine_state(engine)
+                    # Recover DATA_GAP only after the selected market has
+                    # rebuilt the required contiguous one-minute history window.
+                    if engine.halted and engine.halt_reason == "DATA_GAP":
+                        selected_history = coordinator.status(now=now).get(symbol, {})
+                        if not paper_data_gap_history_ready(
+                                halted=engine.halted,
+                                halt_reason=engine.halt_reason,
+                                has_position=engine.position is not None,
+                                market_history_ready=(
+                                    selected_history.get("market_history_ready") is True
+                                ),
+                        ):
+                            if scan_stop.wait(0.25):
+                                return
+                            continue
+                        risk_block = engine.data_gap_rearm_block_reason()
+                        if risk_block is not None:
+                            # Keep the collector alive while a daily/cumulative
+                            # risk lock is active. Do not turn a recoverable
+                            # history wait into a worker shutdown exception.
                             self._update_engine_health(
-                                worker_phase="data_gap_recovered_waiting_for_scan",
+                                worker_phase="data_gap_recovery_waiting_for_risk_reset",
                                 builder_ready=True,
                                 candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
                                 retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
                             )
-                            Clock.schedule_once(
-                                lambda dt: self.update_auto_status(
-                                    "تاریخچهٔ پیوسته و تازه آماده شد؛ توقف ناشی از شکاف داده رفع شد. "
-                                    "موتور فقط در حالت آزمایشی ادامه می‌دهد."
-                                ), 0
-                            )
+                            if scan_stop.wait(1.0):
+                                return
+                            continue
+                        engine.rearm_after_data_gap()
+                        self._persist_paper_engine_state(engine)
+                        self._update_engine_health(
+                            worker_phase="data_gap_recovered_waiting_for_scan",
+                            builder_ready=True,
+                            candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
+                            retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                        )
+                        Clock.schedule_once(
+                            lambda dt: self.update_auto_status(
+                                "تاریخچهٔ پیوسته و تازه آماده شد؛ توقف ناشی از شکاف داده رفع شد. "
+                                "موتور فقط در حالت آزمایشی ادامه می‌دهد."
+                            ), 0
+                        )
                     candidates = coordinator.candidate_snapshots(now=now)
                     if not candidates:
                         if scan_stop.wait(0.25):
@@ -3976,12 +3976,32 @@ class FuturesAnalyzerApp(App):
                                     trade["reason"], trade["net_pnl"]
                                 )
                         if result.get("halted"):
-                            event_text += " سقف زیان روزانه ۳ USDT فعال شد؛ موتور متوقف است."
-                            self.auto_stop_event.set()
-                            try:
-                                app.close()
-                            except Exception:
-                                pass
+                            scan_halt_reason = result.get("halt_reason") or engine.halt_reason
+                            if paper_halt_requires_worker_stop(
+                                halted=True, halt_reason=scan_halt_reason
+                            ):
+                                event_text += " توقف ایمنی فعال شد؛ موتور و جریان متوقف هستند: {}.".format(
+                                    scan_halt_reason or "نامشخص"
+                                )
+                                self.auto_stop_event.set()
+                                try:
+                                    app.close()
+                                except Exception:
+                                    pass
+                            else:
+                                # DATA_GAP is recoverable only after a fresh 23-candle
+                                # window. Keep the stream alive; never treat this halt
+                                # as a terminal stop just because process_scan reports it.
+                                event_text += (
+                                    " توقف موقت DATA_GAP؛ دریافت داده ادامه دارد تا "
+                                    "تاریخچهٔ پیوسته و کنترل ریسک دوباره تأیید شوند."
+                                )
+                                self._update_engine_health(
+                                    worker_phase="data_gap_rebuilding_history",
+                                    builder_ready=bool(builder.is_ready),
+                                    candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
+                                    retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                                )
                         engine_state_text = (
                             "موتور آزمایشی متوقف است؛ علت: {} | جزئیات: {}"
                             if engine.halted else "موتور آزمایشی فعال است"
@@ -4056,37 +4076,9 @@ class FuturesAnalyzerApp(App):
             )
             scan_thread.start()
 
-            def monitor_stream_silence():
-                # A connected socket can remain open while no valid trades arrive.
-                # Also monitor the open position's own market: activity in the
-                # other subscribed symbol must not hide a silent position market.
-                nonlocal reconnect_force_close_symbol
-                while not watchdog_stop.wait(5.0):
-                    if self.auto_stop_event.is_set():
-                        return
-                    # Do not close a paper position merely because its market
-                    # has been briefly quiet. The stream-wide watchdog
-                    # below reconnects transport; on the first fresh tick,
-                    # candle continuity decides whether the gap is recoverable.
-                    # Normal stop/target checks still run on that fresh tick.
-                    if stream_watchdog.is_stale():
-                        silent_for = stream_watchdog.seconds_since_valid_trade()
-                        Clock.schedule_once(
-                            lambda dt, value=silent_for: self.update_auto_status(
-                                "بیش از ۴۵ ثانیه معامله معتبر دریافت نشد؛ جریان برای اتصال مجدد بسته می‌شود. "
-                                "مدت سکوت: {:.0f} ثانیه.".format(value or 0.0)
-                            ), 0
-                        )
-                        try:
-                            app.close()
-                        except Exception:
-                            pass
-                        return
-
-            watchdog_thread = threading.Thread(
-                target=monitor_stream_silence, daemon=True
-            )
-            watchdog_thread.start()
+            # Market-data silence is not transport failure. Keep the socket open
+            # while websocket-client's ping/pong loop confirms transport liveness;
+            # candle freshness/continuity gates remain responsible for blocking entries.
             try:
                 # Do not change socket.setdefaulttimeout globally here. A short
                 # process-wide default can also become the live WebSocket read
@@ -4095,10 +4087,10 @@ class FuturesAnalyzerApp(App):
                 # ping/pong plus the validated-trade watchdog provide liveness.
                 app.run_forever(
                     # websocket-client requires ping_interval > ping_timeout.
-                    # A 40s interval with a 30s pong deadline leaves a valid
-                    # 10s response margin, including Android radio-resume delays.
-                    ping_interval=40,
-                    ping_timeout=30,
+                    # A 20s interval sends keepalives before common idle-stream limits;
+                    # the 10s pong deadline preserves a response margin.
+                    ping_interval=20,
+                    ping_timeout=10,
                     reconnect=0,
                     sslopt=tabdeal_websocket_ssl_options(certifi.where()),
                 )
@@ -4120,8 +4112,6 @@ class FuturesAnalyzerApp(App):
                 )
                 scan_stop.set()
                 scan_thread.join(timeout=2.0)
-                watchdog_stop.set()
-                watchdog_thread.join(timeout=1.0)
                 self.auto_ws = None
             # Reset backoff only after a genuinely stable session. Resetting it
             # on every single trade caused short-lived sockets to retry forever

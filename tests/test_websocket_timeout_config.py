@@ -33,10 +33,10 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertTrue(calls, "paper runner must start its WebSocketApp")
         kwargs = {kw.arg: kw.value for kw in calls[0].keywords}
         self.assertNotIn("timeout", kwargs)
-        # websocket-client rejects ping intervals that are not greater than
-        # the pong timeout; keep a 10s margin for Android radio-resume delays.
-        self.assertEqual(ast.literal_eval(kwargs["ping_interval"]), 40)
-        self.assertEqual(ast.literal_eval(kwargs["ping_timeout"]), 30)
+        # Keep the ping interval below common idle-stream limits while retaining
+        # a 10s pong deadline and the required interval > timeout relationship.
+        self.assertEqual(ast.literal_eval(kwargs["ping_interval"]), 20)
+        self.assertEqual(ast.literal_eval(kwargs["ping_timeout"]), 10)
         self.assertGreater(
             ast.literal_eval(kwargs["ping_interval"]),
             ast.literal_eval(kwargs["ping_timeout"]),
@@ -44,6 +44,17 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertEqual(ast.literal_eval(kwargs["reconnect"]), 0)
         self.assertIn("sslopt", kwargs)
         self.assertIn("tabdeal_websocket_ssl_options", ast.unparse(kwargs["sslopt"]))
+
+    def test_market_data_silence_does_not_close_a_transport_healthy_socket(self):
+        main_source = Path("main.py").read_text(encoding="utf-8")
+        worker_source = Path("market_data_worker.py").read_text(encoding="utf-8")
+        self.assertNotIn("monitor_stream_silence", main_source)
+        self.assertNotIn("TradeStreamWatchdog", main_source)
+        self.assertNotIn("watchdog.is_stale()", worker_source)
+        self.assertIn("ping_interval=20", main_source)
+        self.assertIn("ping_timeout=10", main_source)
+        self.assertIn("ping_interval=20", worker_source)
+        self.assertIn("ping_timeout=10", worker_source)
 
 
 if __name__ == "__main__":

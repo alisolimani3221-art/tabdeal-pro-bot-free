@@ -323,10 +323,9 @@ class MultiSymbolPaperCoordinator:
                 # Readiness and progress must count the newest contiguous
                 # suffix, not retained pre-reconnect candles on the far side
                 # of a known gap. Older rows remain archived for diagnostics.
-                one_minute_closed = builder_status.get(
-                    "contiguous_closed_candles",
-                    builder_status.get("closed_candles", 0),
-                )
+                # Missing continuity metadata is not evidence of contiguous history.
+                # Fail closed instead of treating archived candle count as ready.
+                one_minute_closed = builder_status.get("contiguous_closed_candles", 0)
                 one_minute_signal = (
                     snapshot.get("signal") if isinstance(snapshot, dict) else None
                 )
@@ -345,6 +344,12 @@ class MultiSymbolPaperCoordinator:
                 fifteen_minute_confirmation_ready = False
                 timeframe_agreement = False
                 timeframe_entry_trigger = one_minute_ready
+                # Keep the exact event timestamp beside the same locked
+                # builder snapshot so shared-stream diagnostics never combine
+                # fields from different candle updates.
+                builder_status["last_trade_timestamp_ms"] = getattr(
+                    state["builder"], "last_timestamp_ms", None
+                )
                 result[symbol] = {
                     "accepted_trades": state["accepted_trades"],
                     "rejected_trades": state["rejected_trades"],
