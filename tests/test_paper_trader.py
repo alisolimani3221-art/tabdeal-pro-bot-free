@@ -167,8 +167,12 @@ class PaperTraderTests(unittest.TestCase):
             engine.data_gap_rearm_block_reason(date(2026, 12, 8)),
             "UTC_CLOCK_INVALID",
         )
-        with self.assertRaisesRegex(RuntimeError, "UTC clock moved backwards"):
-            engine._refresh_daily_period(date(2026, 12, 8))
+        from unittest.mock import patch
+        with patch("paper_trader._utc_date_key", return_value="2026-12-08"):
+            engine._refresh_daily_period()
+            with self.assertRaisesRegex(RuntimeError, "UTC clock moved backwards"):
+                engine.rearm_after_data_gap()
+        self.assertEqual(engine.daily_loss_date, "2026-12-09")
 
     def test_paused_entries_block_new_position_openings(self):
         engine = PaperTradingEngine(capital=8.0)
