@@ -4791,6 +4791,10 @@ class FuturesAnalyzerApp(App):
         except Exception:
             pass
         self._schedule_paper_monitor_resume(1.5)
+        # Run the same public REST/API connectivity check shown by the
+        # manual button after the UI is ready. This is diagnostic only:
+        # it never starts or authorizes the paper trading engine.
+        self._schedule_automatic_market_check(delay=2.5, force=True)
 
     def on_stop(self):
         # on_stop can run when the Activity closes even though the user only
