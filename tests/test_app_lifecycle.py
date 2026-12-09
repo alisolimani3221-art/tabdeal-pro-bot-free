@@ -277,13 +277,13 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app._schedule_automatic_market_check = Mock()
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
 
-        for mode, symbol in (("paper", "ETH_USDT"), ("read_only", "BTC_USDT")):
+        for mode, symbol in (("paper", "ETH_USDT"), ("paper_monitor", "SOL_USDT"), ("read_only", "BTC_USDT")):
             with self.subTest(mode=mode):
                 save_market_monitor_intent(path, symbol, mode=mode)
                 self.assertTrue(app._resume_paper_monitor_if_requested())
                 self.assertEqual(app.current_symbol, symbol)
-                if mode == "paper":
-                    app.start_auto_paper_trader.assert_called_once_with()
+                if mode in ("paper", "paper_monitor"):
+                    app.start_auto_paper_trader.assert_called_once_with(entries_paused=True)
                     app.start_read_only_market_data.assert_not_called()
                 else:
                     app.start_read_only_market_data.assert_called_once_with()
@@ -293,6 +293,24 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
         app._schedule_automatic_market_check.assert_not_called()
         self.assertIsNone(load_market_monitor_intent(path))
+
+    def test_manual_start_unpauses_entries_and_persists_paper_mode(self):
+        app = LifecycleHarness(self.temp.name)
+        app.current_symbol = "BTC_USDT"
+        app._persist_paper_engine_state = Mock()
+        live_thread = Mock()
+        live_thread.is_alive.return_value = True
+        app.auto_trader_thread = live_thread
+        app.auto_engine = Mock()
+
+        app.start_auto_paper_trader()
+
+        app.auto_engine.set_entries_paused.assert_called_once_with(False)
+        intent = load_market_monitor_intent(
+            os.path.join(self.temp.name, "market-monitor-intent.json")
+        )
+        self.assertEqual(intent["mode"], "paper")
+        self.assertFalse(app.read_only_shared_stream_mode)
 
     def test_invalid_saved_monitor_symbol_fails_closed(self):
         app = LifecycleHarness(self.temp.name)
