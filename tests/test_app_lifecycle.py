@@ -307,15 +307,13 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
 
-    def test_clean_install_keeps_both_monitor_modes_manual(self):
+    def test_clean_install_starts_read_only_but_never_starts_paper_engine(self):
         app = LifecycleHarness(self.temp.name)
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
-        self.assertFalse(app._resume_paper_monitor_if_requested())
+        self.assertTrue(app._resume_paper_monitor_if_requested())
         app.start_auto_paper_trader.assert_not_called()
-        app.start_read_only_market_data.assert_not_called()
-        app.update_auto_status.assert_called_once()
-        self.assertIn("دستی", app.update_auto_status.call_args.args[0])
+        app.start_read_only_market_data.assert_called_once_with()
 
     def test_explicit_stop_is_not_overridden_on_next_start(self):
         state_path = os.path.join(self.temp.name, "paper-engine-state.json")
@@ -345,6 +343,23 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         callback(0)
         app.start_auto_paper_trader.assert_called_once_with()
         app.on_stop()
+
+    def test_stopped_intent_is_not_restarted_on_resume(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="stopped")
+        app = LifecycleHarness(self.temp.name)
+        app._start_order_book_polling_if_verified = Mock()
+        app._schedule_paper_monitor_resume = Mock()
+        self.assertTrue(app.on_resume())
+        app._schedule_paper_monitor_resume.assert_not_called()
+
+    def test_manual_read_only_stop_persists_stopped_mode(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
+        app = LifecycleHarness(self.temp.name)
+        app.current_symbol = "BTC_USDT"
+        app.stop_read_only_market_data()
+        self.assertEqual(load_market_monitor_intent(path)["mode"], "stopped")
 
     def test_on_resume_rearms_saved_monitor_when_worker_died(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
@@ -385,14 +400,17 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.on_resume()
         app._schedule_paper_monitor_resume.assert_called_once_with(0.5)
 
-    def test_explicit_stop_clears_persisted_monitor_intent(self):
+    def test_emergency_paper_stop_keeps_read_only_mode_without_rearming_engine(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
-        save_market_monitor_intent(path, "BTC_USDT")
+        save_market_monitor_intent(path, "BTC_USDT", mode="paper")
         app = LifecycleHarness(self.temp.name)
+        app.current_symbol = "BTC_USDT"
         app.coordinator_session = Mock()
         app.coordinator_session.emergency_stop.return_value = None
         app.stop_auto_paper_trader()
-        self.assertIsNone(load_market_monitor_intent(path))
+        intent = load_market_monitor_intent(path)
+        self.assertEqual(intent["mode"], "read_only")
+        self.assertNotEqual(intent["mode"], "paper")
 
     def test_on_start_keeps_ui_safe_and_schedules_deferred_monitor_start(self):
         clock = Mock()
