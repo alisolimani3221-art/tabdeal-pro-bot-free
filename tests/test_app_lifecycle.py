@@ -334,14 +334,27 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.start_read_only_market_data.assert_called_once_with()
 
     def test_explicit_stop_is_not_overridden_on_next_start(self):
-        state_path = os.path.join(self.temp.name, "paper-engine-state.json")
-        Path(state_path).write_text("{}", encoding="utf-8")
+        save_market_monitor_intent(
+            os.path.join(self.temp.name, "market-monitor-intent.json"),
+            "BTC_USDT", mode="stopped",
+        )
         app = LifecycleHarness(self.temp.name)
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
         self.assertFalse(app._resume_paper_monitor_if_requested())
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
+
+    def test_upgrade_without_saved_intent_defaults_to_read_only_even_with_engine_state(self):
+        Path(os.path.join(self.temp.name, "paper-engine-state.json")).write_text(
+            "{}", encoding="utf-8"
+        )
+        app = LifecycleHarness(self.temp.name)
+        app.start_auto_paper_trader = Mock()
+        app.start_read_only_market_data = Mock()
+        self.assertTrue(app._resume_paper_monitor_if_requested())
+        app.start_auto_paper_trader.assert_not_called()
+        app.start_read_only_market_data.assert_called_once_with()
 
     def test_on_start_schedules_saved_monitor_restore_after_ui_start(self):
         save_market_monitor_intent(
