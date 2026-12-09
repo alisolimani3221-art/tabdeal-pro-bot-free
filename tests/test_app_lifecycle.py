@@ -703,8 +703,9 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         self.assertNotIn("monitor_stream_silence", source)
         self.assertNotIn("TradeStreamWatchdog", source)
-        self.assertIn("ping_interval=20", source)
-        self.assertIn("ping_timeout=10", source)
+        self.assertIn("ping_interval_seconds = 20.0", source)
+        self.assertIn("pong_timeout_seconds = 10.0", source)
+        self.assertIn("WebSocket pong timeout", source)
 
     def test_websocket_close_callback_records_close_reason_for_diagnostics(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
