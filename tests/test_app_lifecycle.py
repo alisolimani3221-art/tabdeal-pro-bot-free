@@ -787,7 +787,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         intent = load_market_monitor_intent(
             os.path.join(self.temp.name, "market-monitor-intent.json")
         )
-        self.assertEqual(intent["mode"], "read_only")
+        self.assertEqual(intent["mode"], "paper_monitor")
         self.assertIn("ورودهای جدید همچنان قفل", app.update_auto_status.call_args.args[0])
 
     def test_start_gate_blocks_worker_when_runtime_lock_is_not_held(self):
