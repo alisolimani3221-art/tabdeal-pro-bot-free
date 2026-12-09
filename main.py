@@ -4558,6 +4558,16 @@ class FuturesAnalyzerApp(App):
         state_path = os.path.join(self.user_data_dir, "paper-engine-state.json")
         intent = load_market_monitor_intent(intent_path)
         if intent:
+            # Restore the exact symbol before invoking either start path. The
+            # start methods intentionally use current_symbol so UI state,
+            # candle archive, and the persisted intent must agree.
+            saved_symbol = str(intent.get("symbol", "")).upper()
+            if not re.fullmatch(r"[A-Z0-9]+_USDT", saved_symbol):
+                self.update_auto_status(
+                    "نماد ذخیره‌شده برای بازیابی پایش معتبر نیست؛ شروع خودکار انجام نشد."
+                )
+                return False
+            self.current_symbol = saved_symbol
             if intent.get("mode") == "read_only":
                 self.start_read_only_market_data()
             else:
