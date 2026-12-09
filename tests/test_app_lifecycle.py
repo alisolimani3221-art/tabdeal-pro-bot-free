@@ -754,6 +754,10 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app._persist_paper_engine_state.assert_called_once_with(app.auto_engine)
         self.assertTrue(app.read_only_shared_stream_mode)
         self.assertIsNone(getattr(app, "read_only_market_data_thread", None))
+        intent = load_market_monitor_intent(
+            os.path.join(self.temp.name, "market-monitor-intent.json")
+        )
+        self.assertEqual(intent["mode"], "paper_monitor")
         self.assertIn("اتصال تکراری ساخته نشد", app.update_auto_status.call_args.args[0])
 
     def test_start_paper_button_explicitly_resumes_entries_on_existing_stream(self):
