@@ -751,8 +751,12 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         result = app.stop_read_only_market_data()
 
         self.assertFalse(result)
-        self.assertFalse(app.read_only_shared_stream_mode)
+        self.assertTrue(app.read_only_shared_stream_mode)
         app.auto_engine.set_entries_paused.assert_not_called()
+        intent = load_market_monitor_intent(
+            os.path.join(self.temp.name, "market-monitor-intent.json")
+        )
+        self.assertEqual(intent["mode"], "read_only")
         self.assertIn("ورودهای جدید همچنان قفل", app.update_auto_status.call_args.args[0])
 
     def test_start_gate_blocks_worker_when_runtime_lock_is_not_held(self):
