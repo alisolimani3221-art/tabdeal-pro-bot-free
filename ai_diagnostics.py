@@ -162,6 +162,21 @@ def _engine_health(app, worker_alive):
     if isinstance(selected_status, dict):
         builder_status = selected_status.get("builder")
         builder_status = builder_status if isinstance(builder_status, dict) else {}
+        # Preserve a bounded, explicit snapshot for the shared-stream view.
+        # The complete per-symbol mapping is intentionally not copied into
+        # diagnostics because it can contain unbounded or unrelated data.
+        snapshot_keys = (
+            "gaps", "reconnect_count", "history_clear_count",
+            "last_history_clear_reason", "last_gap_missing_minutes",
+            "partial_buckets_discarded", "last_reset_reason",
+            "reconnect_check_pending", "reconnect_warmup_pending",
+            "has_forming_candle", "forming_open_time_ms",
+            "last_trade_timestamp_ms",
+        )
+        result["selected_symbol_builder_status"] = {
+            key: _safe_value(builder_status[key])
+            for key in snapshot_keys if key in builder_status
+        }
         counts = selected_status.get("timeframe_closed_candles")
         counts = counts if isinstance(counts, dict) else {}
         # Readiness is based on the newest contiguous closed suffix, never
@@ -289,7 +304,7 @@ def _read_only_market_data_health(app):
             if isinstance(per_symbol, dict) else None
         )
         selected_status = selected_status if isinstance(selected_status, dict) else {}
-        builder_status = selected_status.get("builder")
+        builder_status = engine_health.get("selected_symbol_builder_status")
         builder_status = builder_status if isinstance(builder_status, dict) else {}
         return {
             "state": (
