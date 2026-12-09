@@ -265,6 +265,9 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 worker.stop()
                 thread.join(timeout=2.5)
             self.assertFalse(thread.is_alive())
+            self.assertEqual(worker.status()["stop_requested_reason"], "manual_stop")
+            self.assertEqual(worker.status()["worker_exit_reason"], "manual_stop")
+            self.assertGreater(worker.status()["worker_exit_at_ms"], 0)
 
     def test_websocket_close_code_reason_and_timestamps_are_preserved(self):
         with tempfile.TemporaryDirectory() as directory:

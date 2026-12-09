@@ -105,7 +105,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
                 "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
             )
 
-    def test_kivy_pause_keeps_worker_and_resume_avoids_duplicate_worker(self):
+    def test_kivy_pause_preserves_worker_and_resume_recovers_only_saved_intent(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         pause_start = source.index("    def on_pause(self):")
         resume_start = source.index("    def on_resume(self):", pause_start)
@@ -116,11 +116,9 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("_start_background_market_service()", pause)
         self.assertNotIn("_stop_auto_worker(", pause)
         self.assertNotIn("_stop_background_market_service()", resume)
-        self.assertIn("never start either market monitor or paper engine", resume)
-        self.assertNotIn("load_market_monitor_intent", resume)
-        self.assertNotIn("_schedule_automatic_market_check", resume)
-        self.assertNotIn("_schedule_paper_monitor_resume", resume)
-        self.assertNotIn("start_auto_paper_trader()", resume)
+        self.assertIn("load_market_monitor_intent", resume)
+        self.assertIn("_schedule_paper_monitor_resume(0.5)", resume)
+        self.assertIn("if not monitor_alive:", resume)
         self.assertIn("_start_background_market_service()", source[source.index("    def start_auto_paper_trader"):pause_start])
 
     def test_closing_ui_keeps_active_market_worker_and_foreground_service(self):

@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.96"
+APP_VERSION = "1.98"
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
@@ -2312,6 +2312,7 @@ class FuturesAnalyzerApp(App):
 
         def report_health(snapshot):
             phase = snapshot.get("worker_phase", "running")
+            exit_reason = str(snapshot.get("worker_exit_reason") or "—")[:80]
             count = snapshot.get("closed_candles", 0)
             analysis_count = snapshot.get("builder_analysis_usable_closed_candles", 0)
             analysis_required = snapshot.get("builder_analysis_required_candles", 23)
@@ -2349,15 +2350,15 @@ class FuturesAnalyzerApp(App):
                 "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
                 "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
                 "شکاف‌ها: {} | پاک‌سازی تاریخچه: {} | دقیقه ازدست‌رفته: {} | "
-                "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {}. "
-                "معامله و سفارش واقعی غیرفعال است."
+                "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {} | "
+                "علت توقف کارگر: {}. معامله و سفارش واقعی غیرفعال است."
             ).format(
                 symbol, "متصل" if connected else phase, count,
                 analysis_count, analysis_required,
                 "آماده" if builder_ready else "در حال تکمیل", blocker_label,
                 restored_label, durable, session_started, valid, received,
                 reconnects, gaps, clears, missing_label, partials,
-                reset_reason, clear_reason,
+                reset_reason, clear_reason, exit_reason,
             )
             Clock.schedule_once(
                 lambda _dt, value=message: self.update_auto_status(value), 0
@@ -2394,7 +2395,7 @@ class FuturesAnalyzerApp(App):
             )
         self.update_auto_status(message + intent_warning)
 
-    def stop_read_only_market_data(self, timeout=3.0):
+    def stop_read_only_market_data(self, timeout=3.0, reason="manual_stop"):
         """Stop the independent collector and clear only its explicit resume intent."""
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         paper_thread = getattr(self, "auto_trader_thread", None)
@@ -2422,7 +2423,7 @@ class FuturesAnalyzerApp(App):
                 pass
             self.update_auto_status("پایش فقط داده در حال اجرا نیست.")
             return True
-        worker.stop()
+        worker.stop(reason=reason)
         if thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=max(0.0, float(timeout)))
         stopped = not thread.is_alive()
@@ -2699,7 +2700,9 @@ class FuturesAnalyzerApp(App):
         # collector be handed off. If the gate fails, candle collection stays up.
         data_thread = getattr(self, "read_only_market_data_thread", None)
         if data_thread is not None and data_thread.is_alive():
-            self.stop_read_only_market_data(timeout=3.0)
+            self.stop_read_only_market_data(
+                timeout=3.0, reason="handed_off_to_paper_engine"
+            )
             if data_thread.is_alive():
                 self.update_auto_status(
                     "شروع شبیه‌ساز انجام نشد؛ ابتدا باید پایش فقط داده کاملاً متوقف شود."
@@ -4558,6 +4561,16 @@ class FuturesAnalyzerApp(App):
         state_path = os.path.join(self.user_data_dir, "paper-engine-state.json")
         intent = load_market_monitor_intent(intent_path)
         if intent:
+            # Restore the exact symbol before invoking either start path. The
+            # start methods intentionally use current_symbol so UI state,
+            # candle archive, and the persisted intent must agree.
+            saved_symbol = str(intent.get("symbol", "")).upper()
+            if not re.fullmatch(r"[A-Z0-9]+_USDT", saved_symbol):
+                self.update_auto_status(
+                    "نماد ذخیره‌شده برای بازیابی پایش معتبر نیست؛ شروع خودکار انجام نشد."
+                )
+                return False
+            self.current_symbol = saved_symbol
             if intent.get("mode") == "read_only":
                 self.start_read_only_market_data()
             else:
@@ -4569,11 +4582,13 @@ class FuturesAnalyzerApp(App):
             )
             return False
         if not os.path.exists(state_path):
+            # A clean install must not start a worker or enable paper entries
+            # without an explicit tap. Both monitoring modes remain manual.
             self.update_auto_status(
-                "نصب تازه شناسایی شد؛ پایش BTC و موتور فقط آزمایشی خودکار شروع می‌شوند."
+                "نصب تازه شناسایی شد؛ پایش داده و موتور معامله خاموش‌اند. "
+                "برای شروع هرکدام، دکمه مربوط را دستی بزنید."
             )
-            self.start_auto_paper_trader()
-            return True
+            return False
         self.update_auto_status(
             "شروع خودکار خاموش است؛ توقف قبلی شما حفظ شده است. برای شروع، «شروع آزمایش» را بزنید."
         )
@@ -4593,11 +4608,34 @@ class FuturesAnalyzerApp(App):
         return True
 
     def on_resume(self):
-        # Returning to the Activity may refresh an already-verified order-book
-        # display, but it must never start either market monitor or paper engine.
+        # Refresh the verified order book, then recover a monitor whose worker
+        # died while Android suspended or reclaimed the process. An explicit
+        # stop clears the durable intent, so it is never overridden here.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
+        intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
+        intent = load_market_monitor_intent(intent_path)
+        if intent:
+            paper_thread = getattr(self, "auto_trader_thread", None)
+            data_thread = getattr(self, "read_only_market_data_thread", None)
+            paper_alive = paper_thread is not None and paper_thread.is_alive()
+            data_alive = data_thread is not None and data_thread.is_alive()
+            mode = intent.get("mode", "paper")
+            # A live paper thread is not proof that an independent read-only
+            # worker is running. In read-only mode, accept the shared paper
+            # socket only when the explicit hand-off flag and engine both exist.
+            if mode == "read_only":
+                shared_read_only_alive = bool(
+                    paper_alive
+                    and getattr(self, "read_only_shared_stream_mode", False)
+                    and getattr(self, "auto_engine", None) is not None
+                )
+                monitor_alive = data_alive or shared_read_only_alive
+            else:
+                monitor_alive = paper_alive
+            if not monitor_alive:
+                self._schedule_paper_monitor_resume(0.5)
         return True
 
     def _start_order_book_polling_if_verified(self):

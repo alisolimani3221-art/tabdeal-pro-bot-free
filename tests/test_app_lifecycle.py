@@ -268,8 +268,9 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("self.auto_multi_symbol_coordinator = None", start_method)
 
 
-    def test_saved_monitor_intent_restores_the_matching_mode(self):
+    def test_saved_monitor_intent_restores_the_matching_mode_and_symbol(self):
         app = LifecycleHarness(self.temp.name)
+        app.current_symbol = "BTC_USDT"
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
         app._start_order_book_polling_if_verified = Mock()
@@ -280,6 +281,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 save_market_monitor_intent(path, symbol, mode=mode)
                 self.assertTrue(app._resume_paper_monitor_if_requested())
+                self.assertEqual(app.current_symbol, symbol)
                 if mode == "paper":
                     app.start_auto_paper_trader.assert_called_once_with()
                     app.start_read_only_market_data.assert_not_called()
@@ -292,13 +294,28 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app._schedule_automatic_market_check.assert_not_called()
         self.assertIsNone(load_market_monitor_intent(path))
 
-    def test_clean_install_defaults_to_paper_only_btc(self):
+    def test_invalid_saved_monitor_symbol_fails_closed(self):
         app = LifecycleHarness(self.temp.name)
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
-        self.assertTrue(app._resume_paper_monitor_if_requested())
-        app.start_auto_paper_trader.assert_called_once_with()
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        Path(path).write_text(
+            '{"symbol":"BTC/USDT","mode":"paper","version":1}',
+            encoding="utf-8",
+        )
+        self.assertFalse(app._resume_paper_monitor_if_requested())
+        app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
+
+    def test_clean_install_keeps_both_monitor_modes_manual(self):
+        app = LifecycleHarness(self.temp.name)
+        app.start_auto_paper_trader = Mock()
+        app.start_read_only_market_data = Mock()
+        self.assertFalse(app._resume_paper_monitor_if_requested())
+        app.start_auto_paper_trader.assert_not_called()
+        app.start_read_only_market_data.assert_not_called()
+        app.update_auto_status.assert_called_once()
+        self.assertIn("دستی", app.update_auto_status.call_args.args[0])
 
     def test_explicit_stop_is_not_overridden_on_next_start(self):
         state_path = os.path.join(self.temp.name, "paper-engine-state.json")
@@ -328,6 +345,45 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         callback(0)
         app.start_auto_paper_trader.assert_called_once_with()
         app.on_stop()
+
+    def test_on_resume_rearms_saved_monitor_when_worker_died(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="paper")
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            app = LifecycleHarness(self.temp.name)
+            app._start_order_book_polling_if_verified = Mock()
+            app._schedule_paper_monitor_resume = Mock()
+            self.assertTrue(app.on_resume())
+        app._start_order_book_polling_if_verified.assert_called_once_with()
+        app._schedule_paper_monitor_resume.assert_called_once_with(0.5)
+
+    def test_on_resume_does_not_duplicate_a_live_monitor(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="paper")
+        live_thread = Mock()
+        live_thread.is_alive.return_value = True
+        app = LifecycleHarness(self.temp.name)
+        app.auto_trader_thread = live_thread
+        app._start_order_book_polling_if_verified = Mock()
+        app._schedule_paper_monitor_resume = Mock()
+        app.on_resume()
+        app._schedule_paper_monitor_resume.assert_not_called()
+
+    def test_on_resume_restarts_read_only_worker_when_only_paper_thread_is_alive(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
+        paper_thread = Mock()
+        paper_thread.is_alive.return_value = True
+        app = LifecycleHarness(self.temp.name)
+        app.auto_trader_thread = paper_thread
+        app.read_only_market_data_thread = None
+        app.read_only_shared_stream_mode = False
+        app.auto_engine = None
+        app._start_order_book_polling_if_verified = Mock()
+        app._schedule_paper_monitor_resume = Mock()
+        app.on_resume()
+        app._schedule_paper_monitor_resume.assert_called_once_with(0.5)
 
     def test_explicit_stop_clears_persisted_monitor_intent(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")

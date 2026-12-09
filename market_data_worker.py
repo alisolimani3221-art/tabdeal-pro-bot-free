@@ -98,6 +98,9 @@ class ReadOnlyMarketDataWorker:
             "durable_candle_count": 0,
             "last_error": "",
             "last_socket_error": "",
+            "stop_requested_reason": "",
+            "worker_exit_reason": "",
+            "worker_exit_at_ms": None,
             "last_close_code": None,
             "last_close_reason": "",
             "last_disconnect_at_ms": None,
@@ -186,7 +189,7 @@ class ReadOnlyMarketDataWorker:
         # only restored cache exists and no live trade has arrived yet.
         return self._publish_builder_diagnostics()
 
-    def stop(self):
+    def stop(self, reason="manual_stop"):
         """Flush verified closed bars before stopping; retain worker on flush failure."""
         try:
             self.flush_closed_candles()
@@ -195,6 +198,7 @@ class ReadOnlyMarketDataWorker:
                 last_error="stop_flush_failed: {}".format(type(exc).__name__)
             )
             return False
+        self._publish(stop_requested_reason=str(reason or "manual_stop")[:80])
         self.stop_event.set()
         ws = self._ws
         if ws is not None:
@@ -280,8 +284,13 @@ class ReadOnlyMarketDataWorker:
         try:
             import websocket
         except Exception as exc:
-            self._publish(worker_phase="unavailable",
-                          last_error="websocket_import: {}".format(type(exc).__name__))
+            reason = "websocket_import_failed: {}".format(type(exc).__name__)
+            self._publish(
+                worker_phase="unavailable",
+                last_error="websocket_import: {}".format(type(exc).__name__),
+                worker_exit_reason=reason,
+                worker_exit_at_ms=int(time.time() * 1000),
+            )
             return
 
         factory = self.websocket_app_factory or websocket.WebSocketApp
@@ -440,4 +449,10 @@ class ReadOnlyMarketDataWorker:
             )
             if self.stop_event.wait(delay):
                 break
-        self._publish(worker_phase="stopped", websocket_connected=False)
+        stop_reason = self.status().get("stop_requested_reason") or "stop_event_set"
+        self._publish(
+            worker_phase="stopped",
+            websocket_connected=False,
+            worker_exit_reason=stop_reason,
+            worker_exit_at_ms=int(time.time() * 1000),
+        )

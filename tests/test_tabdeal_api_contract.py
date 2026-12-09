@@ -76,7 +76,15 @@ class TabdealApiContractTests(unittest.TestCase):
     def test_ci_fails_when_redacted_trade_stream_probe_is_silent(self):
         workflow = self.read(".github/workflows/android.yml")
         self.assertIn("Read-only Tabdeal trade broadcast probe", workflow)
-        self.assertNotIn("continue-on-error: true", workflow)
+        # Only the supplementary all-symbol depth scan may be non-blocking.
+        scan_start = workflow.index("Live read-only scan of every active futures order book")
+        scan_end = workflow.index("Upload live market scan report", scan_start)
+        scan_step = workflow[scan_start:scan_end]
+        self.assertIn("continue-on-error: true", scan_step)
+        trade_start = workflow.index("Read-only Tabdeal trade broadcast probe")
+        trade_end = workflow.index("Upload redacted trade-stream probe report", trade_start)
+        trade_step = workflow[trade_start:trade_end]
+        self.assertNotIn("continue-on-error: true", trade_step)
         self.assertIn('if report["messages"] == 0:', workflow)
         self.assertIn('if report["valid_trades"] == 0:', workflow)
         self.assertIn("trade-stream-probe-report.json", workflow)
