@@ -44,6 +44,7 @@ on:
       - fix/v1.88-four-reliability-audits-20261207
       - fix/v1.89-persist-readonly-monitor-resume-20261208
       - fix/v1.90-manual-monitor-start-20261208
+      - fix/v1.99-engine-handshake-timeout-20261209
   push:
     branches:
       - fix/v1.93-readonly-health-callback-20261208
@@ -52,6 +53,7 @@ on:
       - fix/v1.97-restore-saved-monitor-symbol-20261209
       - fix/v1.98-auto-readonly-manual-paper-20261209
       - fix/v1.99-engine-handshake-timeout-20261209
+      - fix/v1.100-websocket-pong-tolerance-20261210
       - release/v1.49
       - fix/v1.49-safe-paper-rearm
       - fix/v1.50-orderbook-2s
