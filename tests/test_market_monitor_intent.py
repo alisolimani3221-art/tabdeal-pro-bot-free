@@ -5,11 +5,18 @@ import unittest
 
 from market_monitor_intent import (
     save_market_monitor_intent, load_market_monitor_intent,
-    clear_market_monitor_intent,
+    clear_market_monitor_intent, read_only_monitor_intent_mode,
 )
 
 
 class MarketMonitorIntentTests(unittest.TestCase):
+    def test_read_only_button_persists_read_only_unless_sharing_paper_worker(self):
+        self.assertEqual(read_only_monitor_intent_mode(False), "read_only")
+        self.assertEqual(read_only_monitor_intent_mode(True), "paper_monitor")
+        for invalid in (None, 0, 1, "true"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                read_only_monitor_intent_mode(invalid)
+
     def test_round_trip_persists_only_explicit_paper_monitor(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "monitor-intent.json")
