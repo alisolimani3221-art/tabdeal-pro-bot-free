@@ -30,6 +30,8 @@ TECHNICAL_KEYS = (
 )
 HEALTH_KEYS = (
     "worker_phase", "websocket_connected", "retry_attempt", "reconnect_count",
+    "tls_trust_source", "tls_android_system_ca_count",
+    "tls_certificate_verification", "tls_hostname_verification",
     "received_messages", "valid_market_trades", "control_messages", "selected_symbol_trade_count",
     "candle_count", "retained_closed_candle_count", "builder_ready", "analysis_required_candles",
     "candle_interval_seconds", "durable_candle_count", "reconnect_partial_buckets_discarded",
@@ -360,6 +362,10 @@ def _read_only_market_data_health(app):
             "thread_alive": alive,
             "websocket_connected": False,
             "worker_phase": "not_started",
+            "tls_trust_source": "not_initialized",
+            "tls_android_system_ca_count": 0,
+            "tls_certificate_verification": "required",
+            "tls_hostname_verification": True,
             "tls_trust_source": "not_initialized",
             "tls_android_system_ca_count": 0,
             "tls_certificate_verification": "required",
