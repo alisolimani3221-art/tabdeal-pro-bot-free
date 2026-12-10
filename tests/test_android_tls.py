@@ -15,12 +15,14 @@ from android_tls import (
 
 class AndroidWebSocketTLSTests(unittest.TestCase):
     def _write_bundle(self, path, label=b"test"):
-        with open(path, "wb") as stream:
-            stream.write(
-                b"-----BEGIN CERTIFICATE-----\n"
-                + base64.b64encode(label)
-                + b"\n-----END CERTIFICATE-----\n"
-            )
+        import certifi
+        with open(certifi.where(), "r", encoding="ascii") as source:
+            pem = source.read()
+        begin = pem.find("-----BEGIN CERTIFICATE-----")
+        marker = "-----END CERTIFICATE-----"
+        finish = pem.find(marker, begin) + len(marker)
+        with open(path, "w", encoding="ascii") as target:
+            target.write(pem[begin:finish] + "\n")
 
     def test_websocket_uses_strict_custom_context(self):
         with tempfile.NamedTemporaryFile() as bundle:
