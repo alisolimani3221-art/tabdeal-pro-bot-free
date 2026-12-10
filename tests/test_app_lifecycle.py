@@ -347,7 +347,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app = LifecycleHarness(self.temp.name)
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
-        self.assertTrue(app._resume_paper_monitor_if_requested())
+        self.assertFalse(app._resume_paper_monitor_if_requested())
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
 
@@ -443,7 +443,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(intent["mode"], "read_only")
         self.assertNotEqual(intent["mode"], "paper")
 
-    def test_on_start_keeps_ui_safe_and_schedules_deferred_monitor_start(self):
+    def test_on_start_keeps_ui_safe_and_schedules_connection_check_only(self):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app = LifecycleHarness(self.temp.name)
@@ -452,7 +452,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app.on_start()
 
         self.assertEqual(clock.schedule_once.call_count, 1)
-        self.assertTrue(app._safe_start_mode)
+        self.assertFalse(app._safe_start_mode)
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
         app.on_stop()
