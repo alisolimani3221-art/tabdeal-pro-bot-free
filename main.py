@@ -90,8 +90,8 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
-APP_VERSION = "1.106"
-# v1.106: rerun regression validation after correcting the proxy-fallback contract test.
+APP_VERSION = "1.107"
+# v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
@@ -4210,6 +4210,20 @@ class FuturesAnalyzerApp(App):
                             )[:100]
                         break
             except Exception as stream_exc:
+                # This runner uses the low-level WebSocket.connect() API, which
+                # raises handshake errors directly and does NOT invoke the
+                # WebSocketApp on_error callback. Therefore proxy fallback must
+                # be armed here, before the next reconnect attempt.
+                cert_failure = (
+                    isinstance(stream_exc, ssl.SSLCertVerificationError)
+                    or "CERTIFICATE_VERIFY_FAILED" in str(stream_exc)
+                )
+                if cert_failure:
+                    market_connection_state["bypass_proxy"] = True
+                    self._update_engine_health(
+                        transport_route="direct_no_proxy_retry",
+                        tls_last_failure="certificate_verification",
+                    )
                 if not self.auto_stop_event.is_set():
                     on_error(app, stream_exc)
                 detail = "{}: {}".format(type(stream_exc).__name__, str(stream_exc)[:140])
