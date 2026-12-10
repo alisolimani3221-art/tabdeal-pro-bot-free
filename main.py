@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.100"
+APP_VERSION = "1.101"
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
@@ -2950,13 +2950,14 @@ class FuturesAnalyzerApp(App):
 
     def stop_auto_paper_trader(self):
         """Halt the paper engine immediately; worker joining is best-effort cleanup."""
-        # Emergency-stop the paper engine, but keep the safe read-only market
-        # collector as the automatic background mode. This never rearms entries.
+        # A manual stop means both the paper engine and market collector stay
+        # stopped. Persist this before shutdown so a process interruption cannot
+        # silently re-arm read-only monitoring on the next launch.
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         try:
             save_market_monitor_intent(
                 intent_path, str(getattr(self, "current_symbol", "BTC_USDT")).upper(),
-                mode="read_only",
+                mode="stopped",
             )
         except Exception:
             pass
@@ -3019,13 +3020,9 @@ class FuturesAnalyzerApp(App):
             message += " خروج رشته پس‌زمینه هنوز کامل نشده؛ موتور قفل و متوقف باقی می‌ماند."
         self._stop_background_market_service()
         self.update_auto_status(message)
-        # Once the paper worker has exited, resume public-data collection only.
-        # The coordinator emergency halt remains persisted and the paper engine
-        # is never restarted by this handoff.
-        if worker_stopped:
-            Clock.schedule_once(
-                lambda _dt: self.start_read_only_market_data(), 0.5
-            )
+        # No automatic handoff: read-only collection can be started only by
+        # pressing its own explicit Start button. The persisted intent remains
+        # stopped until the operator chooses a mode manually.
 
     def _update_engine_health(self, **values):
         """Publish worker telemetry; thread liveness alone is not engine health."""
