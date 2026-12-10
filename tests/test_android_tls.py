@@ -17,9 +17,9 @@ class AndroidWebSocketTLSTests(unittest.TestCase):
     def _write_bundle(self, path, label=b"test"):
         with open(path, "wb") as stream:
             stream.write(
-                b"-----BEGIN CERTIFICATE-----\\n"
+                b"-----BEGIN CERTIFICATE-----\n"
                 + base64.b64encode(label)
-                + b"\\n-----END CERTIFICATE-----\\n"
+                + b"\n-----END CERTIFICATE-----\n"
             )
 
     def test_websocket_uses_strict_custom_context(self):
