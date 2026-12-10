@@ -81,9 +81,9 @@ def _android_system_ca_pems():
                     encoded_b64 = base64.b64encode(der).decode("ascii")
                     lines = [encoded_b64[i:i + 64] for i in range(0, len(encoded_b64), 64)]
                     pem_values.append(
-                        "-----BEGIN CERTIFICATE-----\\n"
-                        + "\\n".join(lines)
-                        + "\\n-----END CERTIFICATE-----\\n"
+                        "-----BEGIN CERTIFICATE-----\n"
+                        + "\n".join(lines)
+                        + "\n-----END CERTIFICATE-----\n"
                     )
                 except Exception:
                     # One malformed/unreadable Java certificate must not
