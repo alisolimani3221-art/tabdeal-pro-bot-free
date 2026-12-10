@@ -166,6 +166,8 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertTrue(data["thread_alive"])
         self.assertTrue(data["websocket_connected"])
         self.assertEqual(data["received_messages"], 212)
+        self.assertEqual(data["websocket_ping_received"], 0)
+        self.assertEqual(data["websocket_pong_received"], 0)
         self.assertEqual(data["valid_market_trades"], 204)
         self.assertEqual(data["closed_candles"], 27)
         self.assertEqual(data["builder_analysis_usable_closed_candles"], 1)
