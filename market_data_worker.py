@@ -93,7 +93,13 @@ class ReadOnlyMarketDataWorker:
             "symbol": self.symbol,
             "websocket_connected": False,
             "received_messages": 0,
+            "last_message_received_at_ms": None,
+            "websocket_ping_received": 0,
+            "websocket_pong_received": 0,
+            "last_ping_received_at_ms": None,
+            "last_pong_received_at_ms": None,
             "valid_market_trades": 0,
+            "last_valid_trade_at_ms": None,
             "closed_candles": 0,
             "durable_candle_count": 0,
             "last_error": "",
@@ -210,7 +216,11 @@ class ReadOnlyMarketDataWorker:
 
     def process_message(self, message, now_ms=None):
         """Validate one broadcast frame; accept only this symbol's fresh trades."""
-        self._publish(received_messages=self._health["received_messages"] + 1)
+        received_at_ms = int(time.time() * 1000)
+        self._publish(
+            received_messages=self.status()["received_messages"] + 1,
+            last_message_received_at_ms=received_at_ms,
+        )
         parsed = parse_trade_message(message)
         if not parsed.get("ok"):
             return {"accepted": False, "reason": parsed.get("reason", "invalid_message")}
@@ -228,6 +238,7 @@ class ReadOnlyMarketDataWorker:
             self._publish(
                 valid_market_trades=self._health["valid_market_trades"] + 1,
                 last_trade_timestamp_ms=parsed["timestamp_ms"],
+                last_valid_trade_at_ms=received_at_ms,
             )
             # add_trade() closes the previous candle when the next minute's
             # first trade arrives. That rollover is the normal close path;
@@ -354,6 +365,18 @@ class ReadOnlyMarketDataWorker:
                 except Exception:
                     pass
 
+            def on_ping(ws, message):
+                self._publish(
+                    websocket_ping_received=self.status()["websocket_ping_received"] + 1,
+                    last_ping_received_at_ms=int(time.time() * 1000),
+                )
+
+            def on_pong(ws, message):
+                self._publish(
+                    websocket_pong_received=self.status()["websocket_pong_received"] + 1,
+                    last_pong_received_at_ms=int(time.time() * 1000),
+                )
+
             def on_close(ws, code, reason):
                 close_reason = str(reason or "")[:160]
                 self._publish(
@@ -368,6 +391,7 @@ class ReadOnlyMarketDataWorker:
                 app = factory(
                     BROADCAST_URL, on_open=on_open, on_message=on_message,
                     on_error=on_error, on_close=on_close,
+                    on_ping=on_ping, on_pong=on_pong,
                 )
                 self._ws = app
                 self._publish(
