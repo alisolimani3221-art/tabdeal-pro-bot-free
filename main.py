@@ -4128,7 +4128,7 @@ class FuturesAnalyzerApp(App):
             close_code = None
             close_message = ""
             ping_interval_seconds = 20.0
-            pong_timeout_seconds = 10.0
+            pong_timeout_seconds = 15.0
             socket_poll_seconds = 1.0
             last_ping_at = time.monotonic()
             pending_ping_at = None
