@@ -247,7 +247,7 @@ jobs:
               raise SystemExit("certifi CA bundle is missing or empty")
           shutil.copyfile(str(source), str(target))
           data = target.read_bytes()
-          if b"BEGIN CERTIFICATE" not in data[:256]:
+          if b"BEGIN CERTIFICATE" not in data[:4096]:
               raise SystemExit("staged CA bundle is not a PEM certificate bundle")
           print("APK CA bundle staged: bytes={}, sha256={}".format(
               len(data), hashlib.sha256(data).hexdigest()))
