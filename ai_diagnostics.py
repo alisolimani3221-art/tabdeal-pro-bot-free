@@ -701,9 +701,9 @@ def build_engine_health_report_lines(app):
         "زمان آخرین قطع اتصال (میلی‌ثانیه): " + str(data["last_disconnect_at_ms"] if data["last_disconnect_at_ms"] is not None else "ثبت نشده"),
         "زمان آخرین اتصال موفق (میلی‌ثانیه): " + str(data["last_connected_at_ms"] if data["last_connected_at_ms"] is not None else "ثبت نشده"),
         "تأخیر آخرین تلاش اتصال مجدد (ثانیه): " + str(data["last_reconnect_delay_seconds"] if data["last_reconnect_delay_seconds"] is not None else "ثبت نشده"),
-        "منبع اعتماد TLS کارگر فقط داده: " + data["tls_trust_source"],
-        "گواهی‌های ریشه اندروید در TLS: " + str(data["tls_android_system_ca_count"]),
-        "اعتبارسنجی گواهی/نام میزبان TLS: " + data["tls_certificate_verification"] + "/" + str(data["tls_hostname_verification"]),
+        "منبع اعتماد TLS کارگر فقط داده: " + data.get("tls_trust_source", "not_initialized"),
+        "گواهی‌های ریشه اندروید در TLS: " + str(data.get("tls_android_system_ca_count", 0)),
+        "اعتبارسنجی گواهی/نام میزبان TLS: " + data.get("tls_certificate_verification", "required") + "/" + str(data.get("tls_hostname_verification", True)),
         "آخرین خطای کارگر فقط داده: " + (data["last_error"] or "ندارد"),
     ])
 
