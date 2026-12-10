@@ -96,7 +96,7 @@ class TabdealApiContractTests(unittest.TestCase):
         connect_block = source[source.index("app.connect("):source.index("except Exception as stream_exc:")]
         self.assertIn('"timeout": 12.0', source)
         self.assertIn("app.connect(BROADCAST_URL, **connect_options)", connect_block)
-        self.assertIn('"http_no_proxy": ["api1.tabdeal.org"]', source)
+        self.assertIn('connect_options["http_no_proxy"] = ["api1.tabdeal.org"]', source)
         self.assertIn("app.settimeout(socket_poll_seconds)", connect_block)
         self.assertIn("app.recv_data(control_frame=True)", connect_block)
         self.assertIn("app.ping()", connect_block)
