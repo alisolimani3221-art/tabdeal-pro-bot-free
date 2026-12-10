@@ -362,6 +362,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app.start_auto_paper_trader = Mock()
             app.start_read_only_market_data = Mock()
             app.on_start()
+        self.assertEqual(app.current_symbol, "BTC_USDT")
         self.assertEqual(clock.schedule_once.call_count, 1)
         callback, delay = clock.schedule_once.call_args.args
         self.assertEqual(delay, 1.5)
