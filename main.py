@@ -4676,9 +4676,8 @@ class FuturesAnalyzerApp(App):
         return True
 
     def on_resume(self):
-        # Refresh the verified order book, then recover a monitor whose worker
-        # died while Android suspended or reclaimed the process. An explicit
-        # stopped intent is durable and is never overridden here.
+        # Refresh read-only connection state when the app returns. Market
+        # monitoring and the paper engine remain manual; resume never starts them.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
