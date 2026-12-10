@@ -39,7 +39,7 @@ def resolve_tabdeal_ca_bundle(cafile=None, app_dir=None):
             if not os.path.isfile(candidate) or os.path.getsize(candidate) <= 0:
                 continue
             with open(candidate, "rb") as bundle:
-                sample = bundle.read(256)
+                sample = bundle.read(4096)
             if b"BEGIN CERTIFICATE" not in sample:
                 continue
             return os.path.abspath(candidate)
