@@ -18,7 +18,7 @@ from trade_stream_probe import (
     is_trade_timestamp_fresh,
     parse_trade_message,
 )
-from trade_stream_watchdog import reconnect_backoff_seconds
+from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
 
 
 _WS_CLOSE_LOCK = threading.RLock()
@@ -55,6 +55,7 @@ class ReadOnlyMarketDataWorker:
         self, symbol, archive_path, cache_path=None, stop_event=None,
         on_status=None, on_health=None, websocket_app_factory=None,
         clock=None, sleep=None, handshake_timeout=15.0,
+        trade_silence_timeout=45.0,
     ):
         if not isinstance(symbol, str) or not symbol.endswith("_USDT"):
             raise ValueError("symbol must be an exchange-native USDT futures symbol")
@@ -76,6 +77,9 @@ class ReadOnlyMarketDataWorker:
         self.websocket_app_factory = websocket_app_factory
         self.clock = clock or time.monotonic
         self.sleep = sleep or time.sleep
+        self.trade_watchdog = TradeStreamWatchdog(
+            silence_timeout=trade_silence_timeout, clock=self.clock
+        )
         self.builder = TradeCandleBuilder(self.symbol, max_candles=2000)
         self._lock = threading.RLock()
         self._ws = None
@@ -100,6 +104,8 @@ class ReadOnlyMarketDataWorker:
             "last_pong_received_at_ms": None,
             "valid_market_trades": 0,
             "last_valid_trade_at_ms": None,
+            "last_trade_silence_seconds": None,
+            "trade_silence_timeout_seconds": self.trade_watchdog.silence_timeout,
             "closed_candles": 0,
             "durable_candle_count": 0,
             "last_error": "",
@@ -235,6 +241,8 @@ class ReadOnlyMarketDataWorker:
             result = self.builder.add_trade(parsed)
             if not result.get("accepted"):
                 return result
+            # Only a parsed, fresh, symbol-matched trade refreshes the watchdog.
+            self.trade_watchdog.mark_valid_trade()
             self._publish(
                 valid_market_trades=self._health["valid_market_trades"] + 1,
                 last_trade_timestamp_ms=parsed["timestamp_ms"],
@@ -314,6 +322,7 @@ class ReadOnlyMarketDataWorker:
 
             def on_open(ws):
                 nonlocal connected_once
+                self.trade_watchdog.connected()
                 if connected_once:
                     self.builder.reset_after_reconnect()
                 connected_once = True
@@ -446,6 +455,18 @@ class ReadOnlyMarketDataWorker:
                             pass
 
                 while socket_thread.is_alive():
+                    if self.trade_watchdog.is_stale():
+                        silence_seconds = self.trade_watchdog.seconds_since_valid_trade()
+                        socket_state["error"] = "websocket_trade_silence_timeout"
+                        self._publish(
+                            worker_phase="reconnecting",
+                            websocket_connected=False,
+                            last_error=socket_state["error"],
+                            last_socket_error=socket_state["error"],
+                            last_trade_silence_seconds=silence_seconds,
+                        )
+                        _safe_close_websocket(app)
+                        break
                     if self.stop_event.is_set():
                         try:
                             _safe_close_websocket(app)
