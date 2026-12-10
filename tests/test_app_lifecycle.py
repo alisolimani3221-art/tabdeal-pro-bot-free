@@ -15,7 +15,7 @@ from paper_trader import PaperTradingEngine
 from trade_coordinator_session import TradeCoordinatorSession
 from market_monitor_intent import (
     save_market_monitor_intent, load_market_monitor_intent,
-    clear_market_monitor_intent,
+    clear_market_monitor_intent, read_only_monitor_intent_mode,
 )
 
 
@@ -51,6 +51,7 @@ LIFECYCLE_GLOBALS = {
     "save_market_monitor_intent": save_market_monitor_intent,
     "load_market_monitor_intent": load_market_monitor_intent,
     "clear_market_monitor_intent": clear_market_monitor_intent,
+    "read_only_monitor_intent_mode": read_only_monitor_intent_mode,
 }
 exec(
     compile(ast.Module(body=METHOD_NODES, type_ignores=[]), str(MAIN_SOURCE), "exec"),
