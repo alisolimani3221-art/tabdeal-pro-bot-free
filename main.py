@@ -87,7 +87,7 @@ except Exception as _external_log_error:
             pass
 
 from android_tls import (mount_tabdeal_tls_compat,
-                         tabdeal_websocket_ssl_options)
+                         tabdeal_websocket_ssl_options_with_diagnostics)
 
 APP_VERSION = "1.103"
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
@@ -2684,6 +2684,10 @@ class FuturesAnalyzerApp(App):
         self.auto_health_lock = threading.RLock()
         self.auto_health = {
             "worker_phase": "starting", "websocket_connected": False,
+            "tls_trust_source": "not_initialized",
+            "tls_android_system_ca_count": 0,
+            "tls_certificate_verification": "required",
+            "tls_hostname_verification": True,
             "connected_at": None, "retry_attempt": 0, "reconnect_count": 0,
             "received_messages": 0, "valid_market_trades": 0,
             "control_messages": 0,
@@ -4130,10 +4134,19 @@ class FuturesAnalyzerApp(App):
             last_ping_at = time.monotonic()
             pending_ping_at = None
             try:
+                ssl_options, tls_diagnostics = tabdeal_websocket_ssl_options_with_diagnostics(
+                    certifi.where()
+                )
+                self._update_engine_health(
+                    tls_trust_source=tls_diagnostics["trust_source"],
+                    tls_android_system_ca_count=tls_diagnostics["android_system_ca_count"],
+                    tls_certificate_verification=tls_diagnostics["certificate_verification"],
+                    tls_hostname_verification=tls_diagnostics["hostname_verification"],
+                )
                 app.connect(
                     BROADCAST_URL,
                     timeout=12.0,
-                    sslopt=tabdeal_websocket_ssl_options(certifi.where()),
+                    sslopt=ssl_options,
                 )
                 app.settimeout(socket_poll_seconds)
                 on_open(app)
