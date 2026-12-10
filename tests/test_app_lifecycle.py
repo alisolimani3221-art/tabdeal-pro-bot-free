@@ -692,7 +692,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_open_position_market_silence_is_checked_independently_of_socket_liveness(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        self.assertIn('market_connection_state = {"opened_at": None}', source)
+        self.assertIn('market_connection_state = {"opened_at": None, "bypass_proxy": False}', source)
         self.assertIn('position_market = market_status.get(position_symbol, {})', source)
         self.assertIn("position_age > MAX_CONTINUOUS_RECONNECT_SECONDS", source)
         self.assertIn("MAX_CONTINUOUS_RECONNECT_SECONDS", source)
