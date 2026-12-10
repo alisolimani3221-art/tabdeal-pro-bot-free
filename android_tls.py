@@ -1,4 +1,10 @@
-"""TLS compatibility helpers for the Android Tabdeal REST client."""
+"""Verified TLS helpers for Tabdeal REST and WebSocket transports.
+
+Android's Java trust manager is the platform source of trusted system roots.
+We merge those roots into the bundled Mozilla/certifi store for WebSockets;
+certificate and hostname verification remain mandatory.
+"""
+import base64
 import os
 import ssl
 
@@ -29,7 +35,7 @@ def mount_tabdeal_tls_compat(session, cafile=None):
 
 
 def resolve_tabdeal_ca_bundle(cafile=None, app_dir=None):
-    """Prefer the CA bundle copied into the APK; fall back to certifi only if needed."""
+    """Prefer the CA bundle copied into the APK; fall back to certifi if needed."""
     root = app_dir or os.path.dirname(os.path.abspath(__file__))
     candidates = [os.path.join(root, "tabdeal-ca.pem")]
     if isinstance(cafile, str) and cafile:
@@ -48,7 +54,90 @@ def resolve_tabdeal_ca_bundle(cafile=None, app_dir=None):
     raise FileNotFoundError("No readable PEM CA bundle is available for verified WebSocket TLS")
 
 
-def tabdeal_websocket_ssl_options(cafile, app_dir=None):
-    """Return websocket-client TLS options using the APK-bundled, verified CA bundle."""
+def _android_system_ca_pems():
+    """Export Android's platform-trusted X.509 roots through Java TrustManagerFactory.
+
+    This reads the OS trust store; it does not accept arbitrary certificates,
+    disable validation, or trust certificates supplied by the remote server.
+    """
+    try:
+        from jnius import autoclass
+        factory_class = autoclass("javax.net.ssl.TrustManagerFactory")
+        factory = factory_class.getInstance(factory_class.getDefaultAlgorithm())
+        # None selects Android's default platform KeyStore.
+        factory.init(None)
+        pem_values = []
+        for manager in factory.getTrustManagers():
+            try:
+                accepted = manager.getAcceptedIssuers()
+            except Exception:
+                continue
+            for certificate in accepted:
+                try:
+                    encoded = certificate.getEncoded()
+                    der = bytes((int(value) & 0xff) for value in encoded)
+                    if not der:
+                        continue
+                    encoded_b64 = base64.b64encode(der).decode("ascii")
+                    lines = [encoded_b64[i:i + 64] for i in range(0, len(encoded_b64), 64)]
+                    pem_values.append(
+                        "-----BEGIN CERTIFICATE-----\\n"
+                        + "\\n".join(lines)
+                        + "\\n-----END CERTIFICATE-----\\n"
+                    )
+                except Exception:
+                    # One malformed/unreadable Java certificate must not
+                    # prevent other platform roots from being loaded.
+                    continue
+        return pem_values
+    except Exception:
+        # Desktop CI and older Android builds may not expose Pyjnius or the
+        # Java trust manager. The verified certifi bundle remains the fallback.
+        return []
+
+
+def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None):
+    """Build a strict SSL context using certifi plus Android platform roots."""
     resolved = resolve_tabdeal_ca_bundle(cafile, app_dir=app_dir)
-    return {"cert_reqs": ssl.CERT_REQUIRED, "ca_certs": resolved, "check_hostname": True}
+    context = ssl.create_default_context(cafile=resolved)
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+
+    pems = _android_system_ca_pems() if android_ca_pems is None else list(android_ca_pems)
+    loaded_android_roots = 0
+    for pem in pems:
+        try:
+            context.load_verify_locations(cadata=pem)
+            loaded_android_roots += 1
+        except (ssl.SSLError, ValueError, TypeError):
+            continue
+
+    trust_source = "certifi_plus_android_system" if loaded_android_roots else "certifi_bundle"
+    return context, {
+        "trust_source": trust_source,
+        "android_system_ca_count": loaded_android_roots,
+        "ca_bundle": resolved,
+        "certificate_verification": "required",
+        "hostname_verification": True,
+    }
+
+
+def tabdeal_websocket_ssl_options(cafile, app_dir=None):
+    """Return a strict custom SSLContext for websocket-client.
+
+    websocket-client 1.8 accepts an SSLContext via sslopt['context']; when a
+    custom context is supplied it uses that context directly. The context
+    contains both the packaged certifi roots and Android's system roots.
+    """
+    context, _diagnostics = _build_tabdeal_websocket_context(cafile, app_dir=app_dir)
+    return {
+        "context": context,
+        "cert_reqs": ssl.CERT_REQUIRED,
+        "check_hostname": True,
+    }
+
+
+def tabdeal_websocket_tls_diagnostics(cafile, app_dir=None):
+    """Return safe, non-secret information about the effective TLS trust setup."""
+    _context, diagnostics = _build_tabdeal_websocket_context(cafile, app_dir=app_dir)
+    return dict(diagnostics)
