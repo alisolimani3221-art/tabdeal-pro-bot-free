@@ -1,4 +1,4 @@
-"""Regression guard for per-socket WebSocket timeout configuration."""
+"""Regression guard for v1.106 per-socket TLS and timeout configuration."""
 import ast
 from pathlib import Path
 import unittest
