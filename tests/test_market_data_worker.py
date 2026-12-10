@@ -85,6 +85,47 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(worker.status()["last_error"], "websocket_handshake_timeout")
             self.assertNotIn("timeout", captured.get("options", {}))
 
+    def test_connected_socket_without_valid_trades_is_recycled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+            closed = threading.Event()
+
+            class SilentWebSocketApp:
+                def __init__(self, url, on_open, **kwargs):
+                    self.on_open = on_open
+
+                def run_forever(self, **kwargs):
+                    self.on_open(self)
+                    closed.wait(2.0)
+
+                def send(self, message):
+                    self.subscription = message
+
+                def close(self):
+                    closed.set()
+                    stop_event.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=SilentWebSocketApp,
+                handshake_timeout=1.0,
+                trade_silence_timeout=0.1,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch.dict("sys.modules", {
+                "websocket": SimpleNamespace(WebSocketApp=SilentWebSocketApp)
+            }):
+                thread.start()
+                self.assertTrue(closed.wait(2.0), "silent connected socket was not recycled")
+                thread.join(timeout=2.0)
+            self.assertFalse(thread.is_alive())
+            status = worker.status()
+            self.assertEqual(
+                status["last_socket_error"], "connected_without_valid_trade_timeout"
+            )
+            self.assertFalse(status["websocket_connected"])
+
     def test_sync_builder_snapshot_reports_restored_history_and_archive_count(self):
         from candle_archive import record_closed_candles
         with tempfile.TemporaryDirectory() as directory:
