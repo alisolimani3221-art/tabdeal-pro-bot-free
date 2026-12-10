@@ -75,7 +75,7 @@ class LifecycleHarness:
     start_read_only_market_data = LIFECYCLE_GLOBALS["start_read_only_market_data"]
     stop_read_only_market_data = LIFECYCLE_GLOBALS["stop_read_only_market_data"]
     _resume_paper_monitor_if_requested = LIFECYCLE_GLOBALS["_resume_paper_monitor_if_requested"]
-    _schedule_paper_monitor_resume = LIFECYCLE_GLOBALS["_schedule_startup_connection_check"]
+    _schedule_startup_connection_check = LIFECYCLE_GLOBALS["_schedule_startup_connection_check"]
     on_resume = LIFECYCLE_GLOBALS["on_resume"]
 
     def _stop_background_market_service(self):
