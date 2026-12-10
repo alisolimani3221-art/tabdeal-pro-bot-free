@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.104"
+APP_VERSION = "1.105"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -29,7 +29,7 @@ TECHNICAL_KEYS = (
     "trend", "support", "resistance", "data_kind", "candle_count",
 )
 HEALTH_KEYS = (
-    "worker_phase", "websocket_connected", "retry_attempt", "reconnect_count",
+    "worker_phase", "websocket_connected", "retry_attempt", "reconnect_count", "transport_route",
     "tls_trust_source", "tls_android_system_ca_count",
     "tls_certificate_verification", "tls_hostname_verification",
     "received_messages", "valid_market_trades", "control_messages", "selected_symbol_trade_count",
@@ -327,6 +327,7 @@ def _read_only_market_data_health(app):
             "durable_candle_count": engine_health.get("durable_candle_count", 0),
             "last_error": _safe_status(engine_health.get("last_stream_error", ""), 240),
             "last_socket_error": _safe_status(engine_health.get("last_stream_error", ""), 240),
+            "transport_route": engine_health.get("transport_route", "default_proxy_policy"),
             # This is the shared paper stream, so its TLS diagnostics must come
             # from the same engine health snapshot. Omitting these keys made a
             # live shared worker appear as not_initialized/0 Android roots.
@@ -585,6 +586,7 @@ def build_engine_health_report_lines(app):
     lines = [
         "سلامت جریان معاملات: " + value("health_state", "UNKNOWN"),
         "مرحله کاری موتور: " + value("worker_phase"),
+        "مسیر اتصال WebSocket: " + value("transport_route", "default_proxy_policy"),
         "اتصال WebSocket: " + value("websocket_connected", "false"),
         "منبع اعتماد TLS موتور: " + value("tls_trust_source", "not_initialized"),
         "گواهی‌های ریشه اندروید TLS موتور: " + value("tls_android_system_ca_count", "0"),
