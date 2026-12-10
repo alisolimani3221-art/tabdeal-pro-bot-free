@@ -55,44 +55,46 @@ def resolve_tabdeal_ca_bundle(cafile=None, app_dir=None):
 
 
 def _android_system_ca_pems():
-    """Export Android's platform-trusted X.509 roots through Java TrustManagerFactory.
+    """Export only Android-preinstalled system CA roots through AndroidCAStore.
 
-    This reads the OS trust store; it does not accept arbitrary certificates,
-    disable validation, or trust certificates supplied by the remote server.
+    AndroidCAStore distinguishes aliases with the "system:" and "user:" prefixes.
+    Only system roots are included; user-installed certificates are deliberately
+    excluded, matching Android's default app trust policy on modern releases.
     """
     try:
         from jnius import autoclass
-        factory_class = autoclass("javax.net.ssl.TrustManagerFactory")
-        factory = factory_class.getInstance(factory_class.getDefaultAlgorithm())
-        # None selects Android's default platform KeyStore.
-        factory.init(None)
+        key_store_class = autoclass("java.security.KeyStore")
+        key_store = key_store_class.getInstance("AndroidCAStore")
+        key_store.load(None, None)
+        aliases = key_store.aliases()
         pem_values = []
-        for manager in factory.getTrustManagers():
-            try:
-                accepted = manager.getAcceptedIssuers()
-            except Exception:
+        while aliases.hasMoreElements():
+            alias = str(aliases.nextElement())
+            if not alias.startswith("system:"):
                 continue
-            for certificate in accepted:
-                try:
-                    encoded = certificate.getEncoded()
-                    der = bytes((int(value) & 0xff) for value in encoded)
-                    if not der:
-                        continue
-                    encoded_b64 = base64.b64encode(der).decode("ascii")
-                    lines = [encoded_b64[i:i + 64] for i in range(0, len(encoded_b64), 64)]
-                    pem_values.append(
-                        "-----BEGIN CERTIFICATE-----\n"
-                        + "\n".join(lines)
-                        + "\n-----END CERTIFICATE-----\n"
-                    )
-                except Exception:
-                    # One malformed/unreadable Java certificate must not
-                    # prevent other platform roots from being loaded.
+            try:
+                certificate = key_store.getCertificate(alias)
+                if certificate is None:
                     continue
+                encoded = certificate.getEncoded()
+                der = bytes((int(value) & 0xff) for value in encoded)
+                if not der:
+                    continue
+                encoded_b64 = base64.b64encode(der).decode("ascii")
+                lines = [encoded_b64[i:i + 64] for i in range(0, len(encoded_b64), 64)]
+                pem_values.append(
+                    "-----BEGIN CERTIFICATE-----\n"
+                    + "\n".join(lines)
+                    + "\n-----END CERTIFICATE-----\n"
+                )
+            except Exception:
+                # One malformed/unreadable Java certificate must not prevent
+                # other platform system roots from being loaded.
+                continue
         return pem_values
     except Exception:
-        # Desktop CI and older Android builds may not expose Pyjnius or the
-        # Java trust manager. The verified certifi bundle remains the fallback.
+        # Desktop CI and older Android builds may not expose AndroidCAStore.
+        # The verified Mozilla/certifi bundle remains the fallback.
         return []
 
 
