@@ -432,6 +432,7 @@ def _read_only_market_data_health(app):
         "thread_alive": alive,
         "websocket_connected": connected,
         "worker_phase": phase,
+        "transport_route": _safe_status(snapshot.get("transport_route", "default_proxy_policy"), 48),
         "tls_trust_source": _safe_status(snapshot.get("tls_trust_source", "not_initialized"), 80),
         "tls_android_system_ca_count": snapshot.get("tls_android_system_ca_count", 0),
         "tls_certificate_verification": _safe_status(snapshot.get("tls_certificate_verification", "required"), 32),
@@ -669,6 +670,7 @@ def build_engine_health_report_lines(app):
     lines.extend([
         "وضعیت پایش فقط داده: " + data["state"],
         "مرحله کارگر فقط داده: " + data["worker_phase"],
+        "مسیر اتصال کارگر فقط داده: " + data.get("transport_route", "default_proxy_policy"),
         "رشته کارگر فقط داده زنده: " + str(data["thread_alive"]),
         "اتصال WebSocket فقط داده: " + str(data["websocket_connected"]),
         "پیام‌های دریافتی کارگر فقط داده: " + str(data["received_messages"]),
