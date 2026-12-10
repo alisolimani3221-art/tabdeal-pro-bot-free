@@ -172,7 +172,7 @@ from paper_gap_policy import (
 )
 from market_monitor_intent import (
     save_market_monitor_intent, load_market_monitor_intent,
-    clear_market_monitor_intent,
+    clear_market_monitor_intent, read_only_monitor_intent_mode,
 )
 
 # Resolve the bundled font from both the app directory and Kivy resources.
@@ -2252,15 +2252,23 @@ class FuturesAnalyzerApp(App):
             return
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent_warning = ""
-        try:
-            save_market_monitor_intent(intent_path, symbol, mode="paper_monitor")
-        except Exception as exc:
-            intent_warning = (
-                " درخواست بازیابی خودکار ذخیره نشد: "
-                + type(exc).__name__ + "."
-            )
+
+        def persist_intent(mode):
+            nonlocal intent_warning
+            try:
+                save_market_monitor_intent(intent_path, symbol, mode=mode)
+            except Exception as exc:
+                intent_warning = (
+                    " درخواست بازیابی خودکار ذخیره نشد: "
+                    + type(exc).__name__ + "."
+                )
+
         paper_thread = getattr(self, "auto_trader_thread", None)
-        if paper_thread is not None and paper_thread.is_alive():
+        paper_worker_active = bool(
+            paper_thread is not None and paper_thread.is_alive()
+        )
+        intent_mode = read_only_monitor_intent_mode(paper_worker_active)
+        if paper_worker_active:
             # Reuse the already-open public market stream. The paper engine's
             # pause flag blocks new entries while preserving tick-based risk
             # management and any existing simulated position.
@@ -2280,6 +2288,9 @@ class FuturesAnalyzerApp(App):
                     + type(exc).__name__
                 )
                 return
+            # Record the shared paper worker as paused only after the
+            # engine has actually accepted the read-only pause.
+            persist_intent(intent_mode)
             self.read_only_shared_stream_mode = True
             self.update_auto_status(
                 "پایش فقط داده فعال شد؛ از همان اتصال بازار استفاده می‌شود و "
@@ -2289,6 +2300,9 @@ class FuturesAnalyzerApp(App):
                 + intent_warning
             )
             return
+        # A standalone collector must resume as read-only after process
+        # recreation; it must never be restored as a paused paper engine.
+        persist_intent(intent_mode)
         thread = getattr(self, "read_only_market_data_thread", None)
         if thread is not None and thread.is_alive():
             self.update_auto_status("پایش فقط داده از قبل فعال است؛ هیچ معامله‌ای اجرا نمی‌شود." + intent_warning)
