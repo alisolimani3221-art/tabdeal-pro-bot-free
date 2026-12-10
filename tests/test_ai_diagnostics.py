@@ -155,6 +155,11 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 },
                 "durable_candle_count": 1917,
                 "last_stream_error": "",
+                "tls_trust_source": "certifi_plus_android_system",
+                "tls_android_system_ca_count": 125,
+                "tls_certificate_verification": "required",
+                "tls_hostname_verification": True,
+                "transport_route": "direct_no_proxy_retry",
             },
             read_only_shared_stream_mode=True,
             read_only_market_data_worker=None,
@@ -163,6 +168,9 @@ class AIDiagnosticContextTests(unittest.TestCase):
         data = build_ai_diagnostic_context(app)["read_only_market_data"]
         self.assertEqual(data["state"], "SHARED_STREAM_ACTIVE")
         self.assertEqual(data["source"], "shared_paper_market_stream")
+        self.assertEqual(data["tls_trust_source"], "certifi_plus_android_system")
+        self.assertEqual(data["tls_android_system_ca_count"], 125)
+        self.assertEqual(data["transport_route"], "direct_no_proxy_retry")
         self.assertTrue(data["thread_alive"])
         self.assertTrue(data["websocket_connected"])
         self.assertEqual(data["received_messages"], 212)
