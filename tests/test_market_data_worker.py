@@ -1,4 +1,5 @@
 import json
+import ssl
 import tempfile
 import time
 import threading
@@ -12,6 +13,18 @@ from candle_archive import count_closed_candles
 
 
 class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
+    def test_certificate_verification_errors_are_classified_for_direct_retry(self):
+        from market_data_worker import _is_certificate_verification_error
+        self.assertTrue(_is_certificate_verification_error(
+            ssl.SSLCertVerificationError("certificate verify failed")
+        ))
+        self.assertTrue(_is_certificate_verification_error(
+            OSError("[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer")
+        ))
+        self.assertFalse(_is_certificate_verification_error(
+            OSError("connection reset by peer")
+        ))
+
     # Handshake deadline uses an event watcher so open/timeout races are deterministic.
     def test_worker_is_explicitly_read_only_and_does_not_require_paper_engine(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -9,7 +9,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,ttf,txt,pem
 source.include_patterns = assets/*.ttf,assets/*.txt
 
-version = 1.107
+version = 1.108
 requirements = python3,kivy,requests,websocket-client==1.8.0,certifi,arabic-reshaper==3.0.0,python-bidi==0.4.2,future==1.0.0
 
 orientation = portrait
@@ -20,7 +20,7 @@ android.permissions = INTERNET, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_U
 android.api = 35
 android.minapi = 24
 android.archs = arm64-v8a
-android.numeric_version = 1107
+android.numeric_version = 1108
 android.allow_backup = False
 android.release_artifact = apk
 
