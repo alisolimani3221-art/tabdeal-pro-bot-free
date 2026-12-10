@@ -28,8 +28,27 @@ def mount_tabdeal_tls_compat(session, cafile=None):
     return session
 
 
-def tabdeal_websocket_ssl_options(cafile):
-    """Return websocket-client TLS options using an explicit, verified CA bundle."""
-    if not isinstance(cafile, str) or not cafile or not os.path.isfile(cafile):
-        raise FileNotFoundError("A valid certifi CA bundle is required for WebSocket TLS")
-    return {"cert_reqs": ssl.CERT_REQUIRED, "ca_certs": cafile}
+def resolve_tabdeal_ca_bundle(cafile=None, app_dir=None):
+    """Prefer the CA bundle copied into the APK; fall back to certifi only if needed."""
+    root = app_dir or os.path.dirname(os.path.abspath(__file__))
+    candidates = [os.path.join(root, "tabdeal-ca.pem")]
+    if isinstance(cafile, str) and cafile:
+        candidates.append(cafile)
+    for candidate in candidates:
+        try:
+            if not os.path.isfile(candidate) or os.path.getsize(candidate) <= 0:
+                continue
+            with open(candidate, "rb") as bundle:
+                sample = bundle.read(4096)
+            if b"BEGIN CERTIFICATE" not in sample:
+                continue
+            return os.path.abspath(candidate)
+        except (OSError, TypeError, ValueError):
+            continue
+    raise FileNotFoundError("No readable PEM CA bundle is available for verified WebSocket TLS")
+
+
+def tabdeal_websocket_ssl_options(cafile, app_dir=None):
+    """Return websocket-client TLS options using the APK-bundled, verified CA bundle."""
+    resolved = resolve_tabdeal_ca_bundle(cafile, app_dir=app_dir)
+    return {"cert_reqs": ssl.CERT_REQUIRED, "ca_certs": resolved, "check_hostname": True}

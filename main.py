@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.99"
+APP_VERSION = "1.100"
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
@@ -4630,75 +4630,54 @@ class FuturesAnalyzerApp(App):
         Clock.schedule_once(run_check, max(0.1, float(delay)))
 
     def _resume_paper_monitor_if_requested(self):
-        """Restore a saved mode, or start paper-only BTC monitoring on first install.
-
-        A cleared intent plus an existing engine-state file means the operator
-        stopped the monitor; never override that choice. A clean install has
-        neither file and starts the safe paper-only mode automatically.
-        """
+        """Restore the saved market symbol only; never start a worker implicitly."""
         self._monitor_resume_pending = False
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent = load_market_monitor_intent(intent_path)
-        if intent:
-            mode = intent.get("mode")
-            if mode == "stopped":
-                self.update_auto_status(
-                    "پایش خودکار طبق توقف صریح قبلی خاموش مانده است؛ "
-                    "برای شروع، دکمهٔ پایش یا شروع آزمایش را دستی بزنید."
-                )
-                return False
-            # Restore the exact symbol before invoking either start path.
-            saved_symbol = str(intent.get("symbol", "")).upper()
-            if not re.fullmatch(r"[A-Z0-9]+_USDT", saved_symbol):
-                self.update_auto_status(
-                    "نماد ذخیره‌شده برای بازیابی پایش معتبر نیست؛ شروع خودکار انجام نشد."
-                )
-                return False
-            self.current_symbol = saved_symbol
-            if mode == "read_only":
-                self.start_read_only_market_data()
-            elif mode in ("paper", "paper_monitor"):
-                # Restore the market/risk worker only in entry-paused mode.
-                # Any open paper position still receives stop/target management,
-                # but a new position requires a fresh manual Start action.
-                self.start_auto_paper_trader(entries_paused=True)
-            else:
-                self.update_auto_status("حالت ذخیره‌شده نامعتبر است؛ شروع خودکار مسدود شد.")
-                return False
-            return True
-        if os.path.exists(intent_path):
+        if not intent:
             self.update_auto_status(
-                "درخواست شروع قبلی قابل‌خواندن نیست؛ برای ایمنی شروع خودکار انجام نشد."
+                "برنامه آماده است؛ پایش داده و موتور معامله فقط با فرمان دستی شروع می‌شوند."
             )
             return False
-        # No saved choice means the safe default is read-only collection,
-        # including upgrades from older releases that cleared their intent.
-        # An explicit stop in this release is represented by mode="stopped".
-        # Never infer permission to start paper entries from an absent intent.
+        mode = intent.get("mode")
+        if mode == "stopped":
+            self.update_auto_status(
+                "توقف قبلی حفظ شد؛ برای شروع پایش یا موتور باید دکمه مربوط را دستی بزنید."
+            )
+            return False
+        saved_symbol = str(intent.get("symbol", "")).upper()
+        if not re.fullmatch(r"[A-Z0-9]+_USDT", saved_symbol):
+            self.update_auto_status(
+                "نماد ذخیره‌شده معتبر نیست؛ هیچ کارگر بازاری به‌صورت خودکار شروع نشد."
+            )
+            return False
+        self.current_symbol = saved_symbol
         self.update_auto_status(
-            "پایش عمومی بازار به‌صورت فقط‌داده شروع می‌شود. "
-            "موتور معامله خاموش می‌ماند و فقط با فرمان دستی فعال خواهد شد."
+            "نماد ذخیره‌شده {} بازیابی شد؛ اتصال بررسی می‌شود. "
+            "پایش داده و موتور معامله همچنان خاموش‌اند تا دستی شروع شوند.".format(saved_symbol)
         )
-        self.start_read_only_market_data()
         return True
 
-    def _schedule_paper_monitor_resume(self, delay=1.5):
-        """Start the saved monitor after the Kivy UI and safety locks are ready."""
-        if getattr(self, "_monitor_resume_pending", False):
+    def _schedule_startup_connection_check(self, delay=1.5):
+        """Run the read-only connection check; do not start monitoring or trading."""
+        if getattr(self, "_startup_check_pending", False):
             return False
-        self._monitor_resume_pending = True
+        self._startup_check_pending = True
 
-        def resume(_dt):
-            if getattr(self, "_monitor_resume_pending", False):
-                self._resume_paper_monitor_if_requested()
+        def check(_dt):
+            self._startup_check_pending = False
+            if getattr(self, "check_in_progress", False):
+                return
+            button = getattr(self, "check_button", None)
+            if button is not None:
+                self.show_status(button)
 
-        Clock.schedule_once(resume, max(0.2, float(delay)))
+        Clock.schedule_once(check, max(0.2, float(delay)))
         return True
 
     def on_resume(self):
-        # Refresh the verified order book, then recover a monitor whose worker
-        # died while Android suspended or reclaimed the process. An explicit
-        # stopped intent is durable and is never overridden here.
+        # Refresh the verified order book and connection diagnostics only.
+        # Market monitoring and the paper engine remain manual; resume never starts them.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
@@ -4727,7 +4706,7 @@ class FuturesAnalyzerApp(App):
             else:
                 monitor_alive = False
             if not monitor_alive:
-                self._schedule_paper_monitor_resume(0.5)
+                self._schedule_startup_connection_check(0.5)
         return True
 
     def _start_order_book_polling_if_verified(self):
@@ -4808,24 +4787,26 @@ class FuturesAnalyzerApp(App):
                     "{}: {}".format(type(exc).__name__, str(exc)[:160])
                 )
 
-        # Keep the UI-first startup boundary, then start exactly one market
-        # stream after the screen and runtime safety locks are ready. A clean
-        # install defaults to paper-only BTC; saved mode intent is restored.
-        # An explicit prior stop is respected. Live orders remain disabled.
-        self._safe_start_mode = True
+        # Startup performs a read-only connectivity check only. Both market
+        # monitoring and the paper engine remain stopped until their own
+        # explicit buttons are pressed by the operator.
+        self._safe_start_mode = False
         self._monitor_resume_pending = False
         try:
             if getattr(self, "connection", None) is not None:
                 self.connection.text = fa(
-                    "برنامه آماده شد؛ پایش بازار و موتور فقط آزمایشی پس از آماده‌شدن صفحه شروع می‌شوند."
+                    "برنامه آماده شد؛ بررسی اتصال به‌صورت خودکار انجام می‌شود. "
+                    "پایش داده و موتور معامله فقط با فرمان دستی شروع می‌شوند."
                 )
             if getattr(self, "analysis", None) is not None:
                 self.analysis.text = fa(
-                    "حالت خودکار فقط آزمایشی است؛ ورود فقط پس از تکمیل ۲۳ کندل معتبر BTC بررسی می‌شود."
+                    "شروع پایش و موتور دستی است؛ هیچ معامله‌ای هنگام بازشدن برنامه آغاز نمی‌شود."
                 )
         except Exception:
             pass
-        self._schedule_paper_monitor_resume(1.5)
+        # Restore the last selected symbol, but never restore worker execution.
+        self._resume_paper_monitor_if_requested()
+        self._schedule_startup_connection_check(1.5)
 
     def on_stop(self):
         # on_stop can run when the Activity closes even though the user only
