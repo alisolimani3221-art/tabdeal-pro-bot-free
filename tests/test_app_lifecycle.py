@@ -432,17 +432,18 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.on_resume()
         app._schedule_startup_connection_check.assert_called_once_with(0.5)
 
-    def test_emergency_paper_stop_keeps_read_only_mode_without_rearming_engine(self):
+    def test_emergency_paper_stop_persists_stopped_mode_without_rearming_monitor_or_engine(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT", mode="paper")
         app = LifecycleHarness(self.temp.name)
         app.current_symbol = "BTC_USDT"
         app.coordinator_session = Mock()
         app.coordinator_session.emergency_stop.return_value = None
+        app.start_read_only_market_data = Mock()
         app.stop_auto_paper_trader()
         intent = load_market_monitor_intent(path)
-        self.assertEqual(intent["mode"], "read_only")
-        self.assertNotEqual(intent["mode"], "paper")
+        self.assertEqual(intent["mode"], "stopped")
+        app.start_read_only_market_data.assert_not_called()
 
     def test_on_start_keeps_ui_safe_and_schedules_connection_check_only(self):
         clock = Mock()
