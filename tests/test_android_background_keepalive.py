@@ -105,7 +105,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
                 "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
             )
 
-    def test_kivy_pause_preserves_worker_and_resume_recovers_only_saved_intent(self):
+    def test_kivy_pause_preserves_worker_and_resume_never_restarts_it(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         pause_start = source.index("    def on_pause(self):")
         resume_start = source.index("    def on_resume(self):", pause_start)
@@ -117,8 +117,10 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertNotIn("_stop_auto_worker(", pause)
         self.assertNotIn("_stop_background_market_service()", resume)
         self.assertIn("load_market_monitor_intent", resume)
-        self.assertIn("_schedule_paper_monitor_resume(0.5)", resume)
+        self.assertIn("_schedule_startup_connection_check(0.5)", resume)
         self.assertIn("if not monitor_alive:", resume)
+        self.assertNotIn("start_read_only_market_data(", resume)
+        self.assertNotIn("start_auto_paper_trader(", resume)
         self.assertIn("_start_background_market_service()", source[source.index("    def start_auto_paper_trader"):pause_start])
 
     def test_closing_ui_keeps_active_market_worker_and_foreground_service(self):
@@ -149,11 +151,12 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("data_worker.is_alive()", start)
         self.assertIn("self._stop_background_market_service()", start)
 
-    def test_safe_start_defers_automatic_paper_start_until_ui_is_ready(self):
+    def test_startup_checks_connection_but_keeps_both_workers_manual(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         start = source[source.index("    def _on_start_unprotected(self):"):]
-        self.assertIn("self._safe_start_mode = True", start)
-        self.assertIn("self._schedule_paper_monitor_resume(1.5)", start)
+        self.assertIn("self._safe_start_mode = False", start)
+        self.assertIn("self._schedule_startup_connection_check(1.5)", start)
+        self.assertNotIn("self._schedule_paper_monitor_resume", start)
         self.assertNotIn("self.start_auto_paper_trader()", start)
         self.assertNotIn("self.start_read_only_market_data()", start)
         self.assertNotIn("auto_check(delay=1.2, force=True)", start)
