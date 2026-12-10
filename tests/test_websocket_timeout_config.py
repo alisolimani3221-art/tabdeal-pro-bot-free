@@ -69,12 +69,17 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         ))
         self.assertIn("WebSocket pong timeout", source)
 
-    def test_market_data_silence_does_not_close_a_transport_healthy_socket(self):
+    def test_market_data_worker_uses_trade_watchdog_without_global_timeout(self):
         main_source = Path("main.py").read_text(encoding="utf-8")
         worker_source = Path("market_data_worker.py").read_text(encoding="utf-8")
         self.assertNotIn("monitor_stream_silence", main_source)
         self.assertNotIn("TradeStreamWatchdog", main_source)
-        self.assertNotIn("watchdog.is_stale()", worker_source)
+        self.assertIn("TradeStreamWatchdog", worker_source)
+        self.assertIn("trade_silence_timeout=45.0", worker_source)
+        self.assertIn("self.trade_watchdog.connected()", worker_source)
+        self.assertIn("self.trade_watchdog.mark_valid_trade()", worker_source)
+        self.assertIn("self.trade_watchdog.is_stale()", worker_source)
+        self.assertIn('"websocket_trade_silence_timeout"', worker_source)
         self.assertIn("ping_interval_seconds = 20.0", main_source)
         self.assertIn("pong_timeout_seconds = 10.0", main_source)
         self.assertIn("ping_interval=20", worker_source)
