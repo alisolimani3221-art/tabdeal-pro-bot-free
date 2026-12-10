@@ -88,20 +88,24 @@ def _android_system_ca_pems():
                     + "\n-----END CERTIFICATE-----\n"
                 )
             except Exception:
-                # One malformed/unreadable Java certificate must not prevent
-                # other platform system roots from being loaded.
                 continue
         return pem_values
     except Exception:
-        # Desktop CI and older Android builds may not expose AndroidCAStore.
-        # The verified Mozilla/certifi bundle remains the fallback.
         return []
 
 
 def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None):
-    """Build a strict SSL context using certifi plus Android platform roots."""
+    """Build a strict TLS 1.2 SSL context using certifi plus Android platform roots.
+
+    The REST adapter already succeeds with TLS 1.2 on api1.tabdeal.org. Keep the
+    WebSocket transport on the same protocol version while preserving full CA
+    and hostname validation; this avoids negotiating a different TLS path on
+    Android's OpenSSL build.
+    """
     resolved = resolve_tabdeal_ca_bundle(cafile, app_dir=app_dir)
     context = ssl.create_default_context(cafile=resolved)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
 
@@ -119,6 +123,8 @@ def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None)
         "trust_source": trust_source,
         "android_system_ca_count": loaded_android_roots,
         "ca_bundle": resolved,
+        "tls_minimum_version": "TLSv1.2",
+        "tls_maximum_version": "TLSv1.2",
         "certificate_verification": "required",
         "hostname_verification": True,
     }
