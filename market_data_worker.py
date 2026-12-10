@@ -9,7 +9,7 @@ import threading
 import certifi
 import time
 
-from android_tls import tabdeal_websocket_ssl_options
+from android_tls import tabdeal_websocket_ssl_options_with_diagnostics
 from candle_archive import count_closed_candles, record_closed_candles
 from candle_history import save_candle_cache, validate_closed_candles
 from market_candles import TradeCandleBuilder
@@ -94,6 +94,10 @@ class ReadOnlyMarketDataWorker:
             "latest_closed_open_time_ms": None,
             "mode": "read_only_market_data",
             "worker_phase": "idle",
+            "tls_trust_source": "not_initialized",
+            "tls_android_system_ca_count": 0,
+            "tls_certificate_verification": "required",
+            "tls_hostname_verification": True,
             "symbol": self.symbol,
             "websocket_connected": False,
             "received_messages": 0,
@@ -409,9 +413,19 @@ class ReadOnlyMarketDataWorker:
                     retry_attempt=attempt,
                     connection_attempts=attempt,
                 )
+                ssl_options, tls_diagnostics = tabdeal_websocket_ssl_options_with_diagnostics(
+                    certifi.where()
+                )
+                self._publish(
+                    tls_trust_source=tls_diagnostics["trust_source"],
+                    tls_android_system_ca_count=tls_diagnostics["android_system_ca_count"],
+                    tls_certificate_verification=tls_diagnostics["certificate_verification"],
+                    tls_hostname_verification=tls_diagnostics["hostname_verification"],
+                )
+
                 def run_socket():
                     app.run_forever(
-                        sslopt=tabdeal_websocket_ssl_options(certifi.where()),
+                        sslopt=ssl_options,
                         ping_interval=20, ping_timeout=10,
                     )
 
