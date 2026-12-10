@@ -31,9 +31,29 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
             and node.func.value.id == "app"
         ]
         self.assertTrue(calls, "paper runner must connect its owned WebSocket")
-        kwargs = {kw.arg: kw.value for kw in calls[0].keywords}
-        self.assertEqual(ast.literal_eval(kwargs["timeout"]), 12.0)
-        self.assertIn("sslopt", kwargs)
+        self.assertTrue(any(
+            kw.arg is None and isinstance(kw.value, ast.Name)
+            and kw.value.id == "connect_options"
+            for kw in calls[0].keywords
+        ), "connection options must be passed as a single audited mapping")
+        option_assignments = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name)
+                    and target.id == "connect_options"
+                    for target in node.targets)
+            and isinstance(node.value, ast.Dict)
+        ]
+        self.assertTrue(option_assignments)
+        options = {
+            key.value: value for key, value in zip(
+                option_assignments[0].value.keys,
+                option_assignments[0].value.values
+            ) if isinstance(key, ast.Constant)
+        }
+        self.assertEqual(ast.literal_eval(options["timeout"]), 12.0)
+        self.assertIn("sslopt", options)
+        self.assertIn("http_no_proxy", source)
 
         settimeout_calls = [
             node for node in ast.walk(tree)
@@ -82,8 +102,8 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertIn('"websocket_trade_silence_timeout"', worker_source)
         self.assertIn("ping_interval_seconds = 20.0", main_source)
         self.assertIn("pong_timeout_seconds = 10.0", main_source)
-        self.assertIn("ping_interval=20", worker_source)
-        self.assertIn("ping_timeout=10", worker_source)
+        self.assertIn('"ping_interval": 20', worker_source)
+        self.assertIn('"ping_timeout": 10', worker_source)
 
 
 if __name__ == "__main__":
