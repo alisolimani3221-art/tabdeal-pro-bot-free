@@ -457,6 +457,52 @@ class SafeWebSocketCloseTests(unittest.TestCase):
         self.assertTrue(app.closed)
 
 
+    def test_tls_verification_failure_retries_without_environment_proxy(self):
+        import ssl
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+            attempts = []
+
+            class ProxyFallbackWebSocketApp:
+                def __init__(self, url, on_error, **kwargs):
+                    self.on_error = on_error
+
+                def run_forever(self, **kwargs):
+                    attempts.append(dict(kwargs))
+                    if len(attempts) == 1:
+                        self.on_error(
+                            self,
+                            ssl.SSLCertVerificationError(
+                                1, "certificate verify failed"
+                            ),
+                        )
+                    else:
+                        stop_event.set()
+
+                def close(self):
+                    pass
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=ProxyFallbackWebSocketApp,
+            )
+            with patch("market_data_worker.reconnect_backoff_seconds", return_value=0):
+                thread = threading.Thread(target=worker.run, daemon=True)
+                with patch.dict("sys.modules", {
+                    "websocket": SimpleNamespace(WebSocketApp=ProxyFallbackWebSocketApp)
+                }):
+                    thread.start()
+                    thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(len(attempts), 2)
+            self.assertNotIn("http_no_proxy", attempts[0])
+            self.assertEqual(attempts[1].get("http_no_proxy"), ["api1.tabdeal.org"])
+            self.assertEqual(
+                worker.status()["transport_route"], "direct_no_proxy_retry"
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
 
