@@ -704,7 +704,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertNotIn("monitor_stream_silence", source)
         self.assertNotIn("TradeStreamWatchdog", source)
         self.assertIn("ping_interval_seconds = 20.0", source)
-        self.assertIn("pong_timeout_seconds = 10.0", source)
+        self.assertIn("pong_timeout_seconds = 15.0", source)
         self.assertIn("WebSocket pong timeout", source)
 
     def test_websocket_close_callback_records_close_reason_for_diagnostics(self):
