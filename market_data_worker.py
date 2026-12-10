@@ -26,6 +26,15 @@ _WS_CLOSE_LOCK = threading.RLock()
 _WS_MISSING = object()
 
 
+def _is_certificate_verification_error(error):
+    """Recognize TLS chain/hostname verification failures across Python builds."""
+    return (
+        isinstance(error, ssl.SSLCertVerificationError)
+        or "CERTIFICATE_VERIFY_FAILED" in str(error).upper()
+        or "CERTIFICATE VERIFY FAILED" in str(error).upper()
+    )
+
+
 def _safe_close_websocket(ws):
     """Close only a live transport; tolerate websocket-client teardown races."""
     if ws is None:
@@ -100,6 +109,7 @@ class ReadOnlyMarketDataWorker:
             "tls_certificate_verification": "required",
             "tls_hostname_verification": True,
             "transport_route": "default_proxy_policy",
+            "tls_last_failure": "",
             "symbol": self.symbol,
             "websocket_connected": False,
             "received_messages": 0,
@@ -366,11 +376,14 @@ class ReadOnlyMarketDataWorker:
                 socket_state["error"] = "{}: {}".format(
                     type(error).__name__, str(error)[:160]
                 )
-                if (
-                    isinstance(error, ssl.SSLCertVerificationError)
-                    or "CERTIFICATE_VERIFY_FAILED" in str(error)
-                ):
-                    self._publish(transport_route="direct_no_proxy_retry")
+                if _is_certificate_verification_error(error):
+                    # websocket-client may report TLS handshake failures through
+                    # on_error before run_forever returns. Persist the route so
+                    # the NEXT socket is created without the inherited HTTPS proxy.
+                    self._publish(
+                        transport_route="direct_no_proxy_retry",
+                        tls_last_failure="certificate_verification",
+                    )
                 self._publish(
                     worker_phase="reconnecting",
                     websocket_connected=False,
@@ -438,7 +451,28 @@ class ReadOnlyMarketDataWorker:
                     }
                     if self.status().get("transport_route") == "direct_no_proxy_retry":
                         run_options["http_no_proxy"] = ["api1.tabdeal.org"]
-                    app.run_forever(**run_options)
+                    try:
+                        app.run_forever(**run_options)
+                    except Exception as exc:
+                        # Some websocket-client/Python combinations raise from
+                        # the socket thread without reliably delivering on_error.
+                        # Capture the exception here so the outer reconnect loop
+                        # can select direct-no-proxy on the next attempt.
+                        socket_state["error"] = "{}: {}".format(
+                            type(exc).__name__, str(exc)[:160]
+                        )
+                        if _is_certificate_verification_error(exc):
+                            self._publish(
+                                transport_route="direct_no_proxy_retry",
+                                tls_last_failure="certificate_verification",
+                                last_error=socket_state["error"],
+                                last_socket_error=socket_state["error"],
+                            )
+                        else:
+                            self._publish(
+                                last_error=socket_state["error"],
+                                last_socket_error=socket_state["error"],
+                            )
 
                 socket_thread = threading.Thread(target=run_socket, daemon=True)
                 socket_thread.start()
@@ -503,8 +537,15 @@ class ReadOnlyMarketDataWorker:
                 socket_thread.join(timeout=1.5)
             except Exception as exc:
                 socket_state["error"] = "{}: {}".format(
-                    type(exc).__name__, str(exc)[:120]
+                    type(exc).__name__, str(exc)[:160]
                 )
+                if _is_certificate_verification_error(exc):
+                    self._publish(
+                        transport_route="direct_no_proxy_retry",
+                        tls_last_failure="certificate_verification",
+                        last_error=socket_state["error"],
+                        last_socket_error=socket_state["error"],
+                    )
             finally:
                 self._ws = None
                 self._publish(websocket_connected=False)
