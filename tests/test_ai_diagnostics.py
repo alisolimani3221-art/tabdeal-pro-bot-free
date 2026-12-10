@@ -65,7 +65,13 @@ class AIDiagnosticContextTests(unittest.TestCase):
             "worker_phase": "connected_waiting_for_trade",
             "websocket_connected": True,
             "received_messages": 17,
+            "last_message_received_at_ms": 1800000000000,
+            "websocket_ping_received": 2,
+            "websocket_pong_received": 3,
+            "last_ping_received_at_ms": 1799999999000,
+            "last_pong_received_at_ms": 1799999999500,
             "valid_market_trades": 12,
+            "last_valid_trade_at_ms": 1800000000000,
             "closed_candles": 27,
             "builder_contiguous_closed_candles": 2,
             "builder_analysis_usable_closed_candles": 2,
@@ -91,6 +97,10 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["state"], "CONNECTED")
         self.assertTrue(data["websocket_connected"])
         self.assertEqual(data["valid_market_trades"], 12)
+        self.assertEqual(data["websocket_ping_received"], 2)
+        self.assertEqual(data["websocket_pong_received"], 3)
+        self.assertEqual(data["last_pong_received_at_ms"], 1799999999500)
+        self.assertEqual(data["last_valid_trade_at_ms"], 1800000000000)
         self.assertEqual(data["builder_contiguous_closed_candles"], 2)
         self.assertEqual(data["builder_analysis_usable_closed_candles"], 2)
         self.assertEqual(data["builder_ready_blockers"], ["insufficient_contiguous_closed_candles"])
@@ -99,6 +109,9 @@ class AIDiagnosticContextTests(unittest.TestCase):
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: CONNECTED", report)
         self.assertIn("معاملات معتبر کارگر فقط داده: 12", report)
+        self.assertIn("Ping دریافتی از سرور: 2", report)
+        self.assertIn("Pong دریافتی از سرور: 3", report)
+        self.assertIn("زمان آخرین Pong (میلی‌ثانیه): 1799999999500", report)
         self.assertIn("کندل‌های معتبر برای تحلیل پس از شکاف فقط داده: 2/۲۳", report)
         self.assertIn("مانع آمادگی کندل‌ساز فقط داده: insufficient_contiguous_closed_candles", report)
 
