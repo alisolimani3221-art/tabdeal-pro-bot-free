@@ -379,7 +379,7 @@ class ReadOnlyMarketDataWorker:
                 def run_socket():
                     app.run_forever(
                         sslopt=tabdeal_websocket_ssl_options(certifi.where()),
-                        ping_interval=20, ping_timeout=10,
+                        ping_interval=20, ping_timeout=15,
                     )
 
                 socket_thread = threading.Thread(target=run_socket, daemon=True)
