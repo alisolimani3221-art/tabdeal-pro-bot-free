@@ -327,6 +327,13 @@ def _read_only_market_data_health(app):
             "durable_candle_count": engine_health.get("durable_candle_count", 0),
             "last_error": _safe_status(engine_health.get("last_stream_error", ""), 240),
             "last_socket_error": _safe_status(engine_health.get("last_stream_error", ""), 240),
+            # This is the shared paper stream, so its TLS diagnostics must come
+            # from the same engine health snapshot. Omitting these keys made a
+            # live shared worker appear as not_initialized/0 Android roots.
+            "tls_trust_source": engine_health.get("tls_trust_source", "not_initialized"),
+            "tls_android_system_ca_count": engine_health.get("tls_android_system_ca_count", 0),
+            "tls_certificate_verification": engine_health.get("tls_certificate_verification", "required"),
+            "tls_hostname_verification": engine_health.get("tls_hostname_verification", True),
             "last_close_code": None,
             "last_close_reason": "",
             "last_disconnect_at_ms": None,
