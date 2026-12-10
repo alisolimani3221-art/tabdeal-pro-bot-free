@@ -372,7 +372,7 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                     "market silence must not close a transport-healthy WebSocket",
                 )
                 self.assertEqual(captured["ping_interval"], 20)
-                self.assertEqual(captured["ping_timeout"], 10)
+                self.assertEqual(captured["ping_timeout"], 15)
                 worker.stop()
                 thread.join(timeout=2.5)
             self.assertFalse(thread.is_alive(), "worker did not stop after explicit stop")
