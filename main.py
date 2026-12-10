@@ -90,7 +90,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
-APP_VERSION = "1.107"
+APP_VERSION = "1.108"
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
