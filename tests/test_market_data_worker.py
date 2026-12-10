@@ -308,6 +308,49 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(status["successful_connections"], 1)
             self.assertEqual(status["connection_attempts"], 1)
 
+    def test_websocket_ping_and_pong_are_reported_as_transport_health(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+
+            class HeartbeatWebSocketApp:
+                def __init__(self, url, on_open, on_ping, on_pong, on_close, **kwargs):
+                    self.on_open = on_open
+                    self.on_ping = on_ping
+                    self.on_pong = on_pong
+                    self.on_close = on_close
+
+                def run_forever(self, **kwargs):
+                    self.on_open(self)
+                    self.on_ping(self, b"server-ping")
+                    self.on_pong(self, b"client-pong")
+                    self.on_close(self, 1000, "probe complete")
+                    stop_event.set()
+
+                def send(self, message):
+                    self.subscription = message
+
+                def close(self):
+                    stop_event.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=HeartbeatWebSocketApp,
+                handshake_timeout=1.0,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch.dict("sys.modules", {
+                "websocket": SimpleNamespace(WebSocketApp=HeartbeatWebSocketApp)
+            }):
+                thread.start()
+                thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            status = worker.status()
+            self.assertEqual(status["websocket_ping_received"], 1)
+            self.assertEqual(status["websocket_pong_received"], 1)
+            self.assertGreater(status["last_ping_received_at_ms"], 0)
+            self.assertGreater(status["last_pong_received_at_ms"], 0)
+
     def test_rejects_invalid_handshake_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             for value in (0, -1, float("inf"), float("nan"), True):
