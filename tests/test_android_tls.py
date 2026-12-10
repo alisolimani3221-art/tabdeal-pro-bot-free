@@ -62,34 +62,50 @@ class AndroidWebSocketTLSTests(unittest.TestCase):
                     with self.assertRaises(FileNotFoundError):
                         tabdeal_websocket_ssl_options(value, app_dir=app_dir)
 
-    def test_android_system_ca_export_converts_java_der_to_pem(self):
+    def test_android_system_ca_export_reads_system_roots_only(self):
         class FakeCertificate:
+            def __init__(self, encoded):
+                self.encoded = encoded
+
             def getEncoded(self):
-                return [0, 1, 2, 255]
+                return self.encoded
 
-        class FakeTrustManager:
-            def getAcceptedIssuers(self):
-                return [FakeCertificate()]
+        class FakeAliases:
+            def __init__(self, values):
+                self.values = iter(values)
 
-        class FakeFactory:
-            def init(self, key_store):
-                self.key_store = key_store
+            def hasMoreElements(self):
+                if not hasattr(self, "next_value"):
+                    self.next_value = next(self.values, None)
+                return self.next_value is not None
 
-            def getTrustManagers(self):
-                return [FakeTrustManager()]
+            def nextElement(self):
+                value = self.next_value
+                del self.next_value
+                return value
 
-        class FakeFactoryClass:
+        class FakeKeyStore:
+            def load(self, stream, password):
+                self.loaded = (stream, password)
+
+            def aliases(self):
+                return FakeAliases(["system:trusted-root", "user:custom-root"])
+
+            def getCertificate(self, alias):
+                if alias == "system:trusted-root":
+                    return FakeCertificate([0, 1, 2, 255])
+                return FakeCertificate([9, 9, 9])
+
+        class FakeKeyStoreClass:
             @staticmethod
-            def getDefaultAlgorithm():
-                return "PKIX"
-
-            @staticmethod
-            def getInstance(_algorithm):
-                return FakeFactory()
+            def getInstance(store_type):
+                if store_type != "AndroidCAStore":
+                    raise AssertionError(store_type)
+                return FakeKeyStore()
 
         def fake_autoclass(name):
-            if name == "javax.net.ssl.TrustManagerFactory":
-                return FakeFactoryClass
+            if name == "java.security.KeyStore":
+                return FakeKeyStoreClass
             raise ImportError(name)
 
         with patch.dict("sys.modules", {"jnius": type("Jnius", (), {"autoclass": staticmethod(fake_autoclass)})}):
@@ -97,6 +113,7 @@ class AndroidWebSocketTLSTests(unittest.TestCase):
         self.assertEqual(len(pems), 1)
         self.assertIn("-----BEGIN CERTIFICATE-----", pems[0])
         self.assertIn(base64.b64encode(bytes([0, 1, 2, 255])).decode("ascii"), pems[0])
+        self.assertNotIn(base64.b64encode(bytes([9, 9, 9])).decode("ascii"), pems[0])
 
     def test_context_adds_android_system_roots_without_disabling_verification(self):
         with tempfile.NamedTemporaryFile() as bundle:
