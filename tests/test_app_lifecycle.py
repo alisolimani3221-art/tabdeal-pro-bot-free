@@ -324,7 +324,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app = LifecycleHarness(self.temp.name)
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
-        self.assertTrue(app._resume_paper_monitor_if_requested())
+        self.assertFalse(app._resume_paper_monitor_if_requested())
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
 
