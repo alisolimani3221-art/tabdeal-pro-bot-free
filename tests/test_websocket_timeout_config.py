@@ -105,6 +105,30 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertIn('"ping_interval": 20', worker_source)
         self.assertIn('"ping_timeout": 10', worker_source)
 
+    def test_low_level_connect_exception_arms_direct_proxy_fallback(self):
+        source = Path("main.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        handlers = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.ExceptHandler)
+            and isinstance(node.type, ast.Name)
+            and node.type.id == "Exception"
+            and any(
+                isinstance(child, ast.Name) and child.id == "stream_exc"
+                for child in ast.walk(node)
+            )
+        ]
+        self.assertTrue(handlers, "low-level WebSocket.connect() exception handler is required")
+        handler_source = ast.get_source_segment(source, handlers[0])
+        self.assertIn("SSLCertVerificationError", handler_source)
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", handler_source)
+        self.assertIn('market_connection_state["bypass_proxy"] = True', handler_source)
+        self.assertLess(
+            handler_source.index('market_connection_state["bypass_proxy"] = True'),
+            handler_source.index("on_error(app, stream_exc)"),
+            "fallback must be armed before the callback and before next retry",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
