@@ -30,6 +30,8 @@ class AndroidWebSocketTLSTests(unittest.TestCase):
             options = tabdeal_websocket_ssl_options(bundle.name, app_dir="/nonexistent")
         self.assertIn("context", options)
         self.assertEqual(options["context"].verify_mode, ssl.CERT_REQUIRED)
+        self.assertEqual(options["context"].minimum_version, ssl.TLSVersion.TLSv1_2)
+        self.assertEqual(options["context"].maximum_version, ssl.TLSVersion.TLSv1_2)
         self.assertTrue(options["context"].check_hostname)
         self.assertEqual(options["cert_reqs"], ssl.CERT_REQUIRED)
         self.assertTrue(options["check_hostname"])
@@ -131,6 +133,8 @@ class AndroidWebSocketTLSTests(unittest.TestCase):
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(context.check_hostname)
         self.assertEqual(diagnostics["trust_source"], "certifi_plus_android_system")
+        self.assertEqual(diagnostics["tls_minimum_version"], "TLSv1.2")
+        self.assertEqual(diagnostics["tls_maximum_version"], "TLSv1.2")
         self.assertEqual(diagnostics["android_system_ca_count"], 1)
 
     def test_invalid_android_certificate_is_ignored_but_certifi_remains_required(self):
