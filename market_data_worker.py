@@ -5,6 +5,7 @@ candle storage. It deliberately has no dependency on paper engines,
 coordinators, signals, intents, account credentials or order APIs.
 """
 import math
+import ssl
 import threading
 import certifi
 import time
@@ -98,6 +99,7 @@ class ReadOnlyMarketDataWorker:
             "tls_android_system_ca_count": 0,
             "tls_certificate_verification": "required",
             "tls_hostname_verification": True,
+            "transport_route": "default_proxy_policy",
             "symbol": self.symbol,
             "websocket_connected": False,
             "received_messages": 0,
@@ -364,6 +366,11 @@ class ReadOnlyMarketDataWorker:
                 socket_state["error"] = "{}: {}".format(
                     type(error).__name__, str(error)[:160]
                 )
+                if (
+                    isinstance(error, ssl.SSLCertVerificationError)
+                    or "CERTIFICATE_VERIFY_FAILED" in str(error)
+                ):
+                    self._publish(transport_route="direct_no_proxy_retry")
                 self._publish(
                     worker_phase="reconnecting",
                     websocket_connected=False,
@@ -424,10 +431,14 @@ class ReadOnlyMarketDataWorker:
                 )
 
                 def run_socket():
-                    app.run_forever(
-                        sslopt=ssl_options,
-                        ping_interval=20, ping_timeout=10,
-                    )
+                    run_options = {
+                        "sslopt": ssl_options,
+                        "ping_interval": 20,
+                        "ping_timeout": 10,
+                    }
+                    if self.status().get("transport_route") == "direct_no_proxy_retry":
+                        run_options["http_no_proxy"] = ["api1.tabdeal.org"]
+                    app.run_forever(**run_options)
 
                 socket_thread = threading.Thread(target=run_socket, daemon=True)
                 socket_thread.start()
