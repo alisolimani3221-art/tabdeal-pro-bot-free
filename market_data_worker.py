@@ -18,7 +18,7 @@ from trade_stream_probe import (
     is_trade_timestamp_fresh,
     parse_trade_message,
 )
-from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
+from trade_stream_watchdog import reconnect_backoff_seconds
 
 
 _WS_CLOSE_LOCK = threading.RLock()
@@ -55,7 +55,6 @@ class ReadOnlyMarketDataWorker:
         self, symbol, archive_path, cache_path=None, stop_event=None,
         on_status=None, on_health=None, websocket_app_factory=None,
         clock=None, sleep=None, handshake_timeout=15.0,
-        trade_silence_timeout=45.0,
     ):
         if not isinstance(symbol, str) or not symbol.endswith("_USDT"):
             raise ValueError("symbol must be an exchange-native USDT futures symbol")
@@ -68,9 +67,6 @@ class ReadOnlyMarketDataWorker:
         if not math.isfinite(handshake_timeout) or handshake_timeout <= 0:
             raise ValueError("handshake_timeout must be positive and finite")
         self.handshake_timeout = handshake_timeout
-        self.trade_watchdog = TradeStreamWatchdog(
-            silence_timeout=trade_silence_timeout, clock=clock or time.monotonic
-        )
         self.symbol = symbol.upper()
         self.archive_path = archive_path
         self.cache_path = cache_path
@@ -311,7 +307,6 @@ class ReadOnlyMarketDataWorker:
                     self.builder.reset_after_reconnect()
                 connected_once = True
                 socket_state["opened"] = True
-                self.trade_watchdog.connected()
                 handshake_complete.set()
                 self._ws = ws
                 now_ms = int(time.time() * 1000)
@@ -335,8 +330,6 @@ class ReadOnlyMarketDataWorker:
 
             def on_message(ws, message):
                 outcome = self.process_message(message)
-                if outcome.get("accepted"):
-                    self.trade_watchdog.mark_valid_trade()
                 if (not outcome.get("accepted")
                         and outcome.get("reason") not in {
                             "non_trade_event", "symbol_mismatch", "stale_trade"
@@ -429,18 +422,6 @@ class ReadOnlyMarketDataWorker:
                             pass
 
                 while socket_thread.is_alive():
-                    if (handshake_complete.is_set()
-                            and self.trade_watchdog.is_stale()
-                            and not self.stop_event.is_set()):
-                        socket_state["error"] = "connected_without_valid_trade_timeout"
-                        self._publish(
-                            worker_phase="reconnecting",
-                            websocket_connected=False,
-                            last_error=socket_state["error"],
-                            last_socket_error=socket_state["error"],
-                            trade_silence_seconds=self.trade_watchdog.seconds_since_valid_trade(),
-                        )
-                        _safe_close_websocket(app)
                     if self.stop_event.is_set():
                         try:
                             _safe_close_websocket(app)
