@@ -13,6 +13,13 @@ import tempfile
 _SYMBOL = re.compile(r"^[A-Z0-9]+_?USDT$")
 
 
+def read_only_monitor_intent_mode(paper_worker_active):
+    """Persist the real owner mode when the read-only control is selected."""
+    if type(paper_worker_active) is not bool:
+        raise ValueError("paper_worker_active must be a boolean")
+    return "paper_monitor" if paper_worker_active else "read_only"
+
+
 def save_market_monitor_intent(path, symbol, mode="paper"):
     if not isinstance(path, str) or not path:
         raise ValueError("intent path must be nonempty")
