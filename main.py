@@ -4804,6 +4804,8 @@ class FuturesAnalyzerApp(App):
                 )
         except Exception:
             pass
+        # Restore the last selected symbol, but never restore worker execution.
+        self._resume_paper_monitor_if_requested()
         self._schedule_startup_connection_check(1.5)
 
     def on_stop(self):
