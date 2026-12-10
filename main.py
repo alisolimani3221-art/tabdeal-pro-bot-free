@@ -4,6 +4,7 @@ import traceback
 import json
 import re
 import math
+import ssl
 import threading
 import time
 
@@ -89,7 +90,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
-APP_VERSION = "1.104"
+APP_VERSION = "1.105"
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
@@ -3256,7 +3257,7 @@ class FuturesAnalyzerApp(App):
         connected_once = False
         retry_attempt = 0
         total_reconnects = 0
-        market_connection_state = {"opened_at": None}
+        market_connection_state = {"opened_at": None, "bypass_proxy": False}
         while not self.auto_stop_event.is_set():
             retry_attempt += 1
             self._update_engine_health(worker_phase="connecting",
@@ -3773,9 +3774,24 @@ class FuturesAnalyzerApp(App):
             def on_error(ws, error):
                 detail = "{}: {}".format(type(error).__name__, str(error)[:180])
                 socket_diagnostics["error"] = detail
-                self._update_engine_health(worker_phase="reconnecting",
-                                           websocket_connected=False,
-                                           last_stream_error=detail)
+                # A proxy can present a different, untrusted certificate chain.
+                # Retry the same endpoint directly, without weakening TLS checks.
+                cert_failure = (
+                    isinstance(error, ssl.SSLCertVerificationError)
+                    or "CERTIFICATE_VERIFY_FAILED" in str(error)
+                )
+                if cert_failure:
+                    market_connection_state["bypass_proxy"] = True
+                self._update_engine_health(
+                    worker_phase="reconnecting",
+                    websocket_connected=False,
+                    last_stream_error=detail,
+                    transport_route=(
+                        "direct_no_proxy_retry"
+                        if market_connection_state.get("bypass_proxy")
+                        else "default_proxy_policy"
+                    ),
+                )
                 Clock.schedule_once(
                     lambda dt, value=detail: self.update_auto_status(
                         "خطای جریان معاملات؛ تلاش برای اتصال مجدد. علت: " + value
@@ -4143,11 +4159,23 @@ class FuturesAnalyzerApp(App):
                     tls_certificate_verification=tls_diagnostics["certificate_verification"],
                     tls_hostname_verification=tls_diagnostics["hostname_verification"],
                 )
-                app.connect(
-                    BROADCAST_URL,
-                    timeout=12.0,
-                    sslopt=ssl_options,
-                )
+                connect_options = {
+                    "timeout": 12.0,
+                    "sslopt": ssl_options,
+                }
+                if market_connection_state.get("bypass_proxy"):
+                    # websocket-client inherits HTTPS_PROXY by default.
+                    # Exclude only the official Tabdeal API host after a
+                    # certificate failure; verification remains mandatory.
+                    connect_options["http_no_proxy"] = ["api1.tabdeal.org"]
+                    self._update_engine_health(
+                        transport_route="direct_no_proxy_retry"
+                    )
+                else:
+                    self._update_engine_health(
+                        transport_route="default_proxy_policy"
+                    )
+                app.connect(BROADCAST_URL, **connect_options)
                 app.settimeout(socket_poll_seconds)
                 on_open(app)
                 while not self.auto_stop_event.is_set():
