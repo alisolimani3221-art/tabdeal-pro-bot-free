@@ -44,6 +44,7 @@ on:
       - fix/v1.88-four-reliability-audits-20261207
       - fix/v1.89-persist-readonly-monitor-resume-20261208
       - fix/v1.90-manual-monitor-start-20261208
+      - fix/v1.99-engine-handshake-timeout-20261209
   push:
     branches:
       - fix/v1.93-readonly-health-callback-20261208
