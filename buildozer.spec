@@ -6,7 +6,7 @@ package.name = futuresanalyzer
 package.domain = org.tabdeal
 
 source.dir = .
-source.include_exts = py,png,jpg,kv,atlas,json,ttf,txt
+source.include_exts = py,png,jpg,kv,atlas,json,ttf,txt,pem
 source.include_patterns = assets/*.ttf,assets/*.txt
 
 version = 1.100
