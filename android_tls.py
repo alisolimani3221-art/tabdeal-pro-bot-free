@@ -122,19 +122,25 @@ def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None)
     }
 
 
-def tabdeal_websocket_ssl_options(cafile, app_dir=None):
-    """Return a strict custom SSLContext for websocket-client.
+def tabdeal_websocket_ssl_options_with_diagnostics(cafile, app_dir=None):
+    """Return strict websocket-client options and non-secret trust diagnostics."""
+    context, diagnostics = _build_tabdeal_websocket_context(cafile, app_dir=app_dir)
+    return (
+        {
+            "context": context,
+            "cert_reqs": ssl.CERT_REQUIRED,
+            "check_hostname": True,
+        },
+        dict(diagnostics),
+    )
 
-    websocket-client 1.8 accepts an SSLContext via sslopt['context']; when a
-    custom context is supplied it uses that context directly. The context
-    contains both the packaged certifi roots and Android's system roots.
-    """
-    context, _diagnostics = _build_tabdeal_websocket_context(cafile, app_dir=app_dir)
-    return {
-        "context": context,
-        "cert_reqs": ssl.CERT_REQUIRED,
-        "check_hostname": True,
-    }
+
+def tabdeal_websocket_ssl_options(cafile, app_dir=None):
+    """Return a strict custom SSLContext for websocket-client."""
+    options, _diagnostics = tabdeal_websocket_ssl_options_with_diagnostics(
+        cafile, app_dir=app_dir
+    )
+    return options
 
 
 def tabdeal_websocket_tls_diagnostics(cafile, app_dir=None):
