@@ -48,7 +48,7 @@ def resolve_tabdeal_ca_bundle(cafile=None, app_dir=None):
     raise FileNotFoundError("No readable PEM CA bundle is available for verified WebSocket TLS")
 
 
-def tabdeal_websocket_ssl_options(cafile):
+def tabdeal_websocket_ssl_options(cafile, app_dir=None):
     """Return websocket-client TLS options using the APK-bundled, verified CA bundle."""
-    resolved = resolve_tabdeal_ca_bundle(cafile)
+    resolved = resolve_tabdeal_ca_bundle(cafile, app_dir=app_dir)
     return {"cert_reqs": ssl.CERT_REQUIRED, "ca_certs": resolved, "check_hostname": True}
