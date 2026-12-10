@@ -58,6 +58,7 @@ on:
       - fix/v1.101-explicit-stop-20261210
       - fix/v1.103-android-system-ca-websocket-20261210
       - fix/v1.103-android-system-ca-websocket-release-20261210
+      - fix/v1.108-readonly-ws-tls-retry-20261210
       - release/v1.49
       - fix/v1.49-safe-paper-rearm
       - fix/v1.50-orderbook-2s
