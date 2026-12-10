@@ -7,6 +7,7 @@ on:
       - fix/full-paper-engine-audit-20261201
       - fix/v1.85-shared-readonly-market-stream-20261207
       - fix/v1.88-four-reliability-audits-20261207
+      - fix/v1.99-engine-handshake-timeout-20261209
   push:
     branches:
       - fix/paper-persistence-fail-closed-20261124
@@ -21,6 +22,7 @@ on:
       - fix/v1.87-report-true-contiguous-candle-count-20261207
       - fix/v1.88-four-reliability-audits-20261207
       - fix/v1.98-auto-readonly-manual-paper-20261209
+      - fix/v1.100-websocket-pong-tolerance-20261210
     paths:
       - '**.py'
       - 'tests/**'

@@ -89,7 +89,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options)
 
-APP_VERSION = "1.99"
+APP_VERSION = "1.100"
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
 # Trigger the full Android regression/build validation for the corrected v1.70 source.
@@ -4128,7 +4128,7 @@ class FuturesAnalyzerApp(App):
             close_code = None
             close_message = ""
             ping_interval_seconds = 20.0
-            pong_timeout_seconds = 10.0
+            pong_timeout_seconds = 15.0
             socket_poll_seconds = 1.0
             last_ping_at = time.monotonic()
             pending_ping_at = None

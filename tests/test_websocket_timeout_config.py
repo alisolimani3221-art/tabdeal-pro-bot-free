@@ -76,9 +76,9 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertNotIn("TradeStreamWatchdog", main_source)
         self.assertNotIn("watchdog.is_stale()", worker_source)
         self.assertIn("ping_interval_seconds = 20.0", main_source)
-        self.assertIn("pong_timeout_seconds = 10.0", main_source)
+        self.assertIn("pong_timeout_seconds = 15.0", main_source)
         self.assertIn("ping_interval=20", worker_source)
-        self.assertIn("ping_timeout=10", worker_source)
+        self.assertIn("ping_timeout=15", worker_source)
 
 
 if __name__ == "__main__":
