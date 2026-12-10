@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.101"
+APP_VERSION = "1.102"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -355,7 +355,13 @@ def _read_only_market_data_health(app):
             "websocket_connected": False,
             "worker_phase": "not_started",
             "received_messages": 0,
+            "last_message_received_at_ms": None,
+            "websocket_ping_received": 0,
+            "websocket_pong_received": 0,
+            "last_ping_received_at_ms": None,
+            "last_pong_received_at_ms": None,
             "valid_market_trades": 0,
+            "last_valid_trade_at_ms": None,
             "closed_candles": 0,
             "durable_candle_count": 0,
             "last_error": "",
@@ -403,7 +409,13 @@ def _read_only_market_data_health(app):
         "websocket_connected": connected,
         "worker_phase": phase,
         "received_messages": snapshot.get("received_messages", 0),
+        "last_message_received_at_ms": snapshot.get("last_message_received_at_ms"),
+        "websocket_ping_received": snapshot.get("websocket_ping_received", 0),
+        "websocket_pong_received": snapshot.get("websocket_pong_received", 0),
+        "last_ping_received_at_ms": snapshot.get("last_ping_received_at_ms"),
+        "last_pong_received_at_ms": snapshot.get("last_pong_received_at_ms"),
         "valid_market_trades": snapshot.get("valid_market_trades", 0),
+        "last_valid_trade_at_ms": snapshot.get("last_valid_trade_at_ms"),
         "closed_candles": snapshot.get("closed_candles", 0),
         "durable_candle_count": snapshot.get("durable_candle_count", 0),
         "last_error": _safe_status(snapshot.get("last_error", ""), 240),
@@ -435,8 +447,8 @@ def _read_only_market_data_health(app):
             False if key in ("builder_fresh_contiguous_required", "builder_discard_next_close",
                              "builder_forming_adjacent", "builder_ready") else 0
         )
-    for key in ("received_messages", "valid_market_trades",
-                "closed_candles", "durable_candle_count",
+    for key in ("received_messages", "websocket_ping_received", "websocket_pong_received",
+                "valid_market_trades", "closed_candles", "durable_candle_count",
                 "builder_gaps", "builder_reconnect_count",
                 "builder_contiguous_closed_candles", "builder_analysis_usable_closed_candles",
                 "builder_history_clear_count", "builder_partial_buckets_discarded"):
