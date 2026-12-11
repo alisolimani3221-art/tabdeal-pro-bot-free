@@ -832,7 +832,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_read_only_start_uses_distinct_intent_and_imports_legacy_cache(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("    def start_read_only_market_data(self):")
-        end = source.index("\\n    def stop_read_only_market_data", start)
+        end = source.index("\n    def stop_read_only_market_data", start)
         method = source[start:end]
         self.assertIn('persist_intent("read_only")', method)
         self.assertIn('persist_intent("paper_monitor")', method)
