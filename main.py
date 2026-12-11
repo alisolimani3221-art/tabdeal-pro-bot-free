@@ -91,7 +91,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.113 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.113"  # Stop independent read-only collector with paper emergency stop
+APP_VERSION = "1.114"  # Reject stale worker reuse; restore legacy candle cache in manual monitor
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2255,15 +2255,36 @@ class FuturesAnalyzerApp(App):
             return
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent_warning = ""
-        try:
-            save_market_monitor_intent(intent_path, symbol, mode="paper_monitor")
-        except Exception as exc:
-            intent_warning = (
-                " درخواست بازیابی خودکار ذخیره نشد: "
-                + type(exc).__name__ + "."
-            )
+
+        def persist_intent(mode):
+            nonlocal intent_warning
+            try:
+                save_market_monitor_intent(intent_path, symbol, mode=mode)
+            except Exception as exc:
+                intent_warning = (
+                    " ذخیرهٔ وضعیت پایش ناموفق بود: "
+                    + type(exc).__name__ + "."
+                )
+
         paper_thread = getattr(self, "auto_trader_thread", None)
         if paper_thread is not None and paper_thread.is_alive():
+            paper_stop_event = getattr(self, "auto_stop_event", None)
+            if paper_stop_event is None or paper_stop_event.is_set():
+                self.update_auto_status(
+                    "رشتهٔ موتور قبلی هنوز در حال توقف است؛ برای جلوگیری از اتصال تکراری، "
+                    "پایش داده تا خروج کامل آن شروع نمی‌شود."
+                )
+                return
+            paper_health = getattr(self, "auto_health", {})
+            paper_phase = (
+                paper_health.get("worker_phase")
+                if isinstance(paper_health, dict) else None
+            )
+            if paper_phase in ("stopping", "stopped", "halted_by_safety", "worker_crashed"):
+                self.update_auto_status(
+                    "رشتهٔ موتور در وضعیت پایان یا توقف ایمنی است؛ ابتدا باید خروج آن کامل شود."
+                )
+                return
             # Reuse the already-open public market stream. The paper engine's
             # pause flag blocks new entries while preserving tick-based risk
             # management and any existing simulated position.
@@ -2272,6 +2293,12 @@ class FuturesAnalyzerApp(App):
                 self.update_auto_status(
                     "پایش فقط داده فعال نشد؛ برای جلوگیری از اتصال تکراری، "
                     "اتصال موجود دست‌نخورده ماند. وضعیت موتور برای قفل ورودهای جدید در دسترس نیست."
+                )
+                return
+            if getattr(engine, "halted", False) is True and getattr(
+                    engine, "halt_reason", None) != "DATA_GAP":
+                self.update_auto_status(
+                    "موتور دارای قفل ایمنی است؛ پایش مشترک بدون بازآماده‌سازی مجاز شروع نمی‌شود."
                 )
                 return
             try:
@@ -2283,6 +2310,7 @@ class FuturesAnalyzerApp(App):
                     + type(exc).__name__
                 )
                 return
+            persist_intent("paper_monitor")
             self.read_only_shared_stream_mode = True
             self.update_auto_status(
                 "پایش فقط داده فعال شد؛ از همان اتصال بازار استفاده می‌شود و "
@@ -2294,11 +2322,58 @@ class FuturesAnalyzerApp(App):
             return
         thread = getattr(self, "read_only_market_data_thread", None)
         if thread is not None and thread.is_alive():
-            self.update_auto_status("پایش فقط داده از قبل فعال است؛ هیچ معامله‌ای اجرا نمی‌شود." + intent_warning)
+            worker = getattr(self, "read_only_market_data_worker", None)
+            worker_stop_event = getattr(worker, "stop_event", None) if worker is not None else None
+            worker_phase = None
+            try:
+                snapshot = worker.status() if worker is not None else {}
+                if isinstance(snapshot, dict):
+                    worker_phase = snapshot.get("worker_phase")
+            except Exception:
+                worker_phase = "unknown"
+            if (
+                worker_stop_event is None
+                or worker_stop_event.is_set()
+                or worker_phase in ("stopping", "stopped", "unavailable", "stop_timeout")
+            ):
+                self.update_auto_status(
+                    "رشتهٔ پایش قبلی هنوز در حال خروج است؛ برای جلوگیری از WebSocket تکراری، "
+                    "تا پایان توقف آن صبر کنید."
+                )
+                return
+            persist_intent("read_only")
+            self.update_auto_status(
+                "پایش فقط داده از قبل فعال است؛ اتصال موجود حفظ شد و هیچ معامله‌ای اجرا نمی‌شود."
+                + intent_warning
+            )
             return
         archive_path = os.path.join(self.user_data_dir, "closed-candles.sqlite3")
         cache_path = os.path.join(self.user_data_dir, "candle-cache", symbol + ".json")
         builder = TradeCandleBuilder(symbol, max_candles=2000)
+        cache_import_note = ""
+        try:
+            cached_rows = load_candle_cache(
+                cache_path, symbol, int(time.time() * 1000),
+                interval_ms=builder.interval_ms, limit=builder.closed.maxlen,
+            )
+            if cached_rows:
+                record_closed_candles(
+                    archive_path, symbol, cached_rows,
+                    interval_ms=builder.interval_ms,
+                )
+                cache_import_note = " کش قدیمی با آرشیو دائمی ادغام شد."
+        except FileNotFoundError:
+            pass
+        except Exception as cache_exc:
+            try:
+                archive_candle_cache(
+                    cache_path, "invalid_cache", int(time.time() * 1000)
+                )
+            except (OSError, TypeError, ValueError):
+                pass
+            cache_import_note = (
+                " کش قدیمی قابل‌استفاده نبود ({})؛ آرشیو مستقل بررسی شد."
+            ).format(type(cache_exc).__name__)
         try:
             archived = load_latest_contiguous_candles(
                 archive_path, symbol, int(time.time() * 1000),
@@ -2384,6 +2459,7 @@ class FuturesAnalyzerApp(App):
             target=worker.run, name="ReadOnlyMarketData-" + symbol, daemon=True
         )
         self.read_only_market_data_thread = thread
+        persist_intent("read_only")
         thread.start()
         keepalive_started = self._start_background_market_service()
         message = (
@@ -2396,7 +2472,7 @@ class FuturesAnalyzerApp(App):
                 "خاموشی صفحه تضمین‌شده نیست: "
                 + str(getattr(self, "_background_service_error", "unknown"))
             )
-        self.update_auto_status(message + intent_warning)
+        self.update_auto_status(message + cache_import_note + intent_warning)
 
     def stop_read_only_market_data(self, timeout=3.0, reason="manual_stop"):
         """Stop independent collection, or retain a shared stream needed for position protection."""
@@ -2653,9 +2729,36 @@ class FuturesAnalyzerApp(App):
         # Do not reset live telemetry when the operator taps Start again
         # while the existing worker is still running.
         if self.auto_trader_thread is not None and self.auto_trader_thread.is_alive():
+            stop_event = getattr(self, "auto_stop_event", None)
+            if stop_event is None or stop_event.is_set():
+                self.update_auto_status(
+                    "رشتهٔ قبلی موتور هنوز در حال توقف است؛ شروع دوباره تا خروج کامل آن انجام نمی‌شود."
+                )
+                return
+            health = getattr(self, "auto_health", {})
+            worker_phase = health.get("worker_phase") if isinstance(health, dict) else None
+            if worker_phase in ("stopping", "stopped", "halted_by_safety", "worker_crashed"):
+                self.update_auto_status(
+                    "رشتهٔ قبلی در وضعیت پایان یا توقف ایمنی است؛ ابتدا باید کاملاً خارج شود."
+                )
+                return
             engine = getattr(self, "auto_engine", None)
             if engine is None:
                 self.update_auto_status("شبیه‌ساز فعال است اما وضعیت موتور در دسترس نیست؛ تغییری اعمال نشد.")
+                return
+            if getattr(engine, "halted", False) is True:
+                reason = str(getattr(engine, "halt_reason", "") or "قفل ایمنی")
+                if reason == "DATA_GAP":
+                    message = (
+                        "موتور هنوز در قفل شکاف داده است؛ دریافت داده ادامه دارد، "
+                        "اما ورود جدید تا تکمیل تاریخچهٔ پیوسته ممنوع است."
+                    )
+                else:
+                    message = (
+                        "موتور به‌دلیل قفل ایمنی متوقف است: {}. "
+                        "برای شروع دوباره، بازآماده‌سازی مجاز باید جداگانه تأیید شود."
+                    ).format(reason)
+                self.update_auto_status(message)
                 return
             try:
                 engine.set_entries_paused(bool(entries_paused))
