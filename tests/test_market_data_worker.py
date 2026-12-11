@@ -207,14 +207,14 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertTrue(worker.stop_event.is_set())
             self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 23)
 
-    def test_stop_does_not_discard_worker_when_flush_fails(self):
+    def test_stop_cancels_worker_even_when_final_flush_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = ReadOnlyMarketDataWorker(
                 "BTC_USDT", str(Path(directory) / "candles.sqlite3")
             )
             with patch.object(worker, "flush_closed_candles", side_effect=OSError("disk")):
-                self.assertFalse(worker.stop())
-            self.assertFalse(worker.stop_event.is_set())
+                self.assertTrue(worker.stop())
+            self.assertTrue(worker.stop_event.is_set())
             self.assertEqual(worker.status()["last_error"], "stop_flush_failed: OSError")
 
     def test_early_ssl_handshake_failure_is_not_misreported_as_timeout(self):
