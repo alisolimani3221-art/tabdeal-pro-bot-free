@@ -593,6 +593,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
         worker = StuckWorker()
         socket = Mock()
+        socket.sock = None
         app.auto_trader_thread = worker
         app.auto_ws = socket
 
@@ -637,6 +638,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
         worker = SlowWorker()
         socket = Mock()
+        socket.sock = None
         app.auto_engine = engine
         app.auto_trader_thread = worker
         app.auto_ws = socket
