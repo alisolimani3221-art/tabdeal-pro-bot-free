@@ -253,15 +253,20 @@ class ReadOnlyMarketDataWorker:
         return self._publish_builder_diagnostics()
 
     def stop(self, reason="manual_stop"):
-        """Flush verified closed bars before stopping; retain worker on flush failure."""
+        """Request shutdown even if the final durable candle flush fails."""
+        flush_error = None
         try:
             self.flush_closed_candles()
         except Exception as exc:
-            self._publish(
-                last_error="stop_flush_failed: {}".format(type(exc).__name__)
-            )
-            return False
+            flush_error = exc
         self._publish(stop_requested_reason=str(reason or "manual_stop")[:80])
+        if flush_error is not None:
+            # A storage failure must never leave a live socket/worker running
+            # after an explicit stop. Preserve the error in diagnostics while
+            # still cancelling the worker and its underlying transport.
+            self._publish(
+                last_error="stop_flush_failed: {}".format(type(flush_error).__name__)
+            )
         self.stop_event.set()
         ws = self._ws
         if ws is not None:
