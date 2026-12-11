@@ -2,28 +2,13 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current development status (1.96)
-- Active validation branch: `fix/v1.96-auto-start-btc-worker-recovery-20261209`. App/build/diagnostics version is 1.96 (Android versionCode 196).
-- Version 1.69 adds guarded logging for unexpected Python paper-worker exceptions. Version 1.70 preserves Python startup failures that derive from BaseException, reports a safety halt distinctly from a generic STOPPED state, and exposes the durable archived-candle count when the contiguous analysis window resets.
-- The archived candle total is historical storage only; it is never substituted for the contiguous candle window required by indicators or the 23-candle entry gate. A confirmed data gap still requires fresh contiguous warm-up because no validated public historical kline endpoint is available.
-- These source changes do not prove that a native Android process crash is fixed. Native crashes (for example a Java/native signal termination) require the device's Android logcat/FATAL EXCEPTION report. A signed APK is not considered ready until CI, artifact, signing certificate, packaged fonts, and on-device launch are verified.
-- Active validation branch: `fix/v1.66-recoverable-data-gap-worker-20261202`. App version in `main.py`, `ai_diagnostics.py`, and `buildozer.spec` is 1.66 (Android versionCode 166), and the Android workflow display name is v1.66.
-- Version 1.68 added a guarded Kivy `on_start` lifecycle boundary. Version 1.69 adds a guarded paper-worker thread boundary: unexpected Python worker failures are written to `worker-crash.log` and surfaced in diagnostics. Native Android process crashes still require device logcat evidence. Device acceptance is still required.
-- A signed APK is not considered released until the build, certificate fingerprint, packaged fonts, and uploaded artifact are all verified.
-- The app reads active futures symbols and current REST order-book snapshots from Tabdeal. The read-only market scan has verified snapshots for all 96 active futures symbols; these are not candles and do not generate technical signals.
-- Order-book parsing rejects empty, malformed, crossed, non-finite and unverified-market responses. The tested REST snapshot path is used; an unverified WebSocket depth format is not assumed.
-- Persian UI font bundling and RTL support are verified during the Android build.
-- The paper simulator now supports up to five live trade-stream subscriptions on one socket, based on a 120-second five-symbol capacity observation. The selected market remains first; a recovered open-position market receives a reserved slot. Each market has its own candle builder and technical snapshot, while the paper engine maintains a shared one-position limit. This does not establish capacity for all 96 symbols.
-- The simulator builds one-minute OHLCV candles from the empirically observed public trade stream. Paper entry requires 23 contiguous closed 1m candles, at least three complete 5m bars, and two complete 15m bars. The 5m/15m close structure sets directional bias; the 1m close/SMA10/RSI supplies entry timing. A red candle body does not by itself reverse a rising/falling close structure. Protective stop/target distance uses the larger of 1m ATR and recent 5m true range. Gaps invalidate active history; invalidated or malformed cache files are archived for diagnosis rather than silently deleted. The simulator remains foreground-only and paper-only.
-- A recoverable `DATA_GAP` closes any open paper position but no longer terminates the market-data worker; the worker continues collecting fresh trades and can only re-arm the paper engine after the 23-candle continuity gate and risk-limit checks pass. Terminal emergency and loss halts still stop execution.
-- The tested public Futures `/klines` route returned HTTP 404 for both `BTC_USDT` and `BTCUSDT`; no historical candle endpoint is currently validated. A gap therefore requires safe live warm-up rather than fabricated historical candles.
-- The WebSocket trade payload schema is an empirical observation only; it is not treated as an official contract. See `TRADE_STREAM_SCHEMA.md`.
-
-## Version 1.96 — safe automatic paper startup and socket recovery\n- A clean install starts one BTC paper-only stream after the UI and runtime safety locks are ready. Saved read-only or paper intent is restored on relaunch; an explicit previous stop is respected.\n- The read-only market-data worker checks the transport socket before closing it, preventing a teardown race from dereferencing an already-cleared socket.\n- No verified historical BTC kline endpoint is available in this source; after a fresh install the app must collect 23 contiguous closed one-minute candles from live public trades before evaluating entries. Candles are never fabricated and live exchange orders remain disabled.\n\n## Version 1.49 — Groq conversational assistant
-- The in-app multi-turn assistant uses the Groq OpenAI-compatible chat completions API and the `qwen/qwen3.8-27b` model.
-- The API key is entered for the current app session only and is not persisted by the app.
-- Only a bounded, allow-listed, read-only diagnostics and public-market snapshot is sent; account credentials, balances, positions, and order controls are excluded.
-- The assistant cannot place or manage exchange orders.
+## Current development status (1.114)
+- Active validation branch: `fix/v1.114-lifecycle-state-machine-20261211`. App/build/diagnostics version is 1.114 (Android versionCode 1114).
+- The current policy is manual: data-only monitoring and the paper engine start only after their respective explicit button actions. Relaunch restores the saved symbol and intent but never starts either worker automatically.
+- v1.114 targets stale-worker reuse after stop/crash, distinguishes independent read-only monitoring from shared paper-stream monitoring, and imports a valid legacy JSON candle cache into the durable SQLite archive before starting the independent monitor.
+- Archived candle count is historical storage only; it is never substituted for the contiguous analysis window required for indicators or the 23-candle entry gate. A confirmed data gap requires fresh contiguous warm-up because no validated public historical kline endpoint is available.
+- The strict WebSocket TLS path and cancellation fixes are code-level mitigations, not proof of stable connectivity on the user's Android device. The v1.114 build is not considered ready until regression tests, signed APK verification, and device checks pass.
+- Live exchange order placement remains disabled.
 
 ## Features
 - Reads active futures symbols from Tabdeal Futures API.
