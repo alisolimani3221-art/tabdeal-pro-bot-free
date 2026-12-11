@@ -500,6 +500,31 @@ class SafeWebSocketCloseTests(unittest.TestCase):
         self.assertEqual(calls, ["shutdown", "raw_close"])
         self.assertTrue(app.closed)
 
+    def test_low_level_websocket_raw_socket_is_shutdown_before_close(self):
+        from market_data_worker import _safe_close_websocket
+        calls = []
+
+        class RawSocket:
+            def shutdown(self, how):
+                calls.append(("shutdown", how))
+
+            def close(self):
+                calls.append(("raw_close", None))
+
+        raw = RawSocket()
+        low_level_ws = SimpleNamespace(sock=raw)
+
+        def close():
+            calls.append(("websocket_close", None))
+            low_level_ws.sock = None
+
+        low_level_ws.close = close
+        self.assertTrue(_safe_close_websocket(low_level_ws))
+        self.assertEqual(calls[0][0], "shutdown")
+        self.assertEqual(calls[1][0], "raw_close")
+        self.assertEqual(calls[2][0], "websocket_close")
+        self.assertIsNone(low_level_ws.sock)
+
     def test_test_double_without_sock_attribute_still_closes(self):
         from market_data_worker import _safe_close_websocket
         app = SimpleNamespace(closed=False)
