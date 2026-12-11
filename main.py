@@ -2351,17 +2351,12 @@ class FuturesAnalyzerApp(App):
         cache_path = os.path.join(self.user_data_dir, "candle-cache", symbol + ".json")
         builder = TradeCandleBuilder(symbol, max_candles=2000)
         cache_import_note = ""
+        cached_rows = []
         try:
             cached_rows = load_candle_cache(
                 cache_path, symbol, int(time.time() * 1000),
                 interval_ms=builder.interval_ms, limit=builder.closed.maxlen,
             )
-            if cached_rows:
-                record_closed_candles(
-                    archive_path, symbol, cached_rows,
-                    interval_ms=builder.interval_ms,
-                )
-                cache_import_note = " کش قدیمی با آرشیو دائمی ادغام شد."
         except FileNotFoundError:
             pass
         except Exception as cache_exc:
@@ -2374,6 +2369,19 @@ class FuturesAnalyzerApp(App):
             cache_import_note = (
                 " کش قدیمی قابل‌استفاده نبود ({})؛ آرشیو مستقل بررسی شد."
             ).format(type(cache_exc).__name__)
+        if cached_rows:
+            try:
+                record_closed_candles(
+                    archive_path, symbol, cached_rows,
+                    interval_ms=builder.interval_ms,
+                )
+                cache_import_note += " کش قدیمی با آرشیو دائمی ادغام شد."
+            except Exception as archive_import_exc:
+                # A database failure does not make the legacy JSON cache invalid.
+                # Preserve it for a later recovery attempt instead of archiving it.
+                cache_import_note += (
+                    " ادغام کش با آرشیو ناموفق بود: {}؛ فایل کش حفظ شد."
+                ).format(type(archive_import_exc).__name__)
         try:
             archived = load_latest_contiguous_candles(
                 archive_path, symbol, int(time.time() * 1000),
