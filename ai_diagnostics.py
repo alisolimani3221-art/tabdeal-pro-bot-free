@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.108"
+APP_VERSION = "1.109"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -32,6 +32,8 @@ HEALTH_KEYS = (
     "worker_phase", "websocket_connected", "retry_attempt", "reconnect_count", "transport_route",
     "tls_trust_source", "tls_android_system_ca_count",
     "tls_certificate_verification", "tls_hostname_verification",
+    "tls_ca_bundle_sha256", "tls_ca_cert_count", "tls_ca_crl_count",
+    "tls_openssl_version", "tls_verify_code", "tls_verify_message",
     "received_messages", "valid_market_trades", "control_messages", "selected_symbol_trade_count",
     "candle_count", "retained_closed_candle_count", "builder_ready", "analysis_required_candles",
     "candle_interval_seconds", "durable_candle_count", "reconnect_partial_buckets_discarded",
@@ -335,6 +337,12 @@ def _read_only_market_data_health(app):
             "tls_android_system_ca_count": engine_health.get("tls_android_system_ca_count", 0),
             "tls_certificate_verification": engine_health.get("tls_certificate_verification", "required"),
             "tls_hostname_verification": engine_health.get("tls_hostname_verification", True),
+            "tls_ca_bundle_sha256": engine_health.get("tls_ca_bundle_sha256", ""),
+            "tls_ca_cert_count": engine_health.get("tls_ca_cert_count", 0),
+            "tls_ca_crl_count": engine_health.get("tls_ca_crl_count", 0),
+            "tls_openssl_version": engine_health.get("tls_openssl_version", ""),
+            "tls_verify_code": engine_health.get("tls_verify_code"),
+            "tls_verify_message": engine_health.get("tls_verify_message", ""),
             "last_close_code": None,
             "last_close_reason": "",
             "last_disconnect_at_ms": None,
@@ -437,6 +445,12 @@ def _read_only_market_data_health(app):
         "tls_android_system_ca_count": snapshot.get("tls_android_system_ca_count", 0),
         "tls_certificate_verification": _safe_status(snapshot.get("tls_certificate_verification", "required"), 32),
         "tls_hostname_verification": bool(snapshot.get("tls_hostname_verification", True)),
+        "tls_ca_bundle_sha256": _safe_status(snapshot.get("tls_ca_bundle_sha256", ""), 64),
+        "tls_ca_cert_count": snapshot.get("tls_ca_cert_count", 0),
+        "tls_ca_crl_count": snapshot.get("tls_ca_crl_count", 0),
+        "tls_openssl_version": _safe_status(snapshot.get("tls_openssl_version", ""), 100),
+        "tls_verify_code": snapshot.get("tls_verify_code"),
+        "tls_verify_message": _safe_status(snapshot.get("tls_verify_message", ""), 180),
         "received_messages": snapshot.get("received_messages", 0),
         "last_message_received_at_ms": snapshot.get("last_message_received_at_ms"),
         "websocket_ping_received": snapshot.get("websocket_ping_received", 0),
@@ -592,6 +606,11 @@ def build_engine_health_report_lines(app):
         "منبع اعتماد TLS موتور: " + value("tls_trust_source", "not_initialized"),
         "گواهی‌های ریشه اندروید TLS موتور: " + value("tls_android_system_ca_count", "0"),
         "اعتبارسنجی گواهی/نام میزبان TLS موتور: " + value("tls_certificate_verification", "required") + "/" + value("tls_hostname_verification", "true"),
+        "تعداد گواهی‌های CA بارگذاری‌شده: " + value("tls_ca_cert_count", "0"),
+        "اثر انگشت مخزن CA: " + value("tls_ca_bundle_sha256", "ثبت نشده"),
+        "نسخه OpenSSL: " + value("tls_openssl_version", "ثبت نشده"),
+        "کد اعتبارسنجی TLS: " + value("tls_verify_code", "ثبت نشده"),
+        "شرح اعتبارسنجی TLS: " + value("tls_verify_message", "ثبت نشده"),
         "رشته معامله‌گر زنده: " + value("thread_alive", "false"),
         "تلاش اتصال مجدد متوالی: " + value("retry_attempt", "0"),
         "اتصال‌های مجدد در این اجرا: " + value("reconnect_count", "0"),
@@ -715,6 +734,11 @@ def build_engine_health_report_lines(app):
         "منبع اعتماد TLS کارگر فقط داده: " + data.get("tls_trust_source", "not_initialized"),
         "گواهی‌های ریشه اندروید در TLS: " + str(data.get("tls_android_system_ca_count", 0)),
         "اعتبارسنجی گواهی/نام میزبان TLS: " + data.get("tls_certificate_verification", "required") + "/" + str(data.get("tls_hostname_verification", True)),
+        "تعداد CA در مخزن TLS: " + str(data.get("tls_ca_cert_count", 0)),
+        "اثر انگشت مخزن CA: " + (data.get("tls_ca_bundle_sha256") or "ثبت نشده"),
+        "نسخه OpenSSL: " + (data.get("tls_openssl_version") or "ثبت نشده"),
+        "کد خطای اعتبارسنجی TLS: " + str(data.get("tls_verify_code") if data.get("tls_verify_code") is not None else "ثبت نشده"),
+        "شرح خطای اعتبارسنجی TLS: " + (data.get("tls_verify_message") or "ثبت نشده"),
         "آخرین خطای کارگر فقط داده: " + (data["last_error"] or "ندارد"),
     ])
 
