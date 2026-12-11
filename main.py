@@ -90,7 +90,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
-APP_VERSION = "1.109"  # Expose effective Android CA store and exact TLS verification diagnostics
+APP_VERSION = "1.110"  # Record exact OpenSSL certificate verification failure details
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -3789,6 +3789,17 @@ class FuturesAnalyzerApp(App):
                 )
                 if cert_failure:
                     market_connection_state["bypass_proxy"] = True
+                    verify_code = getattr(error, "verify_code", None)
+                    verify_message = getattr(error, "verify_message", "")
+                    self._update_engine_health(
+                        tls_last_failure="certificate_verification",
+                        tls_verify_code=(
+                            int(verify_code)
+                            if isinstance(verify_code, int) and not isinstance(verify_code, bool)
+                            else None
+                        ),
+                        tls_verify_message=str(verify_message or str(error))[:180],
+                    )
                 self._update_engine_health(
                     worker_phase="reconnecting",
                     websocket_connected=False,

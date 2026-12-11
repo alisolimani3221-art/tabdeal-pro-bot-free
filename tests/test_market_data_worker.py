@@ -447,27 +447,57 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
 
 
 class SafeWebSocketCloseTests(unittest.TestCase):
-    def test_already_cleared_app_socket_is_ignored(self):
+    def test_connecting_tls_socket_is_shutdown_before_app_close(self):
         from market_data_worker import _safe_close_websocket
-        app = SimpleNamespace(sock=None)
-        app.close = lambda: self.fail("close must not run after app.sock is cleared")
-        self.assertFalse(_safe_close_websocket(app))
+        calls = []
+        class RawSocket:
+            def shutdown(self, how):
+                calls.append(("shutdown", how))
+            def close(self):
+                calls.append(("raw_close", None))
+        raw = RawSocket()
+        app_socket = SimpleNamespace(sock=raw)
+        app = SimpleNamespace(sock=app_socket, keep_running=True)
+        def close():
+            app.keep_running = False
+            calls.append(("app_close", None))
+        app.close = close
+        self.assertTrue(_safe_close_websocket(app))
+        self.assertEqual(calls[0][0], "shutdown")
+        self.assertEqual(calls[1][0], "raw_close")
+        self.assertEqual(calls[2][0], "app_close")
+        self.assertFalse(app.keep_running)
 
-    def test_already_cleared_transport_socket_is_ignored(self):
+    def test_app_without_socket_still_receives_shutdown_request(self):
         from market_data_worker import _safe_close_websocket
-        app = SimpleNamespace(sock=SimpleNamespace(sock=None))
-        app.close = lambda: self.fail("close must not run after transport socket is cleared")
-        self.assertFalse(_safe_close_websocket(app))
+        app = SimpleNamespace(sock=None, keep_running=True)
+        app.close = lambda: setattr(app, "keep_running", False)
+        self.assertTrue(_safe_close_websocket(app))
+        self.assertFalse(app.keep_running)
+
+    def test_cleared_transport_still_receives_app_shutdown_request(self):
+        from market_data_worker import _safe_close_websocket
+        app = SimpleNamespace(sock=SimpleNamespace(sock=None), keep_running=True)
+        app.close = lambda: setattr(app, "keep_running", False)
+        self.assertTrue(_safe_close_websocket(app))
+        self.assertFalse(app.keep_running)
 
     def test_live_socket_is_closed(self):
         from market_data_worker import _safe_close_websocket
-        transport = object()
-        app = SimpleNamespace(sock=SimpleNamespace(sock=transport), closed=False)
+        calls = []
+        class RawSocket:
+            def shutdown(self, how):
+                calls.append("shutdown")
+            def close(self):
+                calls.append("raw_close")
+        raw = RawSocket()
+        app = SimpleNamespace(sock=SimpleNamespace(sock=raw), closed=False)
         def close():
             app.closed = True
             app.sock = None
         app.close = close
         self.assertTrue(_safe_close_websocket(app))
+        self.assertEqual(calls, ["shutdown", "raw_close"])
         self.assertTrue(app.closed)
 
     def test_test_double_without_sock_attribute_still_closes(self):
@@ -476,7 +506,6 @@ class SafeWebSocketCloseTests(unittest.TestCase):
         app.close = lambda: setattr(app, "closed", True)
         self.assertTrue(_safe_close_websocket(app))
         self.assertTrue(app.closed)
-
 
     def test_tls_verification_failure_retries_without_environment_proxy(self):
         import ssl
