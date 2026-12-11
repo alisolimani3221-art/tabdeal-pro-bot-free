@@ -90,7 +90,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
-APP_VERSION = "1.112"  # Cancel low-level WebSocket TLS handshakes on manual stop
+APP_VERSION = "1.113"  # Stop independent read-only collector with paper emergency stop
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -3016,6 +3016,22 @@ class FuturesAnalyzerApp(App):
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
             worker.join(timeout=3.0)
         worker_stopped = worker is None or not worker.is_alive()
+
+        # Emergency stop owns the whole market-monitor lifecycle. Once the
+        # paper engine has been emergency-closed and its worker shutdown has
+        # been attempted, stop any separately running read-only collector too.
+        # Clear the shared-mode marker first: a halted paper worker no longer
+        # needs a second collector to protect a position, and the collector's
+        # stop guard must not mistake this for a live shared position stream.
+        self.read_only_shared_stream_mode = False
+        monitor_stopped = True
+        try:
+            monitor_stopped = self.stop_read_only_market_data(
+                timeout=3.0, reason="paper_engine_stopped"
+            )
+        except Exception as exc:
+            monitor_stopped = False
+            monitor_stop_error = "{}: {}".format(type(exc).__name__, str(exc)[:100])
         if close_error:
             message = (
                 "توقف اضطراری ثبت شد، اما ذخیره/بستن موقعیت مجازی خطا داد: {}. "
@@ -3034,6 +3050,10 @@ class FuturesAnalyzerApp(App):
             )
         if not worker_stopped:
             message += " خروج رشته پس‌زمینه هنوز کامل نشده؛ موتور قفل و متوقف باقی می‌ماند."
+        if not monitor_stopped:
+            message += " توقف رشتهٔ پایش داده کامل نشد؛ وضعیت آن باید بررسی شود."
+            if "monitor_stop_error" in locals():
+                message += " " + monitor_stop_error
         self._stop_background_market_service()
         self.update_auto_status(message)
         # No automatic handoff: read-only collection can be started only by
