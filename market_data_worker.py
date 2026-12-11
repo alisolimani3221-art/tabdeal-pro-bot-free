@@ -34,6 +34,15 @@ def _is_certificate_verification_error(error):
         or "CERTIFICATE VERIFY FAILED" in str(error).upper()
     )
 
+def _certificate_verification_details(error):
+    """Expose OpenSSL's verification code/message without weakening TLS."""
+    code = getattr(error, "verify_code", None)
+    message = getattr(error, "verify_message", None)
+    return {
+        "tls_verify_code": int(code) if isinstance(code, int) else None,
+        "tls_verify_message": str(message or "")[:180],
+    }
+
 
 def _safe_close_websocket(ws):
     """Close only a live transport; tolerate websocket-client teardown races."""
@@ -110,6 +119,8 @@ class ReadOnlyMarketDataWorker:
             "tls_hostname_verification": True,
             "transport_route": "default_proxy_policy",
             "tls_last_failure": "",
+            "tls_verify_code": None,
+            "tls_verify_message": "",
             "symbol": self.symbol,
             "websocket_connected": False,
             "received_messages": 0,
@@ -377,12 +388,12 @@ class ReadOnlyMarketDataWorker:
                     type(error).__name__, str(error)[:160]
                 )
                 if _is_certificate_verification_error(error):
-                    # websocket-client may report TLS handshake failures through
-                    # on_error before run_forever returns. Persist the route so
-                    # the NEXT socket is created without the inherited HTTPS proxy.
+                    # Keep certificate verification enabled; capture OpenSSL's
+                    # precise verification reason for the next diagnostic report.
                     self._publish(
                         transport_route="direct_no_proxy_retry",
                         tls_last_failure="certificate_verification",
+                        **_certificate_verification_details(error)
                     )
                 self._publish(
                     worker_phase="reconnecting",
@@ -467,6 +478,7 @@ class ReadOnlyMarketDataWorker:
                                 tls_last_failure="certificate_verification",
                                 last_error=socket_state["error"],
                                 last_socket_error=socket_state["error"],
+                                **_certificate_verification_details(exc)
                             )
                         else:
                             self._publish(
