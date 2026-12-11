@@ -2800,6 +2800,7 @@ class FuturesAnalyzerApp(App):
             "worker_phase": "starting", "websocket_connected": False,
             "tls_trust_source": "not_initialized",
             "tls_android_system_ca_count": 0,
+            "tls_openssl_default_ca_count": 0,
             "tls_certificate_verification": "required",
             "tls_hostname_verification": True,
             "tls_ca_bundle_sha256": "",
