@@ -3481,7 +3481,7 @@ class FuturesAnalyzerApp(App):
                                 lambda dt, value=message_text: self.update_auto_status(value), 0
                             )
                             if self.auto_stop_event.is_set():
-                                ws.close()
+                                _safe_close_websocket(ws)
                                 return
                     except Exception as secondary_exc:
                         try:
@@ -3493,7 +3493,7 @@ class FuturesAnalyzerApp(App):
                             pass
                         self.auto_stop_event.set()
                         try:
-                            ws.close()
+                            _safe_close_websocket(ws)
                         except Exception:
                             pass
                         Clock.schedule_once(
@@ -3740,7 +3740,7 @@ class FuturesAnalyzerApp(App):
                                 )
                         Clock.schedule_once(lambda dt, value=tick_message: self.update_auto_status(value), 0)
                         if self.auto_stop_event.is_set():
-                            ws.close()
+                            _safe_close_websocket(ws)
                             return
                 except Exception as persist_exc:
                     try:
@@ -3750,7 +3750,7 @@ class FuturesAnalyzerApp(App):
                         pass
                     self.auto_stop_event.set()
                     try:
-                        ws.close()
+                        _safe_close_websocket(ws)
                     except Exception:
                         pass
                     Clock.schedule_once(lambda dt, value=type(persist_exc).__name__: self.update_auto_status(
@@ -3956,7 +3956,7 @@ class FuturesAnalyzerApp(App):
                                 ), 0
                             )
                             try:
-                                app.close()
+                                _safe_close_websocket(app)
                             except Exception:
                                 pass
                             return
@@ -4071,7 +4071,7 @@ class FuturesAnalyzerApp(App):
                                 )
                                 self.auto_stop_event.set()
                                 try:
-                                    app.close()
+                                    _safe_close_websocket(app)
                                 except Exception:
                                     pass
                             else:
@@ -4128,7 +4128,7 @@ class FuturesAnalyzerApp(App):
                             pass
                         self.auto_stop_event.set()
                         try:
-                            app.close()
+                            _safe_close_websocket(app)
                         except Exception:
                             pass
                         if preserved_reason == "MAX_LOSS":
@@ -4150,7 +4150,7 @@ class FuturesAnalyzerApp(App):
             # Construct the socket before starting the scan worker. The worker
             # may need to close it immediately on a persistence or scan failure.
             # Starting the thread first created a race where app was not yet
-            # bound when the exception handler attempted app.close().
+            # bound when the exception handler attempted _safe_close_websocket(app).
             # Use the low-level WebSocket so connect(timeout=...) applies to
             # this socket only; never change Python's process-wide socket default.
             app = websocket.WebSocket(enable_multithread=True)
@@ -4263,7 +4263,7 @@ class FuturesAnalyzerApp(App):
                 )
             finally:
                 try:
-                    app.close()
+                    _safe_close_websocket(app)
                 except Exception:
                     pass
                 on_close(app, close_code, close_message)
