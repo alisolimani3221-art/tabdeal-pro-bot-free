@@ -5,6 +5,7 @@ We merge those roots into the bundled Mozilla/certifi store for WebSockets;
 certificate and hostname verification remain mandatory.
 """
 import base64
+import hashlib
 import os
 import ssl
 
@@ -119,10 +120,17 @@ def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None)
             continue
 
     trust_source = "certifi_plus_android_system" if loaded_android_roots else "certifi_bundle"
+    with open(resolved, "rb") as bundle_stream:
+        bundle_sha256 = hashlib.sha256(bundle_stream.read()).hexdigest()
+    store_stats = context.cert_store_stats()
     return context, {
         "trust_source": trust_source,
         "android_system_ca_count": loaded_android_roots,
         "ca_bundle": resolved,
+        "ca_bundle_sha256": bundle_sha256,
+        "ca_cert_count": int(store_stats.get("x509", 0)),
+        "ca_crl_count": int(store_stats.get("crl", 0)),
+        "openssl_version": ssl.OPENSSL_VERSION,
         "tls_minimum_version": "TLSv1.2",
         "tls_maximum_version": "TLSv1.2",
         "certificate_verification": "required",
