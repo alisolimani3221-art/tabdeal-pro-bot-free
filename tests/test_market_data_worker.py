@@ -447,17 +447,23 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
 
 
 class SafeWebSocketCloseTests(unittest.TestCase):
-    def test_already_cleared_app_socket_is_ignored(self):
+    def test_connecting_app_without_socket_receives_shutdown_request(self):
         from market_data_worker import _safe_close_websocket
-        app = SimpleNamespace(sock=None)
-        app.close = lambda: self.fail("close must not run after app.sock is cleared")
-        self.assertFalse(_safe_close_websocket(app))
+        app = SimpleNamespace(sock=None, keep_running=True)
+        def close():
+            app.keep_running = False
+        app.close = close
+        self.assertTrue(_safe_close_websocket(app))
+        self.assertFalse(app.keep_running)
 
-    def test_already_cleared_transport_socket_is_ignored(self):
+    def test_already_cleared_transport_socket_still_receives_shutdown_request(self):
         from market_data_worker import _safe_close_websocket
-        app = SimpleNamespace(sock=SimpleNamespace(sock=None))
-        app.close = lambda: self.fail("close must not run after transport socket is cleared")
-        self.assertFalse(_safe_close_websocket(app))
+        app = SimpleNamespace(sock=SimpleNamespace(sock=None), keep_running=True)
+        def close():
+            app.keep_running = False
+        app.close = close
+        self.assertTrue(_safe_close_websocket(app))
+        self.assertFalse(app.keep_running)
 
     def test_live_socket_is_closed(self):
         from market_data_worker import _safe_close_websocket
