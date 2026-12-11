@@ -24,7 +24,7 @@ class TLSVerifyDiagnosticsTests(unittest.TestCase):
 
     def test_version_is_incremented(self):
         source = Path("main.py").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "1.110"', source)
+        self.assertIn('APP_VERSION = "1.112"', source)
 
 if __name__ == "__main__":
     unittest.main()
