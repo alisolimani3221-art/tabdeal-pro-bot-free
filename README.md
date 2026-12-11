@@ -10,6 +10,17 @@ Android APK build and Tabdeal USDT-margined futures market analyzer.
 - The strict WebSocket TLS path and cancellation fixes are code-level mitigations, not proof of stable connectivity on the user's Android device. The v1.114 build is not considered ready until regression tests, signed APK verification, and device checks pass.
 - Live exchange order placement remains disabled.
 
+## Historical v1.96 behavior — superseded by manual startup policy
+- The v1.96 branch experimented with automatic startup. That behavior is superseded by the v1.100+ manual-start policy and is not part of the current v1.114 target.
+- The current build must not start monitoring or the paper engine automatically on a clean install or app resume.
+- No verified historical BTC kline endpoint is available; a fresh install must collect 23 contiguous closed one-minute candles from live public trades before evaluating entries. Candles are never fabricated and live exchange orders remain disabled.
+
+## Version 1.49 — Groq conversational assistant
+- The in-app multi-turn assistant uses the Groq OpenAI-compatible chat completions API and the `qwen/qwen3.8-27b` model.
+- The API key is entered for the current app session only and is not persisted by the app.
+- Only a bounded, allow-listed, read-only diagnostics and public-market snapshot is sent; account credentials, balances, positions, and order controls are excluded.
+- The assistant cannot place or manage exchange orders.
+
 ## Features
 - Reads active futures symbols from Tabdeal Futures API.
 - Current REST snapshot of best bid/ask and order book (not a continuous trade stream).
