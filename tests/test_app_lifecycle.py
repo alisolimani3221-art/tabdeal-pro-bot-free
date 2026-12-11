@@ -755,6 +755,90 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(app.auto_health["selected_symbol_trade_count"], 7)
         app.update_auto_status.assert_called_once()
 
+    def test_start_paper_does_not_reuse_worker_after_stop_was_requested(self):
+        app = LifecycleHarness(self.temp.name)
+        worker = Mock()
+        worker.is_alive.return_value = True
+        app.auto_trader_thread = worker
+        app.auto_engine = Mock()
+        app.auto_stop_event.set()
+
+        app.start_auto_paper_trader()
+
+        app.auto_engine.set_entries_paused.assert_not_called()
+        app.update_auto_status.assert_called_once()
+        self.assertIn("در حال توقف", app.update_auto_status.call_args.args[0])
+
+    def test_start_paper_does_not_unpause_an_emergency_halted_engine(self):
+        app = LifecycleHarness(self.temp.name)
+        worker = Mock()
+        worker.is_alive.return_value = True
+        app.auto_trader_thread = worker
+        app.auto_stop_event.clear()
+        engine = PaperTradingEngine(capital=8)
+        engine.emergency_close()
+        app.auto_engine = engine
+
+        app.start_auto_paper_trader()
+
+        self.assertTrue(engine.halted)
+        self.assertEqual(engine.halt_reason, "EMERGENCY_STOP")
+        self.assertIn("قفل ایمنی", app.update_auto_status.call_args.args[0])
+
+    def test_read_only_start_does_not_reuse_stopping_paper_worker(self):
+        app = LifecycleHarness(self.temp.name)
+        worker = Mock()
+        worker.is_alive.return_value = True
+        app.auto_trader_thread = worker
+        app.auto_engine = Mock()
+        app.auto_stop_event.set()
+
+        app.start_read_only_market_data()
+
+        app.auto_engine.set_entries_paused.assert_not_called()
+        self.assertIsNone(getattr(app, "read_only_market_data_thread", None))
+        self.assertIn("در حال توقف", app.update_auto_status.call_args.args[0])
+
+    def test_read_only_start_does_not_treat_stopping_data_worker_as_active(self):
+        app = LifecycleHarness(self.temp.name)
+        worker_thread = Mock()
+        worker_thread.is_alive.return_value = True
+        worker = Mock()
+        worker.stop_event = threading.Event()
+        worker.stop_event.set()
+        worker.status.return_value = {"worker_phase": "stopping"}
+        app.read_only_market_data_thread = worker_thread
+        app.read_only_market_data_worker = worker
+
+        app.start_read_only_market_data()
+
+        app.update_auto_status.assert_called_once()
+        self.assertIn("در حال خروج", app.update_auto_status.call_args.args[0])
+
+    def test_independent_read_only_worker_is_recognized_on_resume(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
+        app = LifecycleHarness(self.temp.name)
+        live_data_thread = Mock()
+        live_data_thread.is_alive.return_value = True
+        app.read_only_market_data_thread = live_data_thread
+        app._start_order_book_polling_if_verified = Mock()
+        app._schedule_startup_connection_check = Mock()
+
+        app.on_resume()
+
+        app._schedule_startup_connection_check.assert_not_called()
+
+    def test_read_only_start_uses_distinct_intent_and_imports_legacy_cache(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        start = source.index("    def start_read_only_market_data(self):")
+        end = source.index("\\n    def stop_read_only_market_data", start)
+        method = source[start:end]
+        self.assertIn('persist_intent("read_only")', method)
+        self.assertIn('persist_intent("paper_monitor")', method)
+        self.assertIn("load_candle_cache(", method)
+        self.assertIn("record_closed_candles(", method)
+
     def test_read_only_collector_does_not_open_duplicate_stream_with_paper_runner(self):
         app = LifecycleHarness(self.temp.name)
         active_paper_thread = Mock()
