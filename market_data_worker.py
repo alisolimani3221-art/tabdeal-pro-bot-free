@@ -416,14 +416,22 @@ class ReadOnlyMarketDataWorker:
                 socket_state["error"] = "{}: {}".format(
                     type(error).__name__, str(error)[:160]
                 )
-                if _is_certificate_verification_error(error):
-                    # Keep certificate verification enabled; capture OpenSSL's
-                    # precise verification reason for the next diagnostic report.
-                    self._publish(
-                        transport_route="direct_no_proxy_retry",
-                        tls_last_failure="certificate_verification",
-                        **_certificate_verification_details(error)
+                # A failed TLS/WebSocket handshake is often caused by an
+                # inherited HTTP(S)_PROXY setting or a proxy returning EOF/502.
+                # Retry this host without an HTTP proxy on the next attempt.
+                # This changes routing only; certificate and hostname checks stay strict.
+                self._publish(
+                    transport_route="direct_no_proxy_retry",
+                    transport_route_reason=(
+                        "certificate_verification" if _is_certificate_verification_error(error)
+                        else "websocket_transport_error"
+                    ),
+                    **(
+                        {"tls_last_failure": "certificate_verification",
+                         **_certificate_verification_details(error)}
+                        if _is_certificate_verification_error(error) else {}
                     )
+                )
                 self._publish(
                     worker_phase="reconnecting",
                     websocket_connected=False,
@@ -501,19 +509,20 @@ class ReadOnlyMarketDataWorker:
                         socket_state["error"] = "{}: {}".format(
                             type(exc).__name__, str(exc)[:160]
                         )
-                        if _is_certificate_verification_error(exc):
-                            self._publish(
-                                transport_route="direct_no_proxy_retry",
-                                tls_last_failure="certificate_verification",
-                                last_error=socket_state["error"],
-                                last_socket_error=socket_state["error"],
-                                **_certificate_verification_details(exc)
+                        self._publish(
+                            transport_route="direct_no_proxy_retry",
+                            transport_route_reason=(
+                                "certificate_verification" if _is_certificate_verification_error(exc)
+                                else "socket_thread_exception"
+                            ),
+                            last_error=socket_state["error"],
+                            last_socket_error=socket_state["error"],
+                            **(
+                                {"tls_last_failure": "certificate_verification",
+                                 **_certificate_verification_details(exc)}
+                                if _is_certificate_verification_error(exc) else {}
                             )
-                        else:
-                            self._publish(
-                                last_error=socket_state["error"],
-                                last_socket_error=socket_state["error"],
-                            )
+                        )
 
                 socket_thread = threading.Thread(target=run_socket, daemon=True)
                 socket_thread.start()
@@ -545,6 +554,8 @@ class ReadOnlyMarketDataWorker:
                         )
                     self._publish(
                         worker_phase="reconnecting",
+                        transport_route="direct_no_proxy_retry",
+                        transport_route_reason="websocket_handshake_timeout",
                         last_error=socket_state["error"],
                         last_socket_error=socket_state["error"],
                     )
@@ -580,13 +591,20 @@ class ReadOnlyMarketDataWorker:
                 socket_state["error"] = "{}: {}".format(
                     type(exc).__name__, str(exc)[:160]
                 )
-                if _is_certificate_verification_error(exc):
-                    self._publish(
-                        transport_route="direct_no_proxy_retry",
-                        tls_last_failure="certificate_verification",
-                        last_error=socket_state["error"],
-                        last_socket_error=socket_state["error"],
+                self._publish(
+                    transport_route="direct_no_proxy_retry",
+                    transport_route_reason=(
+                        "certificate_verification" if _is_certificate_verification_error(exc)
+                        else "worker_transport_exception"
+                    ),
+                    last_error=socket_state["error"],
+                    last_socket_error=socket_state["error"],
+                    **(
+                        {"tls_last_failure": "certificate_verification",
+                         **_certificate_verification_details(exc)}
+                        if _is_certificate_verification_error(exc) else {}
                     )
+                )
             finally:
                 self._ws = None
                 self._publish(websocket_connected=False)
