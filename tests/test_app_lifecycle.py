@@ -13,6 +13,7 @@ from app_runtime_guard import AppRuntimeGuard
 from paper_runner_gate import ensure_paper_runner_ready
 from paper_trader import PaperTradingEngine
 from trade_coordinator_session import TradeCoordinatorSession
+from market_data_worker import _safe_close_websocket
 from market_monitor_intent import (
     save_market_monitor_intent, load_market_monitor_intent,
     clear_market_monitor_intent,
@@ -51,6 +52,7 @@ LIFECYCLE_GLOBALS = {
     "save_market_monitor_intent": save_market_monitor_intent,
     "load_market_monitor_intent": load_market_monitor_intent,
     "clear_market_monitor_intent": clear_market_monitor_intent,
+    "_safe_close_websocket": _safe_close_websocket,
 }
 exec(
     compile(ast.Module(body=METHOD_NODES, type_ignores=[]), str(MAIN_SOURCE), "exec"),
