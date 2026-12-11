@@ -91,7 +91,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.115"  # Reject stale worker reuse; restore legacy candle cache in manual monitor
+APP_VERSION = "1.116"  # Reject stale worker reuse; restore legacy candle cache in manual monitor
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -4309,6 +4309,7 @@ class FuturesAnalyzerApp(App):
                 )
                 self._update_engine_health(
                     tls_trust_source=tls_diagnostics["trust_source"],
+                    tls_openssl_default_ca_count=tls_diagnostics["openssl_default_ca_count"],
                     tls_android_system_ca_count=tls_diagnostics["android_system_ca_count"],
                     tls_certificate_verification=tls_diagnostics["certificate_verification"],
                     tls_hostname_verification=tls_diagnostics["hostname_verification"],
