@@ -24,6 +24,14 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
         self.assertFalse(_is_certificate_verification_error(
             OSError("connection reset by peer")
         ))
+        from market_data_worker import _certificate_verification_details
+        details = _certificate_verification_details(SimpleNamespace(
+            verify_code=20, verify_message="unable to get local issuer certificate"
+        ))
+        self.assertEqual(details["tls_verify_code"], 20)
+        self.assertEqual(
+            details["tls_verify_message"], "unable to get local issuer certificate"
+        )
 
     # Handshake deadline uses an event watcher so open/timeout races are deterministic.
     def test_worker_is_explicitly_read_only_and_does_not_require_paper_engine(self):
