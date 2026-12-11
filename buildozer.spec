@@ -9,7 +9,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,ttf,txt,pem
 source.include_patterns = assets/*.ttf,assets/*.txt
 
-version = 1.114
+version = 1.115
 requirements = python3,kivy,requests,websocket-client==1.8.0,certifi,arabic-reshaper==3.0.0,python-bidi==0.4.2,future==1.0.0
 
 orientation = portrait
