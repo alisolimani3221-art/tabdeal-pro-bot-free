@@ -91,7 +91,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.115"  # Reject stale worker reuse; restore legacy candle cache in manual monitor
+APP_VERSION = "1.116"  # Reject stale worker reuse; restore legacy candle cache in manual monitor
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -3400,7 +3400,13 @@ class FuturesAnalyzerApp(App):
         connected_once = False
         retry_attempt = 0
         total_reconnects = 0
-        market_connection_state = {"opened_at": None, "bypass_proxy": False}
+        market_connection_state = {
+            "opened_at": None, "bypass_proxy": False,
+            # Start with certifi only: the v1.115 Linux read-only probe
+            # verified this chain, while Android+certifi failed on-device.
+            # If verification fails, retry with Android system roots added.
+            "use_android_system_roots": False,
+        }
         while not self.auto_stop_event.is_set():
             retry_attempt += 1
             self._update_engine_health(worker_phase="connecting",
@@ -3925,6 +3931,7 @@ class FuturesAnalyzerApp(App):
                 )
                 if cert_failure:
                     market_connection_state["bypass_proxy"] = True
+                    market_connection_state["use_android_system_roots"] = True
                     verify_code = getattr(error, "verify_code", None)
                     verify_message = getattr(error, "verify_message", "")
                     self._update_engine_health(
@@ -4305,7 +4312,10 @@ class FuturesAnalyzerApp(App):
             pending_ping_at = None
             try:
                 ssl_options, tls_diagnostics = tabdeal_websocket_ssl_options_with_diagnostics(
-                    certifi.where()
+                    certifi.where(),
+                    include_android_system_roots=bool(
+                        market_connection_state.get("use_android_system_roots", False)
+                    ),
                 )
                 self._update_engine_health(
                     tls_trust_source=tls_diagnostics["trust_source"],
@@ -4377,6 +4387,9 @@ class FuturesAnalyzerApp(App):
                 )
                 if cert_failure:
                     market_connection_state["bypass_proxy"] = True
+                    # Retry with the alternate strict trust store as well as
+                    # bypassing any inherited HTTPS proxy. Never disable TLS.
+                    market_connection_state["use_android_system_roots"] = True
                     self._update_engine_health(
                         transport_route="direct_no_proxy_retry",
                         tls_last_failure="certificate_verification",
