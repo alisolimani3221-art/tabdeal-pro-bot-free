@@ -249,6 +249,10 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertIn("UNEXPECTED_EOF_WHILE_READING", status["last_socket_error"])
             self.assertNotEqual(status["last_error"], "websocket_handshake_timeout")
             self.assertEqual(status["connection_attempts"], 1)
+            self.assertEqual(status["transport_route"], "direct_no_proxy_retry")
+            self.assertEqual(
+                status["transport_route_reason"], "websocket_transport_error"
+            )
 
     def test_successful_handshake_cancels_timeout_close(self):
         with tempfile.TemporaryDirectory() as directory:
