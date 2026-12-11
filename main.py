@@ -90,7 +90,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
-APP_VERSION = "1.110"  # Record exact OpenSSL certificate verification failure details
+APP_VERSION = "1.112"  # Cancel low-level WebSocket TLS handshakes on manual stop
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -148,7 +148,7 @@ from paper_trader import (PaperTradingEngine, diagnose_signal,
 from trade_stream_probe import (
     BROADCAST_URL, parse_trade_message, is_trade_timestamp_fresh,
 )
-from market_data_worker import ReadOnlyMarketDataWorker
+from market_data_worker import ReadOnlyMarketDataWorker, _safe_close_websocket
 from openai_assistant import analyze_with_openai
 from ai_diagnostics import (build_ai_diagnostic_context,
                              build_engine_health_report_lines,
@@ -2951,8 +2951,12 @@ class FuturesAnalyzerApp(App):
         self.auto_stop_event.set()
         ws = getattr(self, "auto_ws", None)
         if ws is not None:
+            # The paper engine uses websocket.WebSocket directly (not
+            # WebSocketApp). During TLS connect(), its raw socket may exist
+            # before connected=True, so close() alone can leave the handshake
+            # blocked. Shut down the transport first, then request WS teardown.
             try:
-                ws.close()
+                _safe_close_websocket(ws)
             except Exception:
                 pass
         worker = getattr(self, "auto_trader_thread", None)
