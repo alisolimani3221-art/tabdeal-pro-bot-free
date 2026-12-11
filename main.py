@@ -90,7 +90,7 @@ except Exception as _external_log_error:
 from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
-APP_VERSION = "1.108"  # Read-only WebSocket TLS exception retry and direct-route diagnostics
+APP_VERSION = "1.109"  # Expose effective Android CA store and exact TLS verification diagnostics
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2690,6 +2690,12 @@ class FuturesAnalyzerApp(App):
             "tls_android_system_ca_count": 0,
             "tls_certificate_verification": "required",
             "tls_hostname_verification": True,
+            "tls_ca_bundle_sha256": "",
+            "tls_ca_cert_count": 0,
+            "tls_ca_crl_count": 0,
+            "tls_openssl_version": "",
+            "tls_verify_code": None,
+            "tls_verify_message": "",
             "connected_at": None, "retry_attempt": 0, "reconnect_count": 0,
             "received_messages": 0, "valid_market_trades": 0,
             "control_messages": 0,
@@ -4159,6 +4165,10 @@ class FuturesAnalyzerApp(App):
                     tls_android_system_ca_count=tls_diagnostics["android_system_ca_count"],
                     tls_certificate_verification=tls_diagnostics["certificate_verification"],
                     tls_hostname_verification=tls_diagnostics["hostname_verification"],
+                    tls_ca_bundle_sha256=tls_diagnostics["ca_bundle_sha256"],
+                    tls_ca_cert_count=tls_diagnostics["ca_cert_count"],
+                    tls_ca_crl_count=tls_diagnostics["ca_crl_count"],
+                    tls_openssl_version=tls_diagnostics["openssl_version"],
                 )
                 connect_options = {
                     "timeout": 12.0,
