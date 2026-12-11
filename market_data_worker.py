@@ -45,25 +45,23 @@ def _certificate_verification_details(error):
 
 
 def _safe_close_websocket(ws):
-    """Close only a live transport; tolerate websocket-client teardown races."""
+    """Request WebSocketApp shutdown even while its handshake has no socket yet.
+
+    WebSocketApp.close() always clears keep_running; it also closes the transport
+    when one exists. Skipping close when app.sock is None leaves a connecting
+    run_forever thread alive and can overlap the next manually-started service.
+    """
     if ws is None:
         return False
     with _WS_CLOSE_LOCK:
         try:
-            app_socket = getattr(ws, "sock", _WS_MISSING)
-            if app_socket is None:
-                return False
-            if app_socket is not _WS_MISSING:
-                transport_socket = getattr(app_socket, "sock", _WS_MISSING)
-                if transport_socket is None:
-                    return False
             close = getattr(ws, "close", None)
             if not callable(close):
                 return False
             close()
             return True
         except (AttributeError, OSError, RuntimeError):
-            # The socket may finish teardown between the state check and close.
+            # The socket may finish teardown between close and callback delivery.
             return False
 
 
