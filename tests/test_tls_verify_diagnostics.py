@@ -22,9 +22,15 @@ class TLSVerifyDiagnosticsTests(unittest.TestCase):
         self.assertIn("on_error(app, stream_exc)", handler)
         self.assertIn("CERTIFICATE_VERIFY_FAILED", handler)
 
+    def test_engine_uses_certifi_first_then_android_roots_after_verification_failure(self):
+        source = Path("main.py").read_text(encoding="utf-8")
+        self.assertIn('"use_android_system_roots": False', source)
+        self.assertIn('market_connection_state["use_android_system_roots"] = True', source)
+        self.assertIn("include_android_system_roots=bool(", source)
+
     def test_version_is_incremented(self):
         source = Path("main.py").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "1.115"', source)
+        self.assertIn('APP_VERSION = "1.116"', source)
 
 if __name__ == "__main__":
     unittest.main()
