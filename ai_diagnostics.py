@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.115"
+APP_VERSION = "1.116"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -382,10 +382,6 @@ def _read_only_market_data_health(app):
             "tls_trust_source": "not_initialized",
             "tls_android_system_ca_count": 0,
             "tls_openssl_default_ca_count": 0,
-            "tls_certificate_verification": "required",
-            "tls_hostname_verification": True,
-            "tls_trust_source": "not_initialized",
-            "tls_android_system_ca_count": 0,
             "tls_certificate_verification": "required",
             "tls_hostname_verification": True,
             "received_messages": 0,
