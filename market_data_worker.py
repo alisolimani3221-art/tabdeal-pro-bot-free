@@ -6,6 +6,7 @@ coordinators, signals, intents, account credentials or order APIs.
 """
 import math
 import ssl
+import socket
 import threading
 import certifi
 import time
@@ -45,24 +46,39 @@ def _certificate_verification_details(error):
 
 
 def _safe_close_websocket(ws):
-    """Request WebSocketApp shutdown even while its handshake has no socket yet.
+    """Interrupt an in-flight transport, then request WebSocketApp teardown.
 
-    WebSocketApp.close() always clears keep_running; it also closes the transport
-    when one exists. Skipping close when app.sock is None leaves a connecting
-    run_forever thread alive and can overlap the next manually-started service.
+    During TLS negotiation websocket-client may have assigned its raw socket
+    while its WebSocket.connected flag is still false. WebSocket.close() then
+    returns without closing that raw socket. Shutting down the raw transport
+    first makes a pending TLS handshake unwind; WebSocketApp.close() also
+    clears keep_running so the event loop cannot continue after handoff.
     """
     if ws is None:
         return False
     with _WS_CLOSE_LOCK:
+        requested = False
+        app_socket = getattr(ws, "sock", None)
+        transport_socket = getattr(app_socket, "sock", None)
+        if transport_socket is not None:
+            try:
+                transport_socket.shutdown(socket.SHUT_RDWR)
+            except (AttributeError, OSError, RuntimeError):
+                pass
+            try:
+                transport_socket.close()
+                requested = True
+            except (AttributeError, OSError, RuntimeError):
+                pass
         try:
             close = getattr(ws, "close", None)
-            if not callable(close):
-                return False
-            close()
-            return True
+            if callable(close):
+                close()
+                requested = True
         except (AttributeError, OSError, RuntimeError):
-            # The socket may finish teardown between close and callback delivery.
-            return False
+            # Teardown may race with the socket thread; keep the stop request.
+            pass
+        return requested
 
 
 class ReadOnlyMarketDataWorker:
