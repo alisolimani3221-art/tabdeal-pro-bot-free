@@ -136,6 +136,10 @@ class AndroidWebSocketTLSTests(unittest.TestCase):
         self.assertEqual(diagnostics["tls_minimum_version"], "TLSv1.2")
         self.assertEqual(diagnostics["tls_maximum_version"], "TLSv1.2")
         self.assertEqual(diagnostics["android_system_ca_count"], 1)
+        self.assertGreater(diagnostics["ca_cert_count"], 0)
+        self.assertEqual(len(diagnostics["ca_bundle_sha256"]), 64)
+        self.assertTrue(diagnostics["openssl_version"].startswith("OpenSSL"))
+        self.assertEqual(diagnostics["ca_crl_count"], 0)
 
     def test_invalid_android_certificate_is_ignored_but_certifi_remains_required(self):
         with tempfile.NamedTemporaryFile() as bundle:
