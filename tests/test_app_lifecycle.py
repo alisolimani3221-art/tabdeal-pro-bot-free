@@ -447,6 +447,26 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(intent["mode"], "stopped")
         app.start_read_only_market_data.assert_not_called()
 
+    def test_emergency_paper_stop_also_stops_independent_read_only_worker(self):
+        path = os.path.join(self.temp.name, "market-monitor-intent.json")
+        save_market_monitor_intent(path, "BTC_USDT", mode="paper")
+        app = LifecycleHarness(self.temp.name)
+        app.current_symbol = "BTC_USDT"
+        app.coordinator_session = Mock()
+        app.coordinator_session.emergency_stop.return_value = None
+        app.read_only_shared_stream_mode = False
+        app.read_only_market_data_worker = Mock()
+        app.read_only_market_data_worker.stop.return_value = True
+        app.read_only_market_data_thread = Mock()
+        app.read_only_market_data_thread.is_alive.return_value = False
+
+        app.stop_auto_paper_trader()
+
+        app.read_only_market_data_worker.stop.assert_called_once_with(
+            reason="paper_engine_stopped"
+        )
+        self.assertEqual(load_market_monitor_intent(path)["mode"], "stopped")
+
     def test_on_start_keeps_ui_safe_and_schedules_connection_check_only(self):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
