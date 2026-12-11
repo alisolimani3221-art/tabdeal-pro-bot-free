@@ -59,7 +59,17 @@ def _safe_close_websocket(ws):
     with _WS_CLOSE_LOCK:
         requested = False
         app_socket = getattr(ws, "sock", None)
+        # WebSocketApp.sock is a websocket.WebSocket whose .sock is the raw
+        # transport. The paper engine also uses websocket.WebSocket directly,
+        # where .sock is already the raw transport. Handle both shapes so a
+        # manual stop can interrupt TLS connect() before connected becomes true.
         transport_socket = getattr(app_socket, "sock", None)
+        if (
+            transport_socket is None
+            and callable(getattr(app_socket, "shutdown", None))
+            and callable(getattr(app_socket, "close", None))
+        ):
+            transport_socket = app_socket
         if transport_socket is not None:
             try:
                 transport_socket.shutdown(socket.SHUT_RDWR)
