@@ -18,6 +18,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/v1.116-openssl-default-ca-trust-20261211
       - work/v1.53-integrated
       - release/v1.49
       - fix/v1.33-account-api-connection
