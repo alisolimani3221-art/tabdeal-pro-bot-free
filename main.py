@@ -4849,32 +4849,34 @@ class FuturesAnalyzerApp(App):
         Clock.schedule_once(run_check, max(0.1, float(delay)))
 
     def _resume_paper_monitor_if_requested(self):
-        """Restore the saved market symbol only; never start a worker implicitly."""
+        """Automatically restore read-only market collection, never paper entries."""
         self._monitor_resume_pending = False
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent = load_market_monitor_intent(intent_path)
-        if not intent:
+        if intent and intent.get("mode") == "stopped":
             self.update_auto_status(
-                "برنامه آماده است؛ پایش داده و موتور معامله فقط با فرمان دستی شروع می‌شوند."
+                "توقف صریح قبلی حفظ شد؛ پایش و موتور تا فرمان دستی شما خاموش می‌مانند."
             )
             return False
-        mode = intent.get("mode")
-        if mode == "stopped":
-            self.update_auto_status(
-                "توقف قبلی حفظ شد؛ برای شروع پایش یا موتور باید دکمه مربوط را دستی بزنید."
-            )
-            return False
-        saved_symbol = str(intent.get("symbol", "")).upper()
+        saved_symbol = (
+            str(intent.get("symbol", "")).upper()
+            if intent else str(getattr(self, "current_symbol", "BTC_USDT")).upper()
+        )
         if not re.fullmatch(r"[A-Z0-9]+_USDT", saved_symbol):
             self.update_auto_status(
-                "نماد ذخیره‌شده معتبر نیست؛ هیچ کارگر بازاری به‌صورت خودکار شروع نشد."
+                "نماد ذخیره‌شده معتبر نیست؛ پایش خودکار برای حفظ ایمنی شروع نشد."
             )
             return False
         self.current_symbol = saved_symbol
-        self.update_auto_status(
-            "نماد ذخیره‌شده {} بازیابی شد؛ اتصال بررسی می‌شود. "
-            "پایش داده و موتور معامله همچنان خاموش‌اند تا دستی شروع شوند.".format(saved_symbol)
-        )
+        paper_thread = getattr(self, "auto_trader_thread", None)
+        if paper_thread is not None and paper_thread.is_alive():
+            self.update_auto_status(
+                "جریان موتور موجود حفظ شد؛ پایش از همان اتصال ادامه می‌یابد."
+            )
+            return True
+        # Data collection is safe to restore automatically. It cannot enable
+        # paper entries; the paper engine remains an explicit manual action.
+        self.start_read_only_market_data()
         return True
 
     def _schedule_startup_connection_check(self, delay=1.5):
