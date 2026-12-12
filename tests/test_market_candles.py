@@ -83,7 +83,7 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertFalse(builder.is_ready)
         self.assertEqual(len(builder.closed), 0)
 
-    def test_short_reconnect_retains_history_but_requires_fresh_contiguous_window(self):
+    def test_adjacent_reconnect_reuses_closed_history_until_partial_rollover(self):
         builder = TradeCandleBuilder("BTC_USDT")
         for minute in range(100, 125):
             builder.add_trade(self.trade(minute))
@@ -95,10 +95,13 @@ class TradeCandleBuilderTests(unittest.TestCase):
         resumed = builder.add_trade(self.trade(forming_minute, second=20))
         self.assertTrue(resumed["accepted"])
         self.assertFalse(resumed["gap_detected"])
-        self.assertFalse(builder.is_ready)
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(
+            analyze_klines(builder.candles_for_analysis())["closed_candles"], 23
+        )
 
-        # The interrupted minute is discarded, but verified older closed bars
-        # remain. The engine stays gated until a fully observed minute closes.
+        # The interrupted minute is discarded at rollover. Only then does the
+        # fresh contiguous warm-up begin with the next fully observed minute.
         builder.add_trade(self.trade(forming_minute + 1))
         self.assertEqual(len(builder.closed), original_closed)
         self.assertFalse(builder.is_ready)
@@ -214,15 +217,18 @@ class TradeCandleBuilderTests(unittest.TestCase):
         )
 
         # An adjacent live bucket keeps the validated closed history available
-        # while it forms; the forming candle itself is not included in analysis.
+        # while it forms; analyze_klines excludes the forming candle.
         resumed = builder.add_trade(self.trade(126, second=20))
         self.assertTrue(resumed["accepted"])
         self.assertFalse(resumed["gap_detected"])
         self.assertEqual(len(builder.closed), 25)
-        self.assertFalse(builder.is_ready)
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(
+            analyze_klines(builder.candles_for_analysis())["closed_candles"], 25
+        )
 
-        # The reconnect bucket is partial and is dropped, but the old closed
-        # history is retained. Analysis resumes after the next full minute closes.
+        # The reconnect bucket is partial and is dropped at rollover. The next
+        # fully observed bucket starts a new contiguous segment after that omission.
         rollover = builder.add_trade(self.trade(127, second=2))
         self.assertFalse(rollover["gap_detected"])
         self.assertEqual(len(builder.closed), 25)
@@ -292,7 +298,7 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertTrue(fresh["accepted"])
         self.assertFalse(fresh["gap_detected"])
         self.assertGreater(builder.last_timestamp_ms, last_timestamp)
-        self.assertFalse(builder.is_ready)
+        self.assertTrue(builder.is_ready)
 
     def test_reconnect_rejects_equal_timestamp_replay_without_sequence_id(self):
         builder = TradeCandleBuilder("BTC_USDT")
@@ -329,7 +335,10 @@ class TradeCandleBuilderTests(unittest.TestCase):
         result = builder.add_trade(self.trade(124, second=20))
         self.assertTrue(result["accepted"])
         self.assertFalse(result["gap_detected"])
-        self.assertFalse(builder.is_ready)
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(
+            analyze_klines(builder.candles_for_analysis())["closed_candles"], 23
+        )
 
         # Discard the partial reconnect bucket, then wait for one fully observed
         # post-reconnect candle before analysis becomes ready.
@@ -404,19 +413,19 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertIsNone(builder.current)
         self.assertFalse(builder.is_ready)
 
-    def test_restored_cache_continues_when_first_live_minute_is_adjacent(self):
+    def test_restored_cache_is_usable_while_adjacent_forming_bucket_is_excluded(self):
         builder = TradeCandleBuilder("BTC_USDT")
         rows = [[minute * 60_000, 100, 102, 99, 101, 4]
                 for minute in range(100, 123)]
         self.assertEqual(builder.restore_closed_candles(rows), 23)
         self.assertFalse(builder.is_ready)
 
-        # Cached rows remain archived, but the first live bucket is partial.
-        # Once it is dropped, require 23 fully observed contiguous live candles.
+        # The first live bucket is partial, but it is adjacent to the restored
+        # closed history and is excluded from analysis as the final row.
         result = builder.add_trade(self.trade(123, second=2))
         self.assertTrue(result["accepted"])
         self.assertFalse(result["gap_detected"])
-        self.assertFalse(builder.is_ready)
+        self.assertTrue(builder.is_ready)
         self.assertEqual(len(builder.closed), 23)
         technical = analyze_klines(builder.candles_for_analysis())
         self.assertEqual(technical["closed_candles"], 23)
@@ -436,6 +445,30 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(len(analysis_rows), 24)
         self.assertEqual(analysis_rows[0][0], 124 * 60_000)
         self.assertEqual(builder.status()["history_clear_count"], 0)
+
+    def test_restored_23_closed_candles_are_ready_on_adjacent_live_resume(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        rows = []
+        for minute in range(100, 123):
+            rows.append([minute * 60_000, 100.0, 101.0, 99.0, 100.5, 10.0])
+        self.assertEqual(builder.restore_closed_candles(rows), 23)
+
+        # The first live bucket is forming and may be partial, but the analyzer
+        # excludes its final row. The 23 archived closed bars remain contiguous.
+        resumed = builder.add_trade(self.trade(123, second=5, price=101.0))
+        self.assertTrue(resumed["accepted"])
+        self.assertFalse(resumed["gap_detected"])
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.status()["usable_closed_candles"], 23)
+        analysis = analyze_klines(builder.candles_for_analysis())
+        self.assertEqual(analysis["closed_candles"], 23)
+
+        # Never promote the partially observed resume bucket to a closed bar.
+        # At its rollover, the next full candle starts a new contiguous warm-up.
+        builder.add_trade(self.trade(124, second=5, price=101.5))
+        self.assertFalse(builder.is_ready)
+        self.assertTrue(builder.status()["fresh_contiguous_required"])
+        self.assertEqual(builder.status()["usable_closed_candles"], 0)
 
     def test_restores_a_single_closed_candle_and_discards_first_partial_bucket(self):
         builder = TradeCandleBuilder("BTC_USDT")

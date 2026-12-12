@@ -92,7 +92,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.120"  # Paper engine consumes the read-only worker WebSocket
+APP_VERSION = "1.122"  # Preserve candle continuity when the paper engine attaches to the shared stream
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2854,9 +2854,11 @@ class FuturesAnalyzerApp(App):
         try:
             previous_builder = getattr(self, "auto_candle_builder", None)
             if previous_builder is not None and previous_builder.symbol == symbol:
-                # Reuse in-memory candles only if the next trade confirms the same minute.
+                # The read-only worker owns this exact builder and WebSocket.
+                # Starting the paper consumer is not a socket reconnect: resetting
+                # here falsely discards continuity every time the engine attaches.
+                # Real reconnects are handled only by the worker's on_open callback.
                 builder = previous_builder
-                builder.reset_after_reconnect()
             else:
                 builder = TradeCandleBuilder(symbol, max_candles=2000)
             candle_cache_dir = os.path.join(self.user_data_dir, "candle-cache")
@@ -3511,7 +3513,7 @@ class FuturesAnalyzerApp(App):
                         )
                     else:
                         reconnect_force_close_symbol = None
-                    coordinator.reset_after_reconnect()
+                    coordinator.reset_after_reconnect(builder_owned_symbols={symbol})
                     last_processed_bucket = None
                 connected_once = True
                 self._update_engine_health(

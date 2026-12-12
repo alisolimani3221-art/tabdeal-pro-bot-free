@@ -29,8 +29,8 @@ class TLSVerifyDiagnosticsTests(unittest.TestCase):
     def test_app_and_diagnostic_versions_are_aligned(self):
         source = Path("main.py").read_text(encoding="utf-8")
         diagnostics = Path("ai_diagnostics.py").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "1.120"', source)
-        self.assertIn('APP_VERSION = "1.120"', diagnostics)
+        self.assertIn('APP_VERSION = "1.122"', source)
+        self.assertIn('APP_VERSION = "1.122"', diagnostics)
 
 
 if __name__ == "__main__":

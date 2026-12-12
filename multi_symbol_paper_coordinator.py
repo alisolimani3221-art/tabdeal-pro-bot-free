@@ -290,11 +290,25 @@ class MultiSymbolPaperCoordinator:
                 state["pending_tick"] = None
         return {market: result}
 
-    def reset_after_reconnect(self):
-        """Reset each builder independently and invalidate all prior fresh snapshots."""
+    def reset_after_reconnect(self, builder_owned_symbols=()):
+        """Reset coordinator-owned builders and invalidate every prior snapshot.
+
+        A shared market worker may already reset its own selected-symbol builder
+        in its socket on_open callback. Exclude those symbols here to avoid
+        applying reset_after_reconnect twice to the same candle stream.
+        """
+        if isinstance(builder_owned_symbols, str):
+            raise ValueError("builder_owned_symbols must be an iterable of symbols")
+        try:
+            owned = set(builder_owned_symbols)
+        except TypeError:
+            raise ValueError("builder_owned_symbols must be an iterable of symbols")
+        if not owned.issubset(set(self.symbols)):
+            raise ValueError("builder-owned symbol is not subscribed")
         with self.lock:
-            for state in self.states.values():
-                state["builder"].reset_after_reconnect()
+            for symbol, state in self.states.items():
+                if symbol not in owned:
+                    state["builder"].reset_after_reconnect()
                 state["last_trade_monotonic"] = None
                 state["last_price"] = None
                 state["latest_technical"] = None
