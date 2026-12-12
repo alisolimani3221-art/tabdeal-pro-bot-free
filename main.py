@@ -4363,8 +4363,8 @@ class FuturesAnalyzerApp(App):
                     shared_event_queue.put_nowait((event, ws, message))
                 except queue.Full:
                     # Never silently drop ticks that may protect an open position.
+                    # The consumer performs the safety close before setting stop.
                     shared_queue_overflow.set()
-                    self.auto_stop_event.set()
 
             shared_market_worker.add_event_listener(forward_shared_event)
             scan_thread = threading.Thread(
@@ -4412,6 +4412,19 @@ class FuturesAnalyzerApp(App):
                         event, event_ws, event_message = shared_event_queue.get(timeout=1.0)
                     except queue.Empty:
                         worker_status = shared_market_worker.status()
+                        tls_updates = {
+                            "tls_trust_source": worker_status.get("tls_trust_source"),
+                            "tls_android_system_ca_count": worker_status.get("tls_android_system_ca_count"),
+                            "tls_certificate_verification": worker_status.get("tls_certificate_verification"),
+                            "tls_hostname_verification": worker_status.get("tls_hostname_verification"),
+                            "transport_route": worker_status.get("transport_route"),
+                            "websocket_connected": bool(worker_status.get("websocket_connected")),
+                        }
+                        if worker_status.get("last_error"):
+                            tls_updates["last_stream_error"] = str(
+                                worker_status.get("last_error")
+                            )[:180]
+                        self._update_engine_health(**tls_updates)
                         if (
                             not shared_market_thread.is_alive()
                             or shared_market_worker.stop_event.is_set()
@@ -4419,6 +4432,23 @@ class FuturesAnalyzerApp(App):
                                 "stopped", "unavailable", "stop_timeout"
                             )
                         ):
+                            try:
+                                if isinstance(engine.position, dict):
+                                    engine.emergency_close(
+                                        "shared market WebSocket worker exited; position data unavailable"
+                                    )
+                                else:
+                                    engine.halt_for_data_gap(symbol, None)
+                                self._persist_paper_engine_state(engine)
+                            except Exception:
+                                try:
+                                    engine.emergency_close(
+                                        "shared market WebSocket worker exited; safety fallback"
+                                    )
+                                    self._persist_paper_engine_state(engine)
+                                except Exception:
+                                    pass
+                            self.auto_stop_event.set()
                             self._update_engine_health(
                                 worker_phase="shared_stream_unavailable",
                                 websocket_connected=False,
