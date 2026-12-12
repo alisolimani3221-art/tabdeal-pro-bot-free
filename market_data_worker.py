@@ -313,6 +313,10 @@ class ReadOnlyMarketDataWorker:
         # only restored cache exists and no live trade has arrived yet.
         return self._publish_builder_diagnostics()
 
+    def close(self):
+        """Compatibility close hook for the shared paper-engine consumer."""
+        return self.stop(reason="paper_engine_requested_close")
+
     def stop(self, reason="manual_stop"):
         """Request shutdown even if the final durable candle flush fails."""
         flush_error = None
