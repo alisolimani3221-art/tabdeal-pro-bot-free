@@ -158,6 +158,8 @@ class ReadOnlyMarketDataWorker:
             "last_ping_received_at_ms": None,
             "last_pong_received_at_ms": None,
             "valid_market_trades": 0,
+            "valid_broadcast_trades": 0,
+            "last_valid_broadcast_trade_at_ms": None,
             "last_valid_trade_at_ms": None,
             "last_trade_silence_seconds": None,
             "trade_silence_timeout_seconds": self.trade_watchdog.silence_timeout,
@@ -336,7 +338,7 @@ class ReadOnlyMarketDataWorker:
         return True
 
     def process_message(self, message, now_ms=None):
-        """Validate one broadcast frame; accept only this symbol's fresh trades."""
+        """Validate broadcast liveness for every subscribed market; build only the primary symbol."""
         received_at_ms = int(time.time() * 1000)
         self._publish(
             received_messages=self.status()["received_messages"] + 1,
@@ -345,10 +347,26 @@ class ReadOnlyMarketDataWorker:
         parsed = parse_trade_message(message)
         if not parsed.get("ok"):
             return {"accepted": False, "reason": parsed.get("reason", "invalid_message")}
-        if parsed.get("symbol") != self.symbol:
+        with self._lock:
+            subscribed_symbols = tuple(self._subscription_symbols)
+        event_symbol = parsed.get("symbol")
+        if event_symbol not in subscribed_symbols:
             return {"accepted": False, "reason": "symbol_mismatch"}
         if not is_trade_timestamp_fresh(parsed.get("timestamp_ms"), now_ms=now_ms):
             return {"accepted": False, "reason": "stale_trade"}
+
+        # Any fresh subscribed market trade proves the shared broadcast is alive.
+        # This matters when the selected market is quiet but a managed secondary
+        # position is still receiving protective ticks.
+        self.trade_watchdog.mark_valid_trade()
+        with self._lock:
+            self._publish(
+                valid_broadcast_trades=self._health.get("valid_broadcast_trades", 0) + 1,
+                last_valid_broadcast_trade_at_ms=received_at_ms,
+            )
+        if event_symbol != self.symbol:
+            return {"accepted": False, "reason": "symbol_mismatch"}
+
         with self._lock:
             previous_latest_closed = (
                 self.builder.closed[-1][0] if self.builder.closed else None
@@ -356,8 +374,6 @@ class ReadOnlyMarketDataWorker:
             result = self.builder.add_trade(parsed)
             if not result.get("accepted"):
                 return result
-            # Only a parsed, fresh, symbol-matched trade refreshes the watchdog.
-            self.trade_watchdog.mark_valid_trade()
             self._publish(
                 valid_market_trades=self._health["valid_market_trades"] + 1,
                 last_trade_timestamp_ms=parsed["timestamp_ms"],
