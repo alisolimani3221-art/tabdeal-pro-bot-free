@@ -271,28 +271,34 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("self.auto_multi_symbol_coordinator = None", start_method)
 
 
-    def test_saved_monitor_intent_restores_symbol_without_starting_workers(self):
-        app = LifecycleHarness(self.temp.name)
-        app.current_symbol = "BTC_USDT"
-        app.start_auto_paper_trader = Mock()
-        app.start_read_only_market_data = Mock()
-        app._start_order_book_polling_if_verified = Mock()
-        app._schedule_automatic_market_check = Mock()
-        path = os.path.join(self.temp.name, "market-monitor-intent.json")
 
-        for mode, symbol in (("paper", "ETH_USDT"), ("paper_monitor", "SOL_USDT"), ("read_only", "BTC_USDT")):
-            with self.subTest(mode=mode):
-                save_market_monitor_intent(path, symbol, mode=mode)
-                self.assertTrue(app._resume_paper_monitor_if_requested())
-                self.assertEqual(app.current_symbol, symbol)
-                app.start_auto_paper_trader.assert_not_called()
-                app.start_read_only_market_data.assert_called_once_with()
-                app.start_read_only_market_data.reset_mock()
-                clear_market_monitor_intent(path)
-
-        app._schedule_automatic_market_check.assert_not_called()
-        self.assertIsNone(load_market_monitor_intent(path))
-
+    def test_saved_monitor_intent_restores_symbol_and_selected_mode(self):
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            for mode, symbol in (("paper", "ETH_USDT"), ("paper_monitor", "SOL_USDT"), ("read_only", "BTC_USDT")):
+                with self.subTest(mode=mode):
+                    app = LifecycleHarness(self.temp.name)
+                    app.current_symbol = "BTC_USDT"
+                    app.start_auto_paper_trader = Mock()
+                    app.start_read_only_market_data = Mock()
+                    path = os.path.join(self.temp.name, "market-monitor-intent.json")
+                    save_market_monitor_intent(path, symbol, mode=mode)
+                    self.assertTrue(app._resume_paper_monitor_if_requested())
+                    self.assertEqual(app.current_symbol, symbol)
+                    if mode == "paper":
+                        app.start_read_only_market_data.assert_called_once_with()
+                        callback, delay = clock.schedule_once.call_args.args
+                        self.assertEqual(delay, 0.5)
+                        callback(0)
+                        app.start_auto_paper_trader.assert_called_once_with(entries_paused=False)
+                    elif mode == "paper_monitor":
+                        app.start_auto_paper_trader.assert_called_once_with(entries_paused=True)
+                        app.start_read_only_market_data.assert_not_called()
+                    else:
+                        app.start_read_only_market_data.assert_called_once_with()
+                        app.start_auto_paper_trader.assert_not_called()
+                    clock.reset_mock()
+                    clear_market_monitor_intent(path)
     def test_manual_start_unpauses_entries_and_persists_paper_mode(self):
         app = LifecycleHarness(self.temp.name)
         app.current_symbol = "BTC_USDT"
@@ -324,14 +330,20 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
 
-    def test_clean_install_starts_read_only_monitor_but_never_paper_engine(self):
-        app = LifecycleHarness(self.temp.name)
-        app.start_auto_paper_trader = Mock()
-        app.start_read_only_market_data = Mock()
-        self.assertTrue(app._resume_paper_monitor_if_requested())
-        app.start_auto_paper_trader.assert_not_called()
-        app.start_read_only_market_data.assert_called_once_with()
 
+    def test_clean_install_defaults_to_automatic_paper_mode(self):
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            app = LifecycleHarness(self.temp.name)
+            app.start_auto_paper_trader = Mock()
+            app.start_read_only_market_data = Mock()
+            self.assertTrue(app._resume_paper_monitor_if_requested())
+            app.start_read_only_market_data.assert_called_once_with()
+            app.start_auto_paper_trader.assert_not_called()
+            callback, delay = clock.schedule_once.call_args.args
+            self.assertEqual(delay, 0.5)
+            callback(0)
+            app.start_auto_paper_trader.assert_called_once_with(entries_paused=False)
     def test_explicit_stop_is_not_overridden_on_next_start(self):
         save_market_monitor_intent(
             os.path.join(self.temp.name, "market-monitor-intent.json"),
@@ -344,18 +356,24 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
 
-    def test_upgrade_without_saved_intent_starts_only_read_only_monitor(self):
+
+    def test_upgrade_without_saved_intent_defaults_to_paper_with_saved_state(self):
         Path(os.path.join(self.temp.name, "paper-engine-state.json")).write_text(
             "{}", encoding="utf-8"
         )
-        app = LifecycleHarness(self.temp.name)
-        app.start_auto_paper_trader = Mock()
-        app.start_read_only_market_data = Mock()
-        self.assertTrue(app._resume_paper_monitor_if_requested())
-        app.start_auto_paper_trader.assert_not_called()
-        app.start_read_only_market_data.assert_called_once_with()
+        clock = Mock()
+        with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
+            app = LifecycleHarness(self.temp.name)
+            app.start_auto_paper_trader = Mock()
+            app.start_read_only_market_data = Mock()
+            self.assertTrue(app._resume_paper_monitor_if_requested())
+            app.start_read_only_market_data.assert_called_once_with()
+            callback, delay = clock.schedule_once.call_args.args
+            self.assertEqual(delay, 0.5)
+            callback(0)
+            app.start_auto_paper_trader.assert_called_once_with(entries_paused=False)
 
-    def test_on_start_schedules_connection_check_and_read_only_monitor(self):
+    def test_on_start_schedules_paper_resume_and_connection_check(self):
         save_market_monitor_intent(
             os.path.join(self.temp.name, "market-monitor-intent.json"),
             "BTC_USDT", mode="paper",
@@ -367,28 +385,31 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app.start_read_only_market_data = Mock()
             app.on_start()
         self.assertEqual(app.current_symbol, "BTC_USDT")
-        self.assertEqual(clock.schedule_once.call_count, 1)
-        callback, delay = clock.schedule_once.call_args.args
-        self.assertEqual(delay, 1.5)
-        app.start_auto_paper_trader.assert_not_called()
+        self.assertEqual(clock.schedule_once.call_count, 2)
+        callbacks = [call.args for call in clock.schedule_once.call_args_list]
+        self.assertEqual([item[1] for item in callbacks], [0.5, 1.5])
         app.start_read_only_market_data.assert_called_once_with()
+        app.start_auto_paper_trader.assert_not_called()
+        callbacks[0][0](0)
+        app.start_auto_paper_trader.assert_called_once_with(entries_paused=False)
         app.check_button = object()
         app.show_status = Mock()
-        callback(0)
+        callbacks[1][0](0)
         app.show_status.assert_called_once_with(app.check_button)
-        app.start_auto_paper_trader.assert_not_called()
-        app.start_read_only_market_data.assert_called_once_with()
         app.on_stop()
 
-    def test_stopped_intent_is_not_restarted_on_resume(self):
+    def test_stopped_intent_is_not_restarted_on_resume_but_connection_check_remains_read_only(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT", mode="stopped")
         app = LifecycleHarness(self.temp.name)
         app._start_order_book_polling_if_verified = Mock()
         app._schedule_startup_connection_check = Mock()
+        app.start_auto_paper_trader = Mock()
+        app.start_read_only_market_data = Mock()
         self.assertTrue(app.on_resume())
-        app._schedule_startup_connection_check.assert_not_called()
-
+        app._schedule_startup_connection_check.assert_called_once_with(0.5)
+        app.start_auto_paper_trader.assert_not_called()
+        app.start_read_only_market_data.assert_not_called()
     def test_manual_read_only_stop_persists_stopped_mode(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
@@ -397,32 +418,40 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.stop_read_only_market_data()
         self.assertEqual(load_market_monitor_intent(path)["mode"], "stopped")
 
+
     def test_on_resume_restores_read_only_and_checks_connection_without_paper(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
-        save_market_monitor_intent(path, "BTC_USDT", mode="paper")
+        save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app = LifecycleHarness(self.temp.name)
             app._start_order_book_polling_if_verified = Mock()
             app._schedule_startup_connection_check = Mock()
+            app.start_auto_paper_trader = Mock()
+            app.start_read_only_market_data = Mock()
             self.assertTrue(app.on_resume())
         app._start_order_book_polling_if_verified.assert_called_once_with()
         app.start_read_only_market_data.assert_called_once_with()
+        app.start_auto_paper_trader.assert_not_called()
         app._schedule_startup_connection_check.assert_called_once_with(0.5)
 
-    def test_on_resume_does_not_duplicate_a_live_monitor(self):
+    def test_on_resume_reuses_live_paper_consumer_without_duplicate_worker(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT", mode="paper")
         live_thread = Mock()
         live_thread.is_alive.return_value = True
         app = LifecycleHarness(self.temp.name)
         app.auto_trader_thread = live_thread
+        app.start_auto_paper_trader = Mock()
+        app.start_read_only_market_data = Mock()
         app._start_order_book_polling_if_verified = Mock()
         app._schedule_startup_connection_check = Mock()
         app.on_resume()
-        app._schedule_startup_connection_check.assert_not_called()
+        app.start_auto_paper_trader.assert_called_once_with(entries_paused=False)
+        app.start_read_only_market_data.assert_not_called()
+        app._schedule_startup_connection_check.assert_called_once_with(0.5)
 
-    def test_on_resume_does_not_start_read_only_worker_when_only_paper_thread_is_alive(self):
+    def test_on_resume_pauses_live_paper_consumer_for_saved_read_only_mode(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
         paper_thread = Mock()
@@ -432,12 +461,14 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.read_only_market_data_thread = None
         app.read_only_shared_stream_mode = False
         app.auto_engine = None
+        app.start_auto_paper_trader = Mock()
+        app.start_read_only_market_data = Mock()
         app._start_order_book_polling_if_verified = Mock()
         app._schedule_startup_connection_check = Mock()
         app.on_resume()
+        app.start_auto_paper_trader.assert_called_once_with(entries_paused=True)
         app.start_read_only_market_data.assert_not_called()
-        app._schedule_startup_connection_check.assert_not_called()
-
+        app._schedule_startup_connection_check.assert_called_once_with(0.5)
     def test_emergency_paper_stop_persists_stopped_mode_without_rearming_monitor_or_engine(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT", mode="paper")
@@ -471,7 +502,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(load_market_monitor_intent(path)["mode"], "stopped")
 
-    def test_on_start_keeps_ui_safe_and_starts_read_only_collection_only(self):
+
+    def test_on_start_keeps_ui_safe_and_schedules_automatic_paper_start(self):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app = LifecycleHarness(self.temp.name)
@@ -479,12 +511,15 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app.start_read_only_market_data = Mock()
             app.on_start()
 
-        self.assertEqual(clock.schedule_once.call_count, 1)
+        self.assertEqual(clock.schedule_once.call_count, 2)
         self.assertFalse(app._safe_start_mode)
-        app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_called_once_with()
+        app.start_auto_paper_trader.assert_not_called()
+        callback, delay = clock.schedule_once.call_args_list[0].args
+        self.assertEqual(delay, 0.5)
+        callback(0)
+        app.start_auto_paper_trader.assert_called_once_with(entries_paused=False)
         app.on_stop()
-
     def test_confirmed_rearm_schedules_paper_runner_automatically(self):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
@@ -729,14 +764,20 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("position market stale; protective gap close failed", source)
         self.assertIn("شبیه‌ساز متوقف شد", source)
 
-    def test_market_silence_is_not_misclassified_as_transport_failure(self):
-        source = MAIN_SOURCE.read_text(encoding="utf-8")
-        self.assertNotIn("monitor_stream_silence", source)
-        self.assertNotIn("TradeStreamWatchdog", source)
-        self.assertIn("ping_interval_seconds = 20.0", source)
-        self.assertIn("pong_timeout_seconds = 10.0", source)
-        self.assertIn("WebSocket pong timeout", source)
 
+    def test_market_silence_watchdog_belongs_to_shared_socket_owner(self):
+        main_source = MAIN_SOURCE.read_text(encoding="utf-8")
+        worker_source = Path("market_data_worker.py").read_text(encoding="utf-8")
+        self.assertNotIn("monitor_stream_silence", main_source)
+        self.assertNotIn("TradeStreamWatchdog", main_source)
+        self.assertIn("TradeStreamWatchdog", worker_source)
+        self.assertIn("trade_silence_timeout=45.0", worker_source)
+        self.assertIn("self.trade_watchdog.connected()", worker_source)
+        self.assertIn("self.trade_watchdog.mark_valid_trade()", worker_source)
+        self.assertIn("self.trade_watchdog.is_stale()", worker_source)
+        self.assertIn('"websocket_trade_silence_timeout"', worker_source)
+        self.assertIn('"ping_interval": 20', worker_source)
+        self.assertIn('"ping_timeout": 10', worker_source)
     def test_websocket_close_callback_records_close_reason_for_diagnostics(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("            def on_close(ws, close_status_code, close_message):")
@@ -821,6 +862,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.update_auto_status.assert_called_once()
         self.assertIn("در حال خروج", app.update_auto_status.call_args.args[0])
 
+
     def test_independent_read_only_worker_is_recognized_on_resume(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT", mode="read_only")
@@ -828,13 +870,14 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         live_data_thread = Mock()
         live_data_thread.is_alive.return_value = True
         app.read_only_market_data_thread = live_data_thread
+        app.start_read_only_market_data = Mock()
         app._start_order_book_polling_if_verified = Mock()
         app._schedule_startup_connection_check = Mock()
 
         app.on_resume()
 
-        app._schedule_startup_connection_check.assert_not_called()
-
+        app.start_read_only_market_data.assert_not_called()
+        app._schedule_startup_connection_check.assert_called_once_with(0.5)
     def test_read_only_start_uses_distinct_intent_and_imports_legacy_cache(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("    def start_read_only_market_data(self):")
@@ -1039,16 +1082,18 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertFalse(app.runtime_guard.held)
 
 
-    def test_paper_engine_handoff_waits_for_verified_socket_before_stopping_monitor(self):
-        source = Path("main.py").read_text(encoding="utf-8")
-        worker_start = source.index("def _paper_stream_worker_guarded")
-        socket_open = source.index("on_open(app)", worker_start)
-        handoff = source.index("self.stop_read_only_market_data(", socket_open)
-        receive_loop = source.index("while not self.auto_stop_event.is_set()", socket_open)
-        self.assertGreater(handoff, socket_open)
-        self.assertLess(handoff, receive_loop)
-        self.assertIn("handed_off_to_paper_engine_after_connect", source[handoff:handoff + 500])
-        self.assertIn('mode="paper_monitor" if entries_paused else "paper"', source[handoff:handoff + 900])
 
+    def test_paper_engine_consumes_shared_read_only_socket_without_handoff(self):
+        source = Path("main.py").read_text(encoding="utf-8")
+        worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
+        worker_end = source.index("\n    def _stop_auto_worker", worker_start)
+        worker = source[worker_start:worker_end]
+        self.assertIn("shared_market_worker.set_subscription_symbols", worker)
+        self.assertIn("shared_market_worker.add_event_listener", worker)
+        self.assertIn("shared_market_worker.remove_event_listener", worker)
+        self.assertIn("shared_event_queue", worker)
+        self.assertIn("shared_market_worker.stop", worker)
+        self.assertNotIn("app.connect(", worker)
+        self.assertNotIn("websocket.WebSocket(", worker)
 if __name__ == "__main__":
     unittest.main()
