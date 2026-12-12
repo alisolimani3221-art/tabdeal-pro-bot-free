@@ -11,9 +11,9 @@ from collections import deque
 
 MIN_MONITOR_CANDLES = 5
 MIN_ANALYSIS_CANDLES = 23
-# A brief reconnect gap may retain older closed bars for diagnostics, but
-# analysis waits for 23 fully observed contiguous post-reconnect candles.
-# Larger gaps still force a complete warm-up.
+# If no complete minute was missed, verified closed bars can remain the indicator
+# window while the forming reconnect bucket is excluded. Any confirmed missing
+# minute requires 23 fully observed contiguous post-gap candles.
 MAX_RETAINED_RECONNECT_MISSING_MINUTES = 2
 
 
