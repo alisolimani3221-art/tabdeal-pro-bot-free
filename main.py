@@ -3369,10 +3369,6 @@ class FuturesAnalyzerApp(App):
             active_subscriptions = shared_market_worker.set_subscription_symbols(
                 subscription_symbols
             )
-            # Both consumers may build their own in-memory diagnostics from
-            # the same raw frame, but only the engine writes the shared durable
-            # candle archive/cache. This avoids competing persistence writers.
-            shared_market_worker.set_external_candle_consumer(True)
             self.read_only_shared_stream_mode = True
             self._update_engine_health(
                 subscribed_symbols=list(active_subscriptions),
@@ -4370,6 +4366,11 @@ class FuturesAnalyzerApp(App):
             # The worker owns TLS, reconnects, ping/pong and the only physical socket.
             app = shared_market_worker
             self.auto_ws = app
+            # Both consumers may build their own in-memory diagnostics from
+            # the same raw frame, but only the engine writes the shared durable
+            # candle archive/cache. Defer ownership until every engine setup
+            # step has succeeded, so failed startup leaves monitor persistence intact.
+            shared_market_worker.set_external_candle_consumer(True)
             shared_stream_active = True
             shared_event_queue = queue.Queue(maxsize=8192)
             shared_queue_overflow = threading.Event()
