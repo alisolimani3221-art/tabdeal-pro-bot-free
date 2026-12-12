@@ -1086,7 +1086,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_paper_engine_consumes_shared_read_only_socket_without_handoff(self):
         source = Path("main.py").read_text(encoding="utf-8")
         worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
-        worker_end = source.index("\n    def _stop_auto_worker", worker_start)
+        worker_end = source.index("\n    def ", worker_start + 10)
         worker = source[worker_start:worker_end]
         self.assertIn("shared_market_worker.set_subscription_symbols", worker)
         self.assertIn("shared_market_worker.add_event_listener", worker)
