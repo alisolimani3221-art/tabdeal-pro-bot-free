@@ -46,7 +46,7 @@ class AutomaticPaperStartupPolicyTests(unittest.TestCase):
         self.assertIn('mode == "paper"', text)
         self.assertIn('mode == "read_only"', text)
         self.assertIn('mode == "paper_monitor"', text)
-        self.assertIn('mode == "stopped"', text)
+        self.assertIn('intent.get("mode") == "stopped"', text)
 
     def test_paper_engine_starts_as_paper_only_and_respects_explicit_stop(self):
         calls = self.calls("_resume_paper_monitor_if_requested")
