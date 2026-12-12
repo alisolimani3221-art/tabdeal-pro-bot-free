@@ -4897,37 +4897,26 @@ class FuturesAnalyzerApp(App):
         return True
 
     def on_resume(self):
-        # Refresh the verified order book and connection diagnostics only.
-        # Market monitoring and the paper engine remain manual; resume never starts them.
+        # Restore read-only collection when the app returns, but never resume
+        # the paper engine or enable entries implicitly.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent = load_market_monitor_intent(intent_path)
-        if intent:
-            paper_thread = getattr(self, "auto_trader_thread", None)
-            data_thread = getattr(self, "read_only_market_data_thread", None)
-            paper_alive = paper_thread is not None and paper_thread.is_alive()
-            data_alive = data_thread is not None and data_thread.is_alive()
-            mode = intent.get("mode", "paper")
-            # A live paper thread is not proof that an independent read-only
-            # worker is running. In read-only or paused-paper mode, accept the
-            # shared socket only when the hand-off flag and engine both exist.
-            if mode == "stopped":
-                return True
-            if mode == "read_only":
-                shared_read_only_alive = bool(
-                    paper_alive
-                    and getattr(self, "read_only_shared_stream_mode", False)
-                    and getattr(self, "auto_engine", None) is not None
-                )
-                monitor_alive = data_alive or shared_read_only_alive
-            elif mode in ("paper", "paper_monitor"):
-                monitor_alive = paper_alive
-            else:
-                monitor_alive = False
-            if not monitor_alive:
-                self._schedule_startup_connection_check(0.5)
+        if intent and intent.get("mode") == "stopped":
+            return True
+        paper_thread = getattr(self, "auto_trader_thread", None)
+        data_thread = getattr(self, "read_only_market_data_thread", None)
+        paper_alive = paper_thread is not None and paper_thread.is_alive()
+        data_alive = data_thread is not None and data_thread.is_alive()
+        shared_read_only_alive = bool(
+            paper_alive
+            and getattr(self, "read_only_shared_stream_mode", False)
+            and getattr(self, "auto_engine", None) is not None
+        )
+        if not (data_alive or shared_read_only_alive or paper_alive):
+            self.start_read_only_market_data()
         return True
 
     def _start_order_book_polling_if_verified(self):
