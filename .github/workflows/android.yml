@@ -19,6 +19,7 @@ on:
     branches:
       - main
       - feature/v1.120-shared-market-websocket
+      - fix/v1.121-preserve-route-after-established-eof
       - fix/v1.119-keep-working-proxy-on-tls-errors
       - work/v1.53-integrated
       - release/v1.49
