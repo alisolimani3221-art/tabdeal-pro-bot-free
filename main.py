@@ -3369,9 +3369,9 @@ class FuturesAnalyzerApp(App):
             active_subscriptions = shared_market_worker.set_subscription_symbols(
                 subscription_symbols
             )
-            # The engine's existing coordinator owns candle mutation from here.
-            # The monitor still validates all broadcast frames and health, but
-            # must not add the selected trade to the same builder a second time.
+            # Both consumers may build their own in-memory diagnostics from
+            # the same raw frame, but only the engine writes the shared durable
+            # candle archive/cache. This avoids competing persistence writers.
             shared_market_worker.set_external_candle_consumer(True)
             self.read_only_shared_stream_mode = True
             self._update_engine_health(
