@@ -254,6 +254,48 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 status["transport_route_reason"], "websocket_transport_error"
             )
 
+    def test_established_socket_eof_preserves_working_proxy_route(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+
+            class OpenThenEofWebSocketApp:
+                def __init__(self, url, on_open, on_error, **kwargs):
+                    self.on_open = on_open
+                    self.on_error = on_error
+
+                def run_forever(self, **kwargs):
+                    self.on_open(self)
+                    self.on_error(self, OSError("SSL: UNEXPECTED_EOF_WHILE_READING"))
+                    stop_event.set()
+
+                def send(self, message):
+                    self.subscription = message
+
+                def close(self):
+                    stop_event.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=OpenThenEofWebSocketApp,
+                handshake_timeout=1.0,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch.dict("sys.modules", {
+                "websocket": SimpleNamespace(WebSocketApp=OpenThenEofWebSocketApp)
+            }):
+                thread.start()
+                thread.join(timeout=2.5)
+            self.assertFalse(thread.is_alive())
+            status = worker.status()
+            self.assertEqual(status["successful_connections"], 1)
+            self.assertEqual(status["transport_route"], "default_proxy_policy")
+            self.assertEqual(
+                status["transport_route_reason"],
+                "established_socket_transport_error",
+            )
+            self.assertIn("UNEXPECTED_EOF_WHILE_READING", status["last_socket_error"])
+
     def test_successful_handshake_cancels_timeout_close(self):
         with tempfile.TemporaryDirectory() as directory:
             closed = threading.Event()
