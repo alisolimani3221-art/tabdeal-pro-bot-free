@@ -96,6 +96,7 @@ class LifecycleHarness:
         self.auto_engine = None
         self._paper_state_lock = threading.RLock()
         self.update_auto_status = Mock()
+        self.start_read_only_market_data = Mock()
 
 
 class FakeButton:
@@ -285,7 +286,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
                 self.assertTrue(app._resume_paper_monitor_if_requested())
                 self.assertEqual(app.current_symbol, symbol)
                 app.start_auto_paper_trader.assert_not_called()
-                app.start_read_only_market_data.assert_not_called()
+                app.start_read_only_market_data.assert_called_once_with()
+                app.start_read_only_market_data.reset_mock()
                 clear_market_monitor_intent(path)
 
         app._schedule_automatic_market_check.assert_not_called()
@@ -322,13 +324,13 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
 
-    def test_clean_install_does_not_start_any_market_worker(self):
+    def test_clean_install_starts_read_only_monitor_but_never_paper_engine(self):
         app = LifecycleHarness(self.temp.name)
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
-        self.assertFalse(app._resume_paper_monitor_if_requested())
+        self.assertTrue(app._resume_paper_monitor_if_requested())
         app.start_auto_paper_trader.assert_not_called()
-        app.start_read_only_market_data.assert_not_called()
+        app.start_read_only_market_data.assert_called_once_with()
 
     def test_explicit_stop_is_not_overridden_on_next_start(self):
         save_market_monitor_intent(
@@ -342,18 +344,18 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.start_auto_paper_trader.assert_not_called()
         app.start_read_only_market_data.assert_not_called()
 
-    def test_upgrade_without_saved_intent_does_not_start_workers(self):
+    def test_upgrade_without_saved_intent_starts_only_read_only_monitor(self):
         Path(os.path.join(self.temp.name, "paper-engine-state.json")).write_text(
             "{}", encoding="utf-8"
         )
         app = LifecycleHarness(self.temp.name)
         app.start_auto_paper_trader = Mock()
         app.start_read_only_market_data = Mock()
-        self.assertFalse(app._resume_paper_monitor_if_requested())
+        self.assertTrue(app._resume_paper_monitor_if_requested())
         app.start_auto_paper_trader.assert_not_called()
-        app.start_read_only_market_data.assert_not_called()
+        app.start_read_only_market_data.assert_called_once_with()
 
-    def test_on_start_schedules_connection_check_only(self):
+    def test_on_start_schedules_connection_check_and_read_only_monitor(self):
         save_market_monitor_intent(
             os.path.join(self.temp.name, "market-monitor-intent.json"),
             "BTC_USDT", mode="paper",
@@ -369,13 +371,13 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         callback, delay = clock.schedule_once.call_args.args
         self.assertEqual(delay, 1.5)
         app.start_auto_paper_trader.assert_not_called()
-        app.start_read_only_market_data.assert_not_called()
+        app.start_read_only_market_data.assert_called_once_with()
         app.check_button = object()
         app.show_status = Mock()
         callback(0)
         app.show_status.assert_called_once_with(app.check_button)
         app.start_auto_paper_trader.assert_not_called()
-        app.start_read_only_market_data.assert_not_called()
+        app.start_read_only_market_data.assert_called_once_with()
         app.on_stop()
 
     def test_stopped_intent_is_not_restarted_on_resume(self):
@@ -432,7 +434,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app._start_order_book_polling_if_verified = Mock()
         app._schedule_startup_connection_check = Mock()
         app.on_resume()
-        app._schedule_startup_connection_check.assert_called_once_with(0.5)
+        app.start_read_only_market_data.assert_not_called()
+        app._schedule_startup_connection_check.assert_not_called()
 
     def test_emergency_paper_stop_persists_stopped_mode_without_rearming_monitor_or_engine(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
