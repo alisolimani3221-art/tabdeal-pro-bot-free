@@ -1031,5 +1031,16 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertFalse(app.runtime_guard.held)
 
 
+    def test_paper_engine_handoff_waits_for_verified_socket_before_stopping_monitor(self):
+        source = Path("main.py").read_text(encoding="utf-8")
+        worker_start = source.index("def _paper_stream_worker_guarded")
+        socket_open = source.index("on_open(app)", worker_start)
+        handoff = source.index("self.stop_read_only_market_data(", socket_open)
+        receive_loop = source.index("while not self.auto_stop_event.is_set()", socket_open)
+        self.assertGreater(handoff, socket_open)
+        self.assertLess(handoff, receive_loop)
+        self.assertIn("handed_off_to_paper_engine_after_connect", source[handoff:handoff + 500])
+        self.assertIn('mode="paper_monitor" if entries_paused else "paper"', source[handoff:handoff + 900])
+
 if __name__ == "__main__":
     unittest.main()

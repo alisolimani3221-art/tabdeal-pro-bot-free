@@ -91,7 +91,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.116"  # Reject stale worker reuse; restore legacy candle cache in manual monitor
+APP_VERSION = "1.117"  # Preserve working monitor until the paper socket handshake succeeds
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2843,18 +2843,9 @@ class FuturesAnalyzerApp(App):
                 + type(exc).__name__ + ": " + str(exc)[:120]
             )
             return
-        # Only after the strict paper-runner gate succeeds may the read-only
-        # collector be handed off. If the gate fails, candle collection stays up.
-        data_thread = getattr(self, "read_only_market_data_thread", None)
-        if data_thread is not None and data_thread.is_alive():
-            self.stop_read_only_market_data(
-                timeout=3.0, reason="handed_off_to_paper_engine"
-            )
-            if data_thread.is_alive():
-                self.update_auto_status(
-                    "شروع شبیه‌ساز انجام نشد؛ ابتدا باید پایش فقط داده کاملاً متوقف شود."
-                )
-                return
+        # Keep a healthy read-only socket alive until the paper engine has
+        # completed its own verified WebSocket handshake. If the engine cannot
+        # connect, the working monitor remains available instead of going dark.
         symbol = str(self.current_symbol).upper()
         if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
             self.update_auto_status("نماد انتخاب‌شده معتبر نیست؛ شروع انجام نشد.")
@@ -4338,6 +4329,22 @@ class FuturesAnalyzerApp(App):
                 app.connect(BROADCAST_URL, **connect_options)
                 app.settimeout(socket_poll_seconds)
                 on_open(app)
+                # Handoff only after the engine socket is genuinely open. Stopping
+                # the monitor before connect made a failed engine handshake look
+                # like a total WebSocket outage on Android.
+                data_thread = getattr(self, "read_only_market_data_thread", None)
+                if data_thread is not None and data_thread.is_alive():
+                    monitor_stopped = self.stop_read_only_market_data(
+                        timeout=3.0, reason="handed_off_to_paper_engine_after_connect"
+                    )
+                    if not monitor_stopped:
+                        raise RuntimeError(
+                            "read-only monitor did not exit after engine WebSocket connected"
+                        )
+                    save_market_monitor_intent(
+                        self.market_monitor_intent_path, symbol,
+                        mode="paper_monitor" if entries_paused else "paper",
+                    )
                 while not self.auto_stop_event.is_set():
                     now = time.monotonic()
                     if (pending_ping_at is not None
