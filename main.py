@@ -3513,7 +3513,7 @@ class FuturesAnalyzerApp(App):
                         )
                     else:
                         reconnect_force_close_symbol = None
-                    coordinator.reset_after_reconnect()
+                    coordinator.reset_after_reconnect(builder_owned_symbols={symbol})
                     last_processed_bucket = None
                 connected_once = True
                 self._update_engine_health(
