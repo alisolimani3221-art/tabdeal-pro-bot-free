@@ -176,14 +176,16 @@ class TradeCandleBuilder:
                         self.discard_next_close = True
                         self._reconnect_warmup_pending = False
             else:
-                # The resumed bucket is incomplete even when no whole minute
-                # was missed. Drop it at rollover, retain old bars for diagnostics,
-                # and rebuild the 23-candle contiguous analysis window.
+                # No complete minute was missed. Previously closed candles
+                # remain a valid contiguous indicator window. The analyzer drops
+                # the final forming row, so the partially observed resume bucket
+                # is never used as OHLCV input. Once that partial bucket rolls
+                # over, the normal fresh-contiguous gate starts at the next full bar.
                 if self.closed:
                     self._preserve_history_after_partial = True
                     self._restored_partial_bucket = True
                     self.discard_next_close = False
-                    self._reconnect_warmup_pending = True
+                    self._reconnect_warmup_pending = False
             self._resume_bucket = None
             self._resume_last_timestamp_ms = None
             resume_gap_handled = True
