@@ -132,10 +132,14 @@ class AndroidWebSocketTLSTests(unittest.TestCase):
             )
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(context.check_hostname)
-        self.assertEqual(diagnostics["trust_source"], "certifi_plus_android_system")
+        self.assertEqual(diagnostics["trust_source"], "openssl_defaults_plus_certifi_plus_android_system")
         self.assertEqual(diagnostics["tls_minimum_version"], "TLSv1.2")
         self.assertEqual(diagnostics["tls_maximum_version"], "TLSv1.2")
         self.assertEqual(diagnostics["android_system_ca_count"], 1)
+        # OpenSSL default paths are platform-configured and may be empty in
+        # hermetic CI containers; loading them must not be assumed to provide
+        # roots. The context still adds certifi and Android roots strictly.
+        self.assertGreaterEqual(diagnostics["openssl_default_ca_count"], 0)
         self.assertGreater(diagnostics["ca_cert_count"], 0)
         self.assertEqual(len(diagnostics["ca_bundle_sha256"]), 64)
         self.assertTrue(diagnostics["openssl_version"].startswith("OpenSSL"))
@@ -149,7 +153,7 @@ class AndroidWebSocketTLSTests(unittest.TestCase):
             )
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(context.check_hostname)
-        self.assertEqual(diagnostics["trust_source"], "certifi_bundle")
+        self.assertEqual(diagnostics["trust_source"], "openssl_defaults_plus_certifi")
         self.assertEqual(diagnostics["android_system_ca_count"], 0)
 
 

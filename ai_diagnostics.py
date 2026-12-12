@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.115"
+APP_VERSION = "1.117"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -30,7 +30,7 @@ TECHNICAL_KEYS = (
 )
 HEALTH_KEYS = (
     "worker_phase", "websocket_connected", "retry_attempt", "reconnect_count", "transport_route",
-    "tls_trust_source", "tls_android_system_ca_count",
+    "tls_trust_source", "tls_android_system_ca_count", "tls_openssl_default_ca_count",
     "tls_certificate_verification", "tls_hostname_verification",
     "tls_ca_bundle_sha256", "tls_ca_cert_count", "tls_ca_crl_count",
     "tls_openssl_version", "tls_verify_code", "tls_verify_message",
@@ -335,6 +335,7 @@ def _read_only_market_data_health(app):
             # live shared worker appear as not_initialized/0 Android roots.
             "tls_trust_source": engine_health.get("tls_trust_source", "not_initialized"),
             "tls_android_system_ca_count": engine_health.get("tls_android_system_ca_count", 0),
+            "tls_openssl_default_ca_count": engine_health.get("tls_openssl_default_ca_count", 0),
             "tls_certificate_verification": engine_health.get("tls_certificate_verification", "required"),
             "tls_hostname_verification": engine_health.get("tls_hostname_verification", True),
             "tls_ca_bundle_sha256": engine_health.get("tls_ca_bundle_sha256", ""),
@@ -380,10 +381,7 @@ def _read_only_market_data_health(app):
             "worker_phase": "not_started",
             "tls_trust_source": "not_initialized",
             "tls_android_system_ca_count": 0,
-            "tls_certificate_verification": "required",
-            "tls_hostname_verification": True,
-            "tls_trust_source": "not_initialized",
-            "tls_android_system_ca_count": 0,
+            "tls_openssl_default_ca_count": 0,
             "tls_certificate_verification": "required",
             "tls_hostname_verification": True,
             "received_messages": 0,
@@ -443,6 +441,7 @@ def _read_only_market_data_health(app):
         "transport_route": _safe_status(snapshot.get("transport_route", "default_proxy_policy"), 48),
         "tls_trust_source": _safe_status(snapshot.get("tls_trust_source", "not_initialized"), 80),
         "tls_android_system_ca_count": snapshot.get("tls_android_system_ca_count", 0),
+        "tls_openssl_default_ca_count": snapshot.get("tls_openssl_default_ca_count", 0),
         "tls_certificate_verification": _safe_status(snapshot.get("tls_certificate_verification", "required"), 32),
         "tls_hostname_verification": bool(snapshot.get("tls_hostname_verification", True)),
         "tls_ca_bundle_sha256": _safe_status(snapshot.get("tls_ca_bundle_sha256", ""), 64),
@@ -605,6 +604,7 @@ def build_engine_health_report_lines(app):
         "اتصال WebSocket: " + value("websocket_connected", "false"),
         "منبع اعتماد TLS موتور: " + value("tls_trust_source", "not_initialized"),
         "گواهی‌های ریشه اندروید TLS موتور: " + value("tls_android_system_ca_count", "0"),
+        "گواهی‌های مخزن پیش‌فرض OpenSSL: " + value("tls_openssl_default_ca_count", "0"),
         "اعتبارسنجی گواهی/نام میزبان TLS موتور: " + value("tls_certificate_verification", "required") + "/" + value("tls_hostname_verification", "true"),
         "تعداد گواهی‌های CA بارگذاری‌شده: " + value("tls_ca_cert_count", "0"),
         "اثر انگشت مخزن CA: " + value("tls_ca_bundle_sha256", "ثبت نشده"),
@@ -733,6 +733,7 @@ def build_engine_health_report_lines(app):
         "تأخیر آخرین تلاش اتصال مجدد (ثانیه): " + str(data["last_reconnect_delay_seconds"] if data["last_reconnect_delay_seconds"] is not None else "ثبت نشده"),
         "منبع اعتماد TLS کارگر فقط داده: " + data.get("tls_trust_source", "not_initialized"),
         "گواهی‌های ریشه اندروید در TLS: " + str(data.get("tls_android_system_ca_count", 0)),
+        "گواهی‌های مخزن پیش‌فرض OpenSSL: " + str(data.get("tls_openssl_default_ca_count", 0)),
         "اعتبارسنجی گواهی/نام میزبان TLS: " + data.get("tls_certificate_verification", "required") + "/" + str(data.get("tls_hostname_verification", True)),
         "تعداد CA در مخزن TLS: " + str(data.get("tls_ca_cert_count", 0)),
         "اثر انگشت مخزن CA: " + (data.get("tls_ca_bundle_sha256") or "ثبت نشده"),

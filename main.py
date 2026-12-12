@@ -91,7 +91,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.115"  # Reject stale worker reuse; restore legacy candle cache in manual monitor
+APP_VERSION = "1.117"  # Preserve working monitor until the paper socket handshake succeeds
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2800,6 +2800,7 @@ class FuturesAnalyzerApp(App):
             "worker_phase": "starting", "websocket_connected": False,
             "tls_trust_source": "not_initialized",
             "tls_android_system_ca_count": 0,
+            "tls_openssl_default_ca_count": 0,
             "tls_certificate_verification": "required",
             "tls_hostname_verification": True,
             "tls_ca_bundle_sha256": "",
@@ -2842,18 +2843,9 @@ class FuturesAnalyzerApp(App):
                 + type(exc).__name__ + ": " + str(exc)[:120]
             )
             return
-        # Only after the strict paper-runner gate succeeds may the read-only
-        # collector be handed off. If the gate fails, candle collection stays up.
-        data_thread = getattr(self, "read_only_market_data_thread", None)
-        if data_thread is not None and data_thread.is_alive():
-            self.stop_read_only_market_data(
-                timeout=3.0, reason="handed_off_to_paper_engine"
-            )
-            if data_thread.is_alive():
-                self.update_auto_status(
-                    "شروع شبیه‌ساز انجام نشد؛ ابتدا باید پایش فقط داده کاملاً متوقف شود."
-                )
-                return
+        # Keep a healthy read-only socket alive until the paper engine has
+        # completed its own verified WebSocket handshake. If the engine cannot
+        # connect, the working monitor remains available instead of going dark.
         symbol = str(self.current_symbol).upper()
         if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
             self.update_auto_status("نماد انتخاب‌شده معتبر نیست؛ شروع انجام نشد.")
@@ -4309,6 +4301,7 @@ class FuturesAnalyzerApp(App):
                 )
                 self._update_engine_health(
                     tls_trust_source=tls_diagnostics["trust_source"],
+                    tls_openssl_default_ca_count=tls_diagnostics["openssl_default_ca_count"],
                     tls_android_system_ca_count=tls_diagnostics["android_system_ca_count"],
                     tls_certificate_verification=tls_diagnostics["certificate_verification"],
                     tls_hostname_verification=tls_diagnostics["hostname_verification"],
@@ -4336,6 +4329,22 @@ class FuturesAnalyzerApp(App):
                 app.connect(BROADCAST_URL, **connect_options)
                 app.settimeout(socket_poll_seconds)
                 on_open(app)
+                # Handoff only after the engine socket is genuinely open. Stopping
+                # the monitor before connect made a failed engine handshake look
+                # like a total WebSocket outage on Android.
+                data_thread = getattr(self, "read_only_market_data_thread", None)
+                if data_thread is not None and data_thread.is_alive():
+                    monitor_stopped = self.stop_read_only_market_data(
+                        timeout=3.0, reason="handed_off_to_paper_engine_after_connect"
+                    )
+                    if not monitor_stopped:
+                        raise RuntimeError(
+                            "read-only monitor did not exit after engine WebSocket connected"
+                        )
+                    save_market_monitor_intent(
+                        self.market_monitor_intent_path, symbol,
+                        mode="paper_monitor" if entries_paused else "paper",
+                    )
                 while not self.auto_stop_event.is_set():
                     now = time.monotonic()
                     if (pending_ping_at is not None
@@ -4840,32 +4849,39 @@ class FuturesAnalyzerApp(App):
         Clock.schedule_once(run_check, max(0.1, float(delay)))
 
     def _resume_paper_monitor_if_requested(self):
-        """Restore the saved market symbol only; never start a worker implicitly."""
+        """Automatically restore read-only market collection, never paper entries."""
         self._monitor_resume_pending = False
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent = load_market_monitor_intent(intent_path)
-        if not intent:
+        if intent is None and os.path.exists(intent_path):
             self.update_auto_status(
-                "برنامه آماده است؛ پایش داده و موتور معامله فقط با فرمان دستی شروع می‌شوند."
+                "فایل وضعیت پایش نامعتبر است؛ برای ایمنی پایش خودکار شروع نشد."
             )
             return False
-        mode = intent.get("mode")
-        if mode == "stopped":
+        if intent and intent.get("mode") == "stopped":
             self.update_auto_status(
-                "توقف قبلی حفظ شد؛ برای شروع پایش یا موتور باید دکمه مربوط را دستی بزنید."
+                "توقف صریح قبلی حفظ شد؛ پایش و موتور تا فرمان دستی شما خاموش می‌مانند."
             )
             return False
-        saved_symbol = str(intent.get("symbol", "")).upper()
+        saved_symbol = (
+            str(intent.get("symbol", "")).upper()
+            if intent else str(getattr(self, "current_symbol", "BTC_USDT")).upper()
+        )
         if not re.fullmatch(r"[A-Z0-9]+_USDT", saved_symbol):
             self.update_auto_status(
-                "نماد ذخیره‌شده معتبر نیست؛ هیچ کارگر بازاری به‌صورت خودکار شروع نشد."
+                "نماد ذخیره‌شده معتبر نیست؛ پایش خودکار برای حفظ ایمنی شروع نشد."
             )
             return False
         self.current_symbol = saved_symbol
-        self.update_auto_status(
-            "نماد ذخیره‌شده {} بازیابی شد؛ اتصال بررسی می‌شود. "
-            "پایش داده و موتور معامله همچنان خاموش‌اند تا دستی شروع شوند.".format(saved_symbol)
-        )
+        paper_thread = getattr(self, "auto_trader_thread", None)
+        if paper_thread is not None and paper_thread.is_alive():
+            self.update_auto_status(
+                "جریان موتور موجود حفظ شد؛ پایش از همان اتصال ادامه می‌یابد."
+            )
+            return True
+        # Data collection is safe to restore automatically. It cannot enable
+        # paper entries; the paper engine remains an explicit manual action.
+        self.start_read_only_market_data()
         return True
 
     def _schedule_startup_connection_check(self, delay=1.5):
@@ -4886,37 +4902,27 @@ class FuturesAnalyzerApp(App):
         return True
 
     def on_resume(self):
-        # Refresh the verified order book and connection diagnostics only.
-        # Market monitoring and the paper engine remain manual; resume never starts them.
+        # Restore read-only collection when the app returns, but never resume
+        # the paper engine or enable entries implicitly.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
         if callable(resume_orderbook):
             resume_orderbook()
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent = load_market_monitor_intent(intent_path)
-        if intent:
-            paper_thread = getattr(self, "auto_trader_thread", None)
-            data_thread = getattr(self, "read_only_market_data_thread", None)
-            paper_alive = paper_thread is not None and paper_thread.is_alive()
-            data_alive = data_thread is not None and data_thread.is_alive()
-            mode = intent.get("mode", "paper")
-            # A live paper thread is not proof that an independent read-only
-            # worker is running. In read-only or paused-paper mode, accept the
-            # shared socket only when the hand-off flag and engine both exist.
-            if mode == "stopped":
-                return True
-            if mode == "read_only":
-                shared_read_only_alive = bool(
-                    paper_alive
-                    and getattr(self, "read_only_shared_stream_mode", False)
-                    and getattr(self, "auto_engine", None) is not None
-                )
-                monitor_alive = data_alive or shared_read_only_alive
-            elif mode in ("paper", "paper_monitor"):
-                monitor_alive = paper_alive
-            else:
-                monitor_alive = False
-            if not monitor_alive:
-                self._schedule_startup_connection_check(0.5)
+        if intent and intent.get("mode") == "stopped":
+            return True
+        paper_thread = getattr(self, "auto_trader_thread", None)
+        data_thread = getattr(self, "read_only_market_data_thread", None)
+        paper_alive = paper_thread is not None and paper_thread.is_alive()
+        data_alive = data_thread is not None and data_thread.is_alive()
+        shared_read_only_alive = bool(
+            paper_alive
+            and getattr(self, "read_only_shared_stream_mode", False)
+            and getattr(self, "auto_engine", None) is not None
+        )
+        if not (data_alive or shared_read_only_alive or paper_alive):
+            self.start_read_only_market_data()
+            self._schedule_startup_connection_check(0.5)
         return True
 
     def _start_order_book_polling_if_verified(self):
@@ -4997,20 +5003,19 @@ class FuturesAnalyzerApp(App):
                     "{}: {}".format(type(exc).__name__, str(exc)[:160])
                 )
 
-        # Startup performs a read-only connectivity check only. Both market
-        # monitoring and the paper engine remain stopped until their own
-        # explicit buttons are pressed by the operator.
+        # Startup restores read-only market collection only. Paper trading remains
+        # stopped until the operator explicitly starts the paper engine.
         self._safe_start_mode = False
         self._monitor_resume_pending = False
         try:
             if getattr(self, "connection", None) is not None:
                 self.connection.text = fa(
-                    "برنامه آماده شد؛ بررسی اتصال به‌صورت خودکار انجام می‌شود. "
-                    "پایش داده و موتور معامله فقط با فرمان دستی شروع می‌شوند."
+                    "برنامه آماده شد؛ بررسی اتصال و پایش فقط‌داده خودکار شروع می‌شوند. "
+                    "موتور آزمایشی فقط با فرمان دستی فعال می‌شود."
                 )
             if getattr(self, "analysis", None) is not None:
                 self.analysis.text = fa(
-                    "شروع پایش و موتور دستی است؛ هیچ معامله‌ای هنگام بازشدن برنامه آغاز نمی‌شود."
+                    "پایش فقط‌داده خودکار است؛ موتور آزمایشی دستی می‌ماند و هنگام بازشدن برنامه معامله‌ای آغاز نمی‌شود."
                 )
         except Exception:
             pass

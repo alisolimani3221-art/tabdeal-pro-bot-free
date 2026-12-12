@@ -28,15 +28,16 @@ class ManualStartupPolicyTests(unittest.TestCase):
             if isinstance(node, ast.Call)
         }
 
-    def test_startup_schedules_connection_check_only(self):
+    def test_startup_restores_read_only_collection_but_not_paper_engine(self):
         calls = self.calls("_on_start_unprotected")
         self.assertIn("_schedule_startup_connection_check", calls)
+        self.assertIn("_resume_paper_monitor_if_requested", calls)
         self.assertNotIn("start_read_only_market_data", calls)
         self.assertNotIn("start_auto_paper_trader", calls)
 
-    def test_saved_monitor_intent_never_starts_a_worker_implicitly(self):
+    def test_saved_monitor_intent_restores_only_read_only_collection(self):
         calls = self.calls("_resume_paper_monitor_if_requested")
-        self.assertNotIn("start_read_only_market_data", calls)
+        self.assertIn("start_read_only_market_data", calls)
         self.assertNotIn("start_auto_paper_trader", calls)
 
     def test_connection_check_does_not_start_market_workers(self):
@@ -45,9 +46,9 @@ class ManualStartupPolicyTests(unittest.TestCase):
         self.assertNotIn("start_read_only_market_data", calls)
         self.assertNotIn("start_auto_paper_trader", calls)
 
-    def test_resume_does_not_restart_a_saved_worker(self):
+    def test_resume_restores_read_only_collection_without_starting_paper(self):
         calls = self.calls("on_resume")
-        self.assertNotIn("start_read_only_market_data", calls)
+        self.assertIn("start_read_only_market_data", calls)
         self.assertNotIn("start_auto_paper_trader", calls)
 
 

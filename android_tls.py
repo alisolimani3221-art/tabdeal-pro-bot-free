@@ -96,15 +96,18 @@ def _android_system_ca_pems():
 
 
 def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None):
-    """Build a strict TLS 1.2 SSL context using certifi plus Android platform roots.
+    """Build strict TLS 1.2 trust from OpenSSL defaults, certifi and Android roots.
 
-    The REST adapter already succeeds with TLS 1.2 on api1.tabdeal.org. Keep the
-    WebSocket transport on the same protocol version while preserving full CA
-    and hostname validation; this avoids negotiating a different TLS path on
-    Android's OpenSSL build.
+    Passing cafile directly to create_default_context skips OpenSSL's configured
+    default trust paths. Load platform/OpenSSL defaults first, then add the
+    bundled certifi roots and Android system roots. This is additive trust only:
+    certificate-chain and hostname verification remain mandatory on every
+    WebSocket attempt.
     """
     resolved = resolve_tabdeal_ca_bundle(cafile, app_dir=app_dir)
-    context = ssl.create_default_context(cafile=resolved)
+    context = ssl.create_default_context()
+    default_store_stats = context.cert_store_stats()
+    context.load_verify_locations(cafile=resolved)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.maximum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = True
@@ -119,7 +122,10 @@ def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None)
         except (ssl.SSLError, ValueError, TypeError):
             continue
 
-    trust_source = "certifi_plus_android_system" if loaded_android_roots else "certifi_bundle"
+    if loaded_android_roots:
+        trust_source = "openssl_defaults_plus_certifi_plus_android_system"
+    else:
+        trust_source = "openssl_defaults_plus_certifi"
     with open(resolved, "rb") as bundle_stream:
         bundle_sha256 = hashlib.sha256(bundle_stream.read()).hexdigest()
     store_stats = context.cert_store_stats()
@@ -128,6 +134,7 @@ def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None)
         "android_system_ca_count": loaded_android_roots,
         "ca_bundle": resolved,
         "ca_bundle_sha256": bundle_sha256,
+        "openssl_default_ca_count": int(default_store_stats.get("x509", 0)),
         "ca_cert_count": int(store_stats.get("x509", 0)),
         "ca_crl_count": int(store_stats.get("crl", 0)),
         "openssl_version": ssl.OPENSSL_VERSION,
