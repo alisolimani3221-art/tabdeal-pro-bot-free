@@ -214,15 +214,18 @@ class TradeCandleBuilderTests(unittest.TestCase):
         )
 
         # An adjacent live bucket keeps the validated closed history available
-        # while it forms; the forming candle itself is not included in analysis.
+        # while it forms; analyze_klines excludes the forming candle.
         resumed = builder.add_trade(self.trade(126, second=20))
         self.assertTrue(resumed["accepted"])
         self.assertFalse(resumed["gap_detected"])
         self.assertEqual(len(builder.closed), 25)
-        self.assertFalse(builder.is_ready)
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(
+            analyze_klines(builder.candles_for_analysis())["closed_candles"], 25
+        )
 
-        # The reconnect bucket is partial and is dropped, but the old closed
-        # history is retained. Analysis resumes after the next full minute closes.
+        # The reconnect bucket is partial and is dropped at rollover. The next
+        # fully observed bucket starts a new contiguous segment after that omission.
         rollover = builder.add_trade(self.trade(127, second=2))
         self.assertFalse(rollover["gap_detected"])
         self.assertEqual(len(builder.closed), 25)
@@ -329,7 +332,10 @@ class TradeCandleBuilderTests(unittest.TestCase):
         result = builder.add_trade(self.trade(124, second=20))
         self.assertTrue(result["accepted"])
         self.assertFalse(result["gap_detected"])
-        self.assertFalse(builder.is_ready)
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(
+            analyze_klines(builder.candles_for_analysis())["closed_candles"], 23
+        )
 
         # Discard the partial reconnect bucket, then wait for one fully observed
         # post-reconnect candle before analysis becomes ready.
