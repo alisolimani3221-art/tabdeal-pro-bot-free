@@ -416,20 +416,26 @@ class ReadOnlyMarketDataWorker:
                 socket_state["error"] = "{}: {}".format(
                     type(error).__name__, str(error)[:160]
                 )
-                # A failed TLS/WebSocket handshake is often caused by an
-                # inherited HTTP(S)_PROXY setting or a proxy returning EOF/502.
-                # Retry this host without an HTTP proxy on the next attempt.
-                # This changes routing only; certificate and hostname checks stay strict.
+                # Certificate verification failures must not trigger a route
+                # change: they identify a trust-chain/peer-certificate problem,
+                # not a broken proxy. Keep the default route that has already
+                # connected successfully on this Android device. Only non-TLS
+                # transport errors may try the direct route; verification stays
+                # mandatory on every attempt.
+                certificate_failure = _is_certificate_verification_error(error)
                 self._publish(
-                    transport_route="direct_no_proxy_retry",
+                    transport_route=(
+                        "default_proxy_policy" if certificate_failure
+                        else "direct_no_proxy_retry"
+                    ),
                     transport_route_reason=(
-                        "certificate_verification" if _is_certificate_verification_error(error)
+                        "certificate_verification" if certificate_failure
                         else "websocket_transport_error"
                     ),
                     **(
                         {"tls_last_failure": "certificate_verification",
                          **_certificate_verification_details(error)}
-                        if _is_certificate_verification_error(error) else {}
+                        if certificate_failure else {}
                     )
                 )
                 self._publish(
@@ -509,10 +515,14 @@ class ReadOnlyMarketDataWorker:
                         socket_state["error"] = "{}: {}".format(
                             type(exc).__name__, str(exc)[:160]
                         )
+                        certificate_failure = _is_certificate_verification_error(exc)
                         self._publish(
-                            transport_route="direct_no_proxy_retry",
+                            transport_route=(
+                                "default_proxy_policy" if certificate_failure
+                                else "direct_no_proxy_retry"
+                            ),
                             transport_route_reason=(
-                                "certificate_verification" if _is_certificate_verification_error(exc)
+                                "certificate_verification" if certificate_failure
                                 else "socket_thread_exception"
                             ),
                             last_error=socket_state["error"],
@@ -520,7 +530,7 @@ class ReadOnlyMarketDataWorker:
                             **(
                                 {"tls_last_failure": "certificate_verification",
                                  **_certificate_verification_details(exc)}
-                                if _is_certificate_verification_error(exc) else {}
+                                if certificate_failure else {}
                             )
                         )
 
