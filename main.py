@@ -4997,9 +4997,8 @@ class FuturesAnalyzerApp(App):
                     "{}: {}".format(type(exc).__name__, str(exc)[:160])
                 )
 
-        # Startup performs a read-only connectivity check only. Both market
-        # monitoring and the paper engine remain stopped until their own
-        # explicit buttons are pressed by the operator.
+        # Startup restores read-only market collection only. Paper trading remains
+        # stopped until the operator explicitly starts the paper engine.
         self._safe_start_mode = False
         self._monitor_resume_pending = False
         try:
@@ -5010,7 +5009,7 @@ class FuturesAnalyzerApp(App):
                 )
             if getattr(self, "analysis", None) is not None:
                 self.analysis.text = fa(
-                    "شروع پایش و موتور دستی است؛ هیچ معامله‌ای هنگام بازشدن برنامه آغاز نمی‌شود."
+                    "پایش فقط‌داده خودکار است؛ موتور آزمایشی دستی می‌ماند و هنگام بازشدن برنامه معامله‌ای آغاز نمی‌شود."
                 )
         except Exception:
             pass
