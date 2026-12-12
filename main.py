@@ -3000,6 +3000,9 @@ class FuturesAnalyzerApp(App):
                 "پایش فقط داده و وب‌سوکت مشترک راه‌اندازی نشد؛ موتور بدون اتصال مستقل شروع نمی‌شود."
             )
             return
+        # Keep the engine's durable builder as the active analysis builder;
+        # the read-only worker retains its own persistence builder internally.
+        self.auto_candle_builder = builder
         self.auto_trader_thread = threading.Thread(
             target=self._paper_stream_worker_guarded,
             args=(symbol, builder, engine),
