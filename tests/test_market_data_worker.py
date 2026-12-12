@@ -234,7 +234,10 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                         stop_event.set()
 
                 def close(self):
-                    stop_event.set()
+                    # The first close is initiated by the transport-error
+                    # callback; it must not simulate a user stop. The second
+                    # attempt exits by setting stop_event in run_forever().
+                    return None
 
             worker = ReadOnlyMarketDataWorker(
                 "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
