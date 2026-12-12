@@ -397,7 +397,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.stop_read_only_market_data()
         self.assertEqual(load_market_monitor_intent(path)["mode"], "stopped")
 
-    def test_on_resume_checks_connection_but_does_not_rearm_worker(self):
+    def test_on_resume_restores_only_read_only_monitor_without_rearming_engine(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
         save_market_monitor_intent(path, "BTC_USDT", mode="paper")
         clock = Mock()
@@ -407,7 +407,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             app._schedule_startup_connection_check = Mock()
             self.assertTrue(app.on_resume())
         app._start_order_book_polling_if_verified.assert_called_once_with()
-        app._schedule_startup_connection_check.assert_called_once_with(0.5)
+        app.start_read_only_market_data.assert_called_once_with()
+        app._schedule_startup_connection_check.assert_not_called()
 
     def test_on_resume_does_not_duplicate_a_live_monitor(self):
         path = os.path.join(self.temp.name, "market-monitor-intent.json")
