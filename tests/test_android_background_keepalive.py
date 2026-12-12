@@ -105,7 +105,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
                 "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
             )
 
-    def test_kivy_pause_preserves_worker_and_resume_never_restarts_it(self):
+    def test_kivy_pause_preserves_worker_and_resume_restores_read_only_only(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         pause_start = source.index("    def on_pause(self):")
         resume_start = source.index("    def on_resume(self):", pause_start)
@@ -118,8 +118,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertNotIn("_stop_background_market_service()", resume)
         self.assertIn("load_market_monitor_intent", resume)
         self.assertIn("_schedule_startup_connection_check(0.5)", resume)
-        self.assertIn("if not monitor_alive:", resume)
-        self.assertNotIn("start_read_only_market_data(", resume)
+        self.assertIn("start_read_only_market_data()", resume)
         self.assertNotIn("start_auto_paper_trader(", resume)
         self.assertIn("_start_background_market_service()", source[source.index("    def start_auto_paper_trader"):pause_start])
 
