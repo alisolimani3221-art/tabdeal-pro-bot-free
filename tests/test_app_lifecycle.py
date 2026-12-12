@@ -471,7 +471,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(load_market_monitor_intent(path)["mode"], "stopped")
 
-    def test_on_start_keeps_ui_safe_and_schedules_connection_check_only(self):
+    def test_on_start_keeps_ui_safe_and_starts_read_only_collection_only(self):
         clock = Mock()
         with patch.dict(LIFECYCLE_GLOBALS, {"Clock": clock}):
             app = LifecycleHarness(self.temp.name)
@@ -482,7 +482,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(clock.schedule_once.call_count, 1)
         self.assertFalse(app._safe_start_mode)
         app.start_auto_paper_trader.assert_not_called()
-        app.start_read_only_market_data.assert_not_called()
+        app.start_read_only_market_data.assert_called_once_with()
         app.on_stop()
 
     def test_confirmed_rearm_schedules_paper_runner_automatically(self):
@@ -791,6 +791,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_read_only_start_does_not_reuse_stopping_paper_worker(self):
         app = LifecycleHarness(self.temp.name)
+        app.start_read_only_market_data = LIFECYCLE_GLOBALS["start_read_only_market_data"].__get__(app, LifecycleHarness)
         worker = Mock()
         worker.is_alive.return_value = True
         app.auto_trader_thread = worker
@@ -805,6 +806,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_read_only_start_does_not_treat_stopping_data_worker_as_active(self):
         app = LifecycleHarness(self.temp.name)
+        app.start_read_only_market_data = LIFECYCLE_GLOBALS["start_read_only_market_data"].__get__(app, LifecycleHarness)
         worker_thread = Mock()
         worker_thread.is_alive.return_value = True
         worker = Mock()
@@ -845,6 +847,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_read_only_collector_does_not_open_duplicate_stream_with_paper_runner(self):
         app = LifecycleHarness(self.temp.name)
+        app.start_read_only_market_data = LIFECYCLE_GLOBALS["start_read_only_market_data"].__get__(app, LifecycleHarness)
         active_paper_thread = Mock()
         active_paper_thread.is_alive.return_value = True
         app.auto_trader_thread = active_paper_thread
@@ -857,6 +860,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_read_only_mode_reuses_paper_stream_and_pauses_new_entries(self):
         app = LifecycleHarness(self.temp.name)
+        app.start_read_only_market_data = LIFECYCLE_GLOBALS["start_read_only_market_data"].__get__(app, LifecycleHarness)
         active_paper_thread = Mock()
         active_paper_thread.is_alive.return_value = True
         app.auto_trader_thread = active_paper_thread
