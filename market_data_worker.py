@@ -546,20 +546,30 @@ class ReadOnlyMarketDataWorker:
                     not handshake_complete.is_set()
                     and not self.stop_event.is_set()
                 ):
-                    if socket_thread.is_alive():
+                    handshake_stalled = socket_thread.is_alive()
+                    if handshake_stalled:
                         socket_state["error"] = "websocket_handshake_timeout"
+                        route_reason = "websocket_handshake_timeout"
                     else:
+                        # Preserve the actual TLS/transport error reported by
+                        # on_error or run_forever(); do not relabel an early
+                        # socket failure as a handshake deadline expiry.
                         socket_state["error"] = (
                             socket_state["error"] or "websocket_closed_before_handshake"
+                        )
+                        route_reason = (
+                            "websocket_closed_before_handshake"
+                            if socket_state["error"] == "websocket_closed_before_handshake"
+                            else "websocket_transport_error"
                         )
                     self._publish(
                         worker_phase="reconnecting",
                         transport_route="direct_no_proxy_retry",
-                        transport_route_reason="websocket_handshake_timeout",
+                        transport_route_reason=route_reason,
                         last_error=socket_state["error"],
                         last_socket_error=socket_state["error"],
                     )
-                    if socket_thread.is_alive():
+                    if handshake_stalled:
                         try:
                             _safe_close_websocket(app)
                         except Exception:
