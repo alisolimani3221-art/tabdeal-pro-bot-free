@@ -5,6 +5,7 @@ candle storage. It deliberately has no dependency on paper engines,
 coordinators, signals, intents, account credentials or order APIs.
 """
 import math
+import re
 import ssl
 import socket
 import threading
@@ -126,6 +127,9 @@ class ReadOnlyMarketDataWorker:
         self.builder = TradeCandleBuilder(self.symbol, max_candles=2000)
         self._lock = threading.RLock()
         self._ws = None
+        self._event_listeners = []
+        self._subscription_symbols = (self.symbol,)
+        self._external_candle_persistence_owner = False
         # Session-local counters reset when Android recreates this worker. Keep
         # an explicit session marker and startup restore snapshot so a fresh
         # worker cannot be mistaken for an in-session candle-history reset.
@@ -146,6 +150,7 @@ class ReadOnlyMarketDataWorker:
             "tls_verify_code": None,
             "tls_verify_message": "",
             "symbol": self.symbol,
+            "subscribed_symbols": [self.symbol],
             "websocket_connected": False,
             "received_messages": 0,
             "last_message_received_at_ms": None,
@@ -154,6 +159,8 @@ class ReadOnlyMarketDataWorker:
             "last_ping_received_at_ms": None,
             "last_pong_received_at_ms": None,
             "valid_market_trades": 0,
+            "valid_broadcast_trades": 0,
+            "last_valid_broadcast_trade_at_ms": None,
             "last_valid_trade_at_ms": None,
             "last_trade_silence_seconds": None,
             "trade_silence_timeout_seconds": self.trade_watchdog.silence_timeout,
@@ -189,6 +196,67 @@ class ReadOnlyMarketDataWorker:
     def status(self):
         with self._lock:
             return dict(self._health)
+
+    def add_event_listener(self, listener):
+        """Subscribe to the exact socket lifecycle and raw frames owned by this worker."""
+        if not callable(listener):
+            raise TypeError("listener must be callable")
+        with self._lock:
+            if listener not in self._event_listeners:
+                self._event_listeners.append(listener)
+        return listener
+
+    def remove_event_listener(self, listener):
+        with self._lock:
+            try:
+                self._event_listeners.remove(listener)
+                return True
+            except ValueError:
+                return False
+
+    def _notify_stream_event(self, event, ws=None, message=None):
+        with self._lock:
+            listeners = tuple(self._event_listeners)
+        for listener in listeners:
+            try:
+                listener(event, ws, message)
+            except Exception:
+                # A consumer must not be able to kill the sole market socket.
+                continue
+
+    def set_external_candle_consumer(self, enabled=True):
+        """Keep diagnostic candles local; delegate durable writes to the paper engine."""
+        with self._lock:
+            self._external_candle_persistence_owner = bool(enabled)
+        return self._external_candle_persistence_owner
+
+    def set_subscription_symbols(self, symbols):
+        """Expand the worker-owned broadcast subscription without opening another socket."""
+        normalized = []
+        for value in symbols or ():
+            if not isinstance(value, str):
+                raise ValueError("subscription symbols must be strings")
+            value = value.strip().upper()
+            if not re.fullmatch(r"[A-Z0-9]+_USDT", value):
+                raise ValueError("invalid broadcast symbol: " + value[:40])
+            if value not in normalized:
+                normalized.append(value)
+        if self.symbol not in normalized:
+            normalized.insert(0, self.symbol)
+        if len(normalized) > 5:
+            raise ValueError("at most five broadcast symbols may share one socket")
+        with self._lock:
+            previous = set(self._subscription_symbols)
+            self._subscription_symbols = tuple(normalized)
+            ws = self._ws if self._health.get("websocket_connected") else None
+            self._health["subscribed_symbols"] = list(self._subscription_symbols)
+        # Tabdeal's verified protocol uses one plain-text symbol per subscription.
+        # Send only newly added symbols; reconnects subscribe the full current set.
+        if ws is not None:
+            for value in normalized:
+                if value not in previous:
+                    ws.send(value)
+        return list(normalized)
 
     def _publish_builder_diagnostics(self, finalize_reason=None):
         """Expose why the read-only candle window grows, pauses, or resets."""
@@ -252,6 +320,10 @@ class ReadOnlyMarketDataWorker:
         # only restored cache exists and no live trade has arrived yet.
         return self._publish_builder_diagnostics()
 
+    def close(self):
+        """Compatibility close hook for the shared paper-engine consumer."""
+        return self.stop(reason="paper_engine_requested_close")
+
     def stop(self, reason="manual_stop"):
         """Request shutdown even if the final durable candle flush fails."""
         flush_error = None
@@ -277,7 +349,7 @@ class ReadOnlyMarketDataWorker:
         return True
 
     def process_message(self, message, now_ms=None):
-        """Validate one broadcast frame; accept only this symbol's fresh trades."""
+        """Validate broadcast liveness for every subscribed market; build only the primary symbol."""
         received_at_ms = int(time.time() * 1000)
         self._publish(
             received_messages=self.status()["received_messages"] + 1,
@@ -286,10 +358,26 @@ class ReadOnlyMarketDataWorker:
         parsed = parse_trade_message(message)
         if not parsed.get("ok"):
             return {"accepted": False, "reason": parsed.get("reason", "invalid_message")}
-        if parsed.get("symbol") != self.symbol:
+        with self._lock:
+            subscribed_symbols = tuple(self._subscription_symbols)
+        event_symbol = parsed.get("symbol")
+        if event_symbol not in subscribed_symbols:
             return {"accepted": False, "reason": "symbol_mismatch"}
         if not is_trade_timestamp_fresh(parsed.get("timestamp_ms"), now_ms=now_ms):
             return {"accepted": False, "reason": "stale_trade"}
+
+        # Any fresh subscribed market trade proves the shared broadcast is alive.
+        # This matters when the selected market is quiet but a managed secondary
+        # position is still receiving protective ticks.
+        self.trade_watchdog.mark_valid_trade()
+        with self._lock:
+            self._publish(
+                valid_broadcast_trades=self._health.get("valid_broadcast_trades", 0) + 1,
+                last_valid_broadcast_trade_at_ms=received_at_ms,
+            )
+        if event_symbol != self.symbol:
+            return {"accepted": False, "reason": "symbol_mismatch"}
+
         with self._lock:
             previous_latest_closed = (
                 self.builder.closed[-1][0] if self.builder.closed else None
@@ -297,8 +385,6 @@ class ReadOnlyMarketDataWorker:
             result = self.builder.add_trade(parsed)
             if not result.get("accepted"):
                 return result
-            # Only a parsed, fresh, symbol-matched trade refreshes the watchdog.
-            self.trade_watchdog.mark_valid_trade()
             self._publish(
                 valid_market_trades=self._health["valid_market_trades"] + 1,
                 last_trade_timestamp_ms=parsed["timestamp_ms"],
@@ -320,7 +406,7 @@ class ReadOnlyMarketDataWorker:
                 latest_closed is not None
                 and latest_closed != previous_latest_closed
             )
-            if candle_closed:
+            if candle_closed and not self._external_candle_persistence_owner:
                 self._persist_closed_candles()
             closed_count = len(self.builder.closed)
             ready = bool(self.builder.is_ready)
@@ -332,8 +418,10 @@ class ReadOnlyMarketDataWorker:
                 "candle_closed": candle_closed}
 
     def flush_closed_candles(self):
-        """Persist a consistent closed-candle snapshot for lifecycle callbacks."""
+        """Persist only when this worker owns durable candle writes."""
         with self._lock:
+            if self._external_candle_persistence_owner:
+                return 0
             return self._persist_closed_candles()
 
     def _persist_closed_candles(self):
@@ -395,16 +483,37 @@ class ReadOnlyMarketDataWorker:
                 )
                 self._publish_builder_diagnostics("websocket_connected")
                 try:
-                    # Verified Tabdeal public-feed protocol: plain-text symbol.
-                    ws.send(self.symbol)
-                    self._publish(worker_phase="connected_waiting_for_trade",
-                                  websocket_connected=True, retry_attempt=attempt,
-                                  last_error="")
+                    # One worker-owned socket carries every required market.
+                    # Subscribe each symbol with the verified plain-text protocol.
+                    sent_symbols = set()
+                    while True:
+                        with self._lock:
+                            subscription_symbols = tuple(self._subscription_symbols)
+                        pending_symbols = [
+                            value for value in subscription_symbols
+                            if value not in sent_symbols
+                        ]
+                        if not pending_symbols:
+                            break
+                        for subscribed_symbol in pending_symbols:
+                            ws.send(subscribed_symbol)
+                            sent_symbols.add(subscribed_symbol)
+                    self._publish(
+                        subscribed_symbols=list(sent_symbols),
+                        worker_phase="connected_waiting_for_trade",
+                        websocket_connected=True, retry_attempt=attempt,
+                        last_error="",
+                    )
+                    self._notify_stream_event("open", ws=ws)
                 except Exception as exc:
                     socket_state["error"] = "subscribe: {}".format(type(exc).__name__)
                     _safe_close_websocket(ws)
 
             def on_message(ws, message):
+                # Fan out the raw frame before the read-only single-symbol
+                # candle filter. The paper engine validates/routes all subscribed
+                # symbols independently, while this worker persists its own symbol.
+                self._notify_stream_event("message", ws=ws, message=message)
                 outcome = self.process_message(message)
                 if (not outcome.get("accepted")
                         and outcome.get("reason") not in {
@@ -471,6 +580,12 @@ class ReadOnlyMarketDataWorker:
                     last_close_code=code,
                     last_close_reason=close_reason,
                     last_disconnect_at_ms=int(time.time() * 1000),
+                )
+                # Publish the disconnected state before waking the consumer;
+                # it must not mistake a closing socket for a fresh open session.
+                self._notify_stream_event(
+                    "close", ws=ws,
+                    message={"code": code, "reason": close_reason},
                 )
 
             app = None
@@ -562,10 +677,19 @@ class ReadOnlyMarketDataWorker:
                         socket_state["error"] = (
                             socket_state["error"] or "websocket_closed_before_handshake"
                         )
+                    certificate_failure = _is_certificate_verification_error(
+                        socket_state.get("error") or ""
+                    )
                     self._publish(
                         worker_phase="reconnecting",
-                        transport_route="direct_no_proxy_retry",
-                        transport_route_reason="websocket_handshake_timeout",
+                        transport_route=(
+                            "default_proxy_policy" if certificate_failure
+                            else "direct_no_proxy_retry"
+                        ),
+                        transport_route_reason=(
+                            "certificate_verification" if certificate_failure
+                            else "websocket_handshake_timeout"
+                        ),
                         last_error=socket_state["error"],
                         last_socket_error=socket_state["error"],
                     )

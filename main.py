@@ -7,6 +7,7 @@ import math
 import ssl
 import threading
 import time
+import queue
 
 # Capture failures that happen BEFORE Kivy creates the App instance. In
 # particular, import-time exceptions previously bypassed build()/on_start()
@@ -91,7 +92,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.118"  # Auto-resume paper engine only when not explicitly stopped
+APP_VERSION = "1.120"  # Paper engine consumes the read-only worker WebSocket
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2733,7 +2734,7 @@ class FuturesAnalyzerApp(App):
         popup.open()
 
     def start_auto_paper_trader(self, entries_paused=False):
-        """Start the paper worker; entries are enabled only by an explicit manual tap."""
+        """Start or resume the paper consumer on the shared read-only market stream."""
         # Do not reset live telemetry when the operator taps Start again
         # while the existing worker is still running.
         if self.auto_trader_thread is not None and self.auto_trader_thread.is_alive():
@@ -2976,6 +2977,32 @@ class FuturesAnalyzerApp(App):
         # Clear any coordinator left by a previous run; the UI start callback must
         # never reference the worker's local variable before that worker is ready.
         self.auto_multi_symbol_coordinator = None
+        # Ensure the read-only collector exists before the engine thread starts.
+        # Its WebSocket is the sole market transport for both monitoring and paper logic.
+        monitor_thread = getattr(self, "read_only_market_data_thread", None)
+        if monitor_thread is None or not monitor_thread.is_alive():
+            self.start_read_only_market_data()
+            monitor_thread = getattr(self, "read_only_market_data_thread", None)
+        monitor_worker = getattr(self, "read_only_market_data_worker", None)
+        if (
+            monitor_thread is None or not monitor_thread.is_alive()
+            or monitor_worker is None
+            or getattr(monitor_worker, "stop_event", None) is None
+            or monitor_worker.stop_event.is_set()
+        ):
+            self.auto_stop_event.set()
+            self._update_engine_health(
+                worker_phase="blocked_shared_stream_unavailable",
+                websocket_connected=False,
+                last_stream_error="could_not_start_read_only_shared_websocket",
+            )
+            self.update_auto_status(
+                "پایش فقط داده و وب‌سوکت مشترک راه‌اندازی نشد؛ موتور بدون اتصال مستقل شروع نمی‌شود."
+            )
+            return
+        # Keep the engine's durable builder as the active analysis builder;
+        # the read-only worker retains its own persistence builder internally.
+        self.auto_candle_builder = builder
         self.auto_trader_thread = threading.Thread(
             target=self._paper_stream_worker_guarded,
             args=(symbol, builder, engine),
@@ -3242,7 +3269,7 @@ class FuturesAnalyzerApp(App):
             return None
 
     def _paper_stream_worker(self, symbol, builder, engine):
-        """Reconnect public trade stream and simulate only after gap-free warm-up."""
+        """Consume the read-only worker's shared broadcast stream and simulate safely."""
         try:
             import websocket
         except Exception:
@@ -3311,6 +3338,55 @@ class FuturesAnalyzerApp(App):
                 lambda dt, value=recovered_open_symbol: self.update_auto_status(
                     "موقعیت آزمایشی بازیابی‌شده برای نماد {} باز است، اما این نماد در پنج اشتراک فعال نیست؛ "
                     "برای جلوگیری از رهاشدن موقعیت، شبیه‌ساز شروع نشد.".format(value)
+                ), 0
+            )
+            return
+
+        # The read-only worker is the sole owner of the broadcast WebSocket.
+        # The paper engine is a consumer of its frames, never a second socket.
+        shared_market_worker = getattr(self, "read_only_market_data_worker", None)
+        shared_market_thread = getattr(self, "read_only_market_data_thread", None)
+        if (
+            shared_market_worker is None or shared_market_thread is None
+            or not shared_market_thread.is_alive()
+            or getattr(shared_market_worker, "stop_event", None) is None
+            or shared_market_worker.stop_event.is_set()
+        ):
+            self.auto_stop_event.set()
+            self._update_engine_health(
+                worker_phase="blocked_shared_stream_unavailable",
+                websocket_connected=False,
+                last_stream_error="read_only_shared_websocket_not_running",
+            )
+            Clock.schedule_once(
+                lambda dt: self.update_auto_status(
+                    "اتصال مشترک پایش داده در دسترس نیست؛ موتور اتصال جداگانه نمی‌سازد "
+                    "و تا راه‌اندازی پایش، شروع نمی‌شود."
+                ), 0
+            )
+            return
+        try:
+            active_subscriptions = shared_market_worker.set_subscription_symbols(
+                subscription_symbols
+            )
+            self.read_only_shared_stream_mode = True
+            self._update_engine_health(
+                subscribed_symbols=list(active_subscriptions),
+                shared_websocket_owner="read_only_market_data_worker",
+                shared_websocket=True,
+            )
+        except Exception as shared_setup_exc:
+            self.auto_stop_event.set()
+            self._update_engine_health(
+                worker_phase="blocked_shared_stream_setup",
+                last_stream_error="{}: {}".format(
+                    type(shared_setup_exc).__name__, str(shared_setup_exc)[:140]
+                ),
+            )
+            Clock.schedule_once(
+                lambda dt, value=type(shared_setup_exc).__name__: self.update_auto_status(
+                    "اشتراک نمادها روی وب‌سوکت مشترک تنظیم نشد؛ موتور برای جلوگیری از اتصال دوم شروع نشد: "
+                    + value
                 ), 0
             )
             return
@@ -3448,22 +3524,37 @@ class FuturesAnalyzerApp(App):
                 # Match the previously observed working public-feed protocol:
                 # send the market symbol as plain text after the socket opens.
                 # This is a read-only market subscription, never an order action.
-                try:
-                    subscribe_broadcast_symbols(ws, subscription_symbols)
-                except Exception as subscribe_exc:
-                    detail = "{}: {}".format(
-                        type(subscribe_exc).__name__, str(subscribe_exc)[:180]
-                    )
-                    socket_diagnostics["error"] = detail
+                # The shared read-only worker already sent every subscription
+                # on this exact socket. Sending again here would duplicate feeds.
+                if not shared_stream_active:
+                    try:
+                        subscribe_broadcast_symbols(ws, subscription_symbols)
+                    except Exception as subscribe_exc:
+                        detail = "{}: {}".format(
+                            type(subscribe_exc).__name__, str(subscribe_exc)[:180]
+                        )
+                        socket_diagnostics["error"] = detail
+                        self._update_engine_health(
+                            worker_phase="reconnecting", websocket_connected=False,
+                            last_stream_error="subscription_send_failed: " + detail,
+                        )
+                        raise
+                worker_tls = shared_market_worker.status() if shared_stream_active else {}
+                if shared_stream_active:
                     self._update_engine_health(
-                        worker_phase="reconnecting", websocket_connected=False,
-                        last_stream_error="subscription_send_failed: " + detail,
+                        tls_trust_source=worker_tls.get("tls_trust_source"),
+                        tls_android_system_ca_count=worker_tls.get("tls_android_system_ca_count"),
+                        tls_certificate_verification=worker_tls.get("tls_certificate_verification"),
+                        tls_hostname_verification=worker_tls.get("tls_hostname_verification"),
+                        transport_route=worker_tls.get("transport_route"),
+                        shared_websocket_owner="read_only_market_data_worker",
+                        shared_websocket=True,
                     )
-                    raise
                 Clock.schedule_once(
                     lambda dt: self.update_auto_status(
-                        "اتصال برقرار شد: " + symbol + ". در حال بررسی پیوستگی داده‌ها؛ " 
-                        "در صورت نبود شکاف، کندل‌های معتبر قبلی حفظ می‌شوند."
+                        "وب‌سوکت مشترک پایش و موتور متصل شد: " + symbol + ". "
+                        "در حال بررسی پیوستگی داده‌ها؛ در صورت نبود شکاف، "
+                        "کندل‌های معتبر قبلی حفظ می‌شوند."
                     ), 0
                 )
 
@@ -4271,157 +4362,176 @@ class FuturesAnalyzerApp(App):
                         )
                         return
 
-            # Construct the socket before starting the scan worker. The worker
-            # may need to close it immediately on a persistence or scan failure.
-            # Starting the thread first created a race where app was not yet
-            # bound when the exception handler attempted _safe_close_websocket(app).
-            # Use the low-level WebSocket so connect(timeout=...) applies to
-            # this socket only; never change Python's process-wide socket default.
-            app = websocket.WebSocket(enable_multithread=True)
+            # Attach the paper engine to the already-running read-only worker.
+            # The worker owns TLS, reconnects, ping/pong and the only physical socket.
+            app = shared_market_worker
             self.auto_ws = app
+            # Both consumers may build their own in-memory diagnostics from
+            # the same raw frame, but only the engine writes the shared durable
+            # candle archive/cache. Defer ownership until every engine setup
+            # step has succeeded, so failed startup leaves monitor persistence intact.
+            shared_market_worker.set_external_candle_consumer(True)
+            shared_stream_active = True
+            shared_event_queue = queue.Queue(maxsize=8192)
+            shared_queue_overflow = threading.Event()
 
+            def forward_shared_event(event, ws, message):
+                try:
+                    shared_event_queue.put_nowait((event, ws, message))
+                except queue.Full:
+                    # Never silently drop ticks that may protect an open position.
+                    # The consumer performs the safety close before setting stop.
+                    shared_queue_overflow.set()
+
+            shared_market_worker.add_event_listener(forward_shared_event)
             scan_thread = threading.Thread(
                 target=periodic_paper_scan, daemon=True
             )
             scan_thread.start()
-
-            # Bound the initial handshake on this socket only. After a successful
-            # connect, use a short per-socket read timeout to service ping/pong;
-            # a quiet market is not itself a transport failure.
-            close_code = None
-            close_message = ""
-            ping_interval_seconds = 20.0
-            pong_timeout_seconds = 10.0
-            socket_poll_seconds = 1.0
-            last_ping_at = time.monotonic()
-            pending_ping_at = None
+            handled_open_sockets = set()
             try:
-                ssl_options, tls_diagnostics = tabdeal_websocket_ssl_options_with_diagnostics(
-                    certifi.where()
-                )
-                self._update_engine_health(
-                    tls_trust_source=tls_diagnostics["trust_source"],
-                    tls_openssl_default_ca_count=tls_diagnostics["openssl_default_ca_count"],
-                    tls_android_system_ca_count=tls_diagnostics["android_system_ca_count"],
-                    tls_certificate_verification=tls_diagnostics["certificate_verification"],
-                    tls_hostname_verification=tls_diagnostics["hostname_verification"],
-                    tls_ca_bundle_sha256=tls_diagnostics["ca_bundle_sha256"],
-                    tls_ca_cert_count=tls_diagnostics["ca_cert_count"],
-                    tls_ca_crl_count=tls_diagnostics["ca_crl_count"],
-                    tls_openssl_version=tls_diagnostics["openssl_version"],
-                )
-                connect_options = {
-                    "timeout": 12.0,
-                    "sslopt": ssl_options,
-                }
-                if market_connection_state.get("bypass_proxy"):
-                    # websocket-client inherits HTTPS_PROXY by default.
-                    # Exclude only the official Tabdeal API host after a
-                    # certificate failure; verification remains mandatory.
-                    connect_options["http_no_proxy"] = ["api1.tabdeal.org"]
-                    self._update_engine_health(
-                        transport_route="direct_no_proxy_retry"
-                    )
-                else:
-                    self._update_engine_health(
-                        transport_route="default_proxy_policy"
-                    )
-                app.connect(BROADCAST_URL, **connect_options)
-                app.settimeout(socket_poll_seconds)
-                on_open(app)
-                # Handoff only after the engine socket is genuinely open. Stopping
-                # the monitor before connect made a failed engine handshake look
-                # like a total WebSocket outage on Android.
-                data_thread = getattr(self, "read_only_market_data_thread", None)
-                if data_thread is not None and data_thread.is_alive():
-                    monitor_stopped = self.stop_read_only_market_data(
-                        timeout=3.0, reason="handed_off_to_paper_engine_after_connect"
-                    )
-                    if not monitor_stopped:
-                        raise RuntimeError(
-                            "read-only monitor did not exit after engine WebSocket connected"
-                        )
-                    save_market_monitor_intent(
-                        self.market_monitor_intent_path, symbol,
-                        mode="paper_monitor" if entries_paused else "paper",
-                    )
+                # The worker may have connected before this listener was attached.
+                # Replay its current open state once; later reconnects arrive as events.
+                initial_status = shared_market_worker.status()
+                initial_ws = getattr(shared_market_worker, "_ws", None)
+                if initial_status.get("websocket_connected") and initial_ws is not None:
+                    shared_event_queue.put(("open", initial_ws, None))
                 while not self.auto_stop_event.is_set():
-                    now = time.monotonic()
-                    if (pending_ping_at is not None
-                            and now - pending_ping_at >= pong_timeout_seconds):
-                        raise websocket.WebSocketTimeoutException(
-                            "WebSocket pong timeout after {} seconds".format(
-                                int(pong_timeout_seconds)
-                            )
+                    if shared_queue_overflow.is_set():
+                        try:
+                            if engine.position is not None:
+                                engine.emergency_close(
+                                    "shared market stream queue overflow; tick continuity lost"
+                                )
+                            else:
+                                engine.halt_for_data_gap(
+                                    symbol, getattr(engine, "position", {}).get("stop")
+                                    if isinstance(engine.position, dict) else None
+                                )
+                            self._persist_paper_engine_state(engine)
+                        except Exception:
+                            try:
+                                engine.emergency_close(
+                                    "shared market stream queue overflow safety fallback"
+                                )
+                                self._persist_paper_engine_state(engine)
+                            except Exception:
+                                pass
+                        self.auto_stop_event.set()
+                        shared_market_worker.stop(reason="paper_shared_queue_overflow")
+                        self._update_engine_health(
+                            worker_phase="halted_shared_queue_overflow",
+                            websocket_connected=False,
+                            last_stream_error="shared_market_event_queue_full",
                         )
-                    if (pending_ping_at is None
-                            and now - last_ping_at >= ping_interval_seconds):
-                        app.ping()
-                        pending_ping_at = now
-                        last_ping_at = now
-                    try:
-                        opcode, payload = app.recv_data(control_frame=True)
-                    except websocket.WebSocketTimeoutException:
-                        continue
-                    if opcode in (websocket.ABNF.OPCODE_TEXT,
-                                  websocket.ABNF.OPCODE_BINARY):
-                        on_message(app, payload)
-                    elif opcode == websocket.ABNF.OPCODE_PONG:
-                        pending_ping_at = None
-                    elif opcode == websocket.ABNF.OPCODE_CLOSE:
-                        if isinstance(payload, bytes) and len(payload) >= 2:
-                            close_code = int.from_bytes(payload[:2], "big")
-                            close_message = payload[2:].decode(
-                                "utf-8", errors="replace"
-                            )[:100]
                         break
-            except Exception as stream_exc:
-                # This runner uses the low-level WebSocket.connect() API, which
-                # raises handshake errors directly and does NOT invoke the
-                # WebSocketApp on_error callback. Therefore proxy fallback must
-                # be armed here, before the next reconnect attempt.
-                cert_failure = (
-                    isinstance(stream_exc, ssl.SSLCertVerificationError)
-                    or "CERTIFICATE_VERIFY_FAILED" in str(stream_exc)
+                    try:
+                        event, event_ws, event_message = shared_event_queue.get(timeout=1.0)
+                    except queue.Empty:
+                        worker_status = shared_market_worker.status()
+                        tls_updates = {
+                            "tls_trust_source": worker_status.get("tls_trust_source"),
+                            "tls_android_system_ca_count": worker_status.get("tls_android_system_ca_count"),
+                            "tls_certificate_verification": worker_status.get("tls_certificate_verification"),
+                            "tls_hostname_verification": worker_status.get("tls_hostname_verification"),
+                            "tls_last_failure": worker_status.get("tls_last_failure"),
+                            "tls_verify_code": worker_status.get("tls_verify_code"),
+                            "tls_verify_message": worker_status.get("tls_verify_message"),
+                            "transport_route": worker_status.get("transport_route"),
+                            "websocket_connected": bool(worker_status.get("websocket_connected")),
+                        }
+                        worker_error = (
+                            worker_status.get("last_error")
+                            or worker_status.get("last_socket_error")
+                        )
+                        if worker_error:
+                            tls_updates["last_stream_error"] = str(worker_error)[:180]
+                        self._update_engine_health(**tls_updates)
+                        if (
+                            not shared_market_thread.is_alive()
+                            or shared_market_worker.stop_event.is_set()
+                            or worker_status.get("worker_phase") in (
+                                "stopped", "unavailable", "stop_timeout"
+                            )
+                        ):
+                            try:
+                                if isinstance(engine.position, dict):
+                                    engine.emergency_close(
+                                        "shared market WebSocket worker exited; position data unavailable"
+                                    )
+                                else:
+                                    engine.halt_for_data_gap(symbol, None)
+                                self._persist_paper_engine_state(engine)
+                            except Exception:
+                                try:
+                                    engine.emergency_close(
+                                        "shared market WebSocket worker exited; safety fallback"
+                                    )
+                                    self._persist_paper_engine_state(engine)
+                                except Exception:
+                                    pass
+                            self.auto_stop_event.set()
+                            self._update_engine_health(
+                                worker_phase="shared_stream_unavailable",
+                                websocket_connected=False,
+                                last_stream_error=(
+                                    worker_status.get("last_error")
+                                    or worker_status.get("worker_exit_reason")
+                                    or "shared_market_worker_exited"
+                                ),
+                            )
+                            break
+                        continue
+                    # A frame may have been dropped while this item was being dequeued.
+                    # Discard this item and let the next loop perform the fail-closed action.
+                    if shared_queue_overflow.is_set():
+                        continue
+                    if event == "open":
+                        socket_key = id(event_ws)
+                        if socket_key not in handled_open_sockets:
+                            handled_open_sockets.add(socket_key)
+                            on_open(event_ws)
+                    elif event == "message":
+                        on_message(event_ws, event_message)
+                    elif event == "close":
+                        close_info = event_message if isinstance(event_message, dict) else {}
+                        on_close(
+                            event_ws,
+                            close_info.get("code"),
+                            close_info.get("reason", ""),
+                        )
+                        break
+            except Exception as shared_loop_exc:
+                detail = "{}: {}".format(
+                    type(shared_loop_exc).__name__, str(shared_loop_exc)[:160]
                 )
-                if cert_failure:
-                    # A certificate-chain failure is not evidence that the proxy
-                    # is broken. The read-only WebSocket succeeds on the default
-                    # proxy route on this Android device, so switching the paper
-                    # engine to a different direct route only changes the peer
-                    # certificate and can make the same TLS failure permanent.
-                    # Keep the known-good default route and report the exact TLS
-                    # failure; never weaken certificate or hostname verification.
-                    market_connection_state["bypass_proxy"] = False
-                    self._update_engine_health(
-                        transport_route="default_proxy_policy",
-                        tls_last_failure="certificate_verification",
-                    )
-                if not self.auto_stop_event.is_set():
-                    on_error(app, stream_exc)
-                detail = "{}: {}".format(type(stream_exc).__name__, str(stream_exc)[:140])
                 self._update_engine_health(
-                    worker_phase="reconnecting", websocket_connected=False,
-                    last_stream_error=detail,
+                    worker_phase="reconnecting",
+                    websocket_connected=False,
+                    last_stream_error="shared_stream_consumer: " + detail,
                 )
                 Clock.schedule_once(
                     lambda dt, value=detail: self.update_auto_status(
-                        "خطای اجرای جریان معاملات؛ تلاش مجدد. علت: " + value
+                        "خطای دریافت موتور از وب‌سوکت مشترک؛ اتصال پایش حفظ می‌شود: " + value
                     ), 0
                 )
             finally:
-                try:
-                    _safe_close_websocket(app)
-                except Exception:
-                    pass
-                on_close(app, close_code, close_message)
-                self._update_engine_health(
-                    websocket_connected=False,
-                    worker_phase=("stopping" if self.auto_stop_event.is_set() else "reconnecting"),
-                )
+                shared_market_worker.remove_event_listener(forward_shared_event)
                 scan_stop.set()
                 scan_thread.join(timeout=2.0)
+                if self.auto_stop_event.is_set():
+                    # Stop the sole socket only after engine safety state has been persisted.
+                    shared_market_worker.stop(reason="paper_engine_stopped")
                 self.auto_ws = None
+                self._update_engine_health(
+                    websocket_connected=bool(
+                        shared_market_worker.status().get("websocket_connected", False)
+                    ) and not self.auto_stop_event.is_set(),
+                    worker_phase=(
+                        "stopping" if self.auto_stop_event.is_set()
+                        else "reconnecting"
+                    ),
+                )
             # Reset backoff only after a genuinely stable session. Resetting it
             # on every single trade caused short-lived sockets to retry forever
             # at the minimum delay, amplifying transient Android DNS failures.
@@ -4436,7 +4546,8 @@ class FuturesAnalyzerApp(App):
                         "گرم‌سازی کامل از نو انجام خواهد شد."
                     ), 0
                 )
-                self.auto_stop_event.wait(attempt_delay)
+                if not shared_stream_active:
+                    self.auto_stop_event.wait(attempt_delay)
 
         # Preserve the reason for a safety halt instead of collapsing every
         # termination into an unexplained generic STOPPED state.
@@ -4888,9 +4999,16 @@ class FuturesAnalyzerApp(App):
         paper_alive = paper_thread is not None and paper_thread.is_alive()
         data_alive = data_thread is not None and data_thread.is_alive()
         if paper_alive:
-            self.update_auto_status(
-                "موتور آزمایشی موجود حفظ شد؛ راه‌اندازی تکراری انجام نشد."
-            )
+            # Reuse the running consumer and apply the persisted mode to its
+            # entry gate. The shared socket remains live for open-position care.
+            resume_paused = mode in ("read_only", "paper_monitor")
+            resume_runner = getattr(self, "start_auto_paper_trader", None)
+            if callable(resume_runner):
+                resume_runner(entries_paused=resume_paused)
+            else:
+                self.update_auto_status(
+                    "موتور آزمایشی موجود حفظ شد؛ راه‌اندازی تکراری انجام نشد."
+                )
             return True
         if mode == "read_only":
             if not data_alive:
@@ -4902,9 +5020,8 @@ class FuturesAnalyzerApp(App):
             self.start_auto_paper_trader(entries_paused=True)
             return True
         if mode == "paper":
-            # Keep the known-good read-only socket alive while the engine makes
-            # its own strict TLS handshake. The monitor is handed off only after
-            # the paper socket actually opens.
+            # Start the read-only collector first; the paper engine then consumes
+            # that exact socket instead of opening a second TLS/WebSocket session.
             if not data_alive:
                 self.start_read_only_market_data()
             if getattr(self, "_paper_auto_start_pending", False):

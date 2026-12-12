@@ -576,9 +576,9 @@ class SafeWebSocketCloseTests(unittest.TestCase):
             self.assertFalse(thread.is_alive())
             self.assertEqual(len(attempts), 2)
             self.assertNotIn("http_no_proxy", attempts[0])
-            self.assertEqual(attempts[1].get("http_no_proxy"), ["api1.tabdeal.org"])
+            self.assertNotIn("http_no_proxy", attempts[1])
             self.assertEqual(
-                worker.status()["transport_route"], "direct_no_proxy_retry"
+                worker.status()["transport_route"], "default_proxy_policy"
             )
 
 
@@ -599,3 +599,92 @@ class ReadOnlyCandleReadinessDiagnosticsTests(unittest.TestCase):
                 "first_partial_candle_pending",
                 snapshot["builder_ready_blockers"],
             )
+
+
+class SharedMarketSocketTests(unittest.TestCase):
+    def test_subscription_list_is_validated_and_keeps_primary_symbol(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            self.assertEqual(
+                worker.set_subscription_symbols(["ETH_USDT", "BTC_USDT", "SOL_USDT"]),
+                ["ETH_USDT", "BTC_USDT", "SOL_USDT"],
+            )
+            self.assertIn("BTC_USDT", worker.status()["subscribed_symbols"])
+            with self.assertRaises(ValueError):
+                worker.set_subscription_symbols(["BTC_USDT", "INVALID"])
+            with self.assertRaises(ValueError):
+                worker.set_subscription_symbols([
+                    "BTC_USDT", "ETH_USDT", "SOL_USDT",
+                    "XRP_USDT", "BNB_USDT", "ADA_USDT",
+                ])
+
+    def test_live_socket_receives_only_new_symbol_subscriptions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            sent = []
+            socket = SimpleNamespace(send=sent.append)
+            worker._ws = socket
+            worker._publish(websocket_connected=True)
+            worker.set_subscription_symbols(["BTC_USDT", "ETH_USDT"])
+            worker.set_subscription_symbols(["BTC_USDT", "ETH_USDT", "SOL_USDT"])
+            self.assertEqual(sent, ["ETH_USDT", "SOL_USDT"])
+
+    def test_external_engine_consumer_keeps_monitor_builder_but_owns_durable_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = str(Path(directory) / "candles.sqlite3")
+            worker = ReadOnlyMarketDataWorker("BTC_USDT", archive)
+            worker.set_external_candle_consumer(True)
+            frame = json.dumps({"trade": {
+                "symbol": "BTC_USDT", "price": "68000",
+                "quantity": "0.01", "timestamp": int(time.time() * 1000),
+            }})
+            with patch("market_data_worker.is_trade_timestamp_fresh", return_value=True):
+                with patch.object(worker.builder, "add_trade", wraps=worker.builder.add_trade) as add:
+                    with patch.object(worker, "_persist_closed_candles") as persist:
+                        outcome = worker.process_message(frame)
+                        worker.flush_closed_candles()
+            self.assertTrue(outcome["accepted"])
+            add.assert_called_once()
+            persist.assert_not_called()
+            self.assertEqual(worker.status()["valid_market_trades"], 1)
+            self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 0)
+
+    def test_any_subscribed_market_trade_refreshes_shared_watchdog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            worker.set_subscription_symbols(["BTC_USDT", "ETH_USDT"])
+            frame = json.dumps({"trade": {
+                "symbol": "ETH_USDT", "price": "2500",
+                "quantity": "0.01", "timestamp": 1,
+            }})
+            with patch("market_data_worker.is_trade_timestamp_fresh", return_value=True):
+                outcome = worker.process_message(frame, now_ms=int(time.time() * 1000))
+            self.assertFalse(outcome["accepted"])
+            self.assertEqual(outcome["reason"], "symbol_mismatch")
+            self.assertEqual(worker.status()["valid_broadcast_trades"], 1)
+            self.assertEqual(worker.status()["valid_market_trades"], 0)
+            self.assertEqual(worker.builder.status()["closed_candles"], 0)
+
+    def test_shared_stream_events_are_fanned_out_without_breaking_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            events = []
+            listener = lambda event, ws, message: events.append((event, ws, message))
+            worker.add_event_listener(listener)
+            socket = object()
+            frame = '{"trade":{"symbol":"ETH_USDT","price":"1","timestamp":1}}'
+            worker._notify_stream_event("open", ws=socket)
+            worker._notify_stream_event("message", ws=socket, message=frame)
+            self.assertEqual(events[0], ("open", socket, None))
+            self.assertEqual(events[1], ("message", socket, frame))
+            self.assertTrue(worker.remove_event_listener(listener))
+            worker._notify_stream_event("close", ws=socket, message={})
+            self.assertEqual(len(events), 2)

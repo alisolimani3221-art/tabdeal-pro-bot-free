@@ -90,16 +90,20 @@ class TabdealApiContractTests(unittest.TestCase):
         self.assertIn("trade-stream-probe-report.json", workflow)
         self.assertIn("Upload redacted trade-stream probe report", workflow)
 
-    def test_websocket_runner_uses_supported_per_socket_timeout_api(self):
+    def test_websocket_runner_uses_single_shared_readonly_socket(self):
         source = self.read("main.py")
+        worker = self.read("market_data_worker.py")
         probe = self.read("trade_stream_probe.py")
-        connect_block = source[source.index("app.connect("):source.index("except Exception as stream_exc:")]
-        self.assertIn('"timeout": 12.0', source)
-        self.assertIn("app.connect(BROADCAST_URL, **connect_options)", connect_block)
-        self.assertIn('connect_options["http_no_proxy"] = ["api1.tabdeal.org"]', source)
-        self.assertIn("app.settimeout(socket_poll_seconds)", connect_block)
-        self.assertIn("app.recv_data(control_frame=True)", connect_block)
-        self.assertIn("app.ping()", connect_block)
+        self.assertIn("shared_market_worker.add_event_listener", source)
+        self.assertIn("shared_market_worker.set_subscription_symbols", source)
+        self.assertIn("shared_event_queue", source)
+        self.assertNotIn("app.connect(", source)
+        self.assertNotIn("websocket.WebSocket(", source)
+        self.assertIn("app.run_forever(**run_options)", worker)
+        self.assertIn('"sslopt": ssl_options', worker)
+        self.assertIn('"ping_interval": 20', worker)
+        self.assertIn('"ping_timeout": 10', worker)
+        self.assertIn("tabdeal_websocket_ssl_options_with_diagnostics", worker)
         # The Android runner must never apply a process-wide default timeout.
         self.assertNotIn("websocket.setdefaulttimeout(", source)
         # The standalone probe may bound its short-lived handshake, but must

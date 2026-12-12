@@ -105,21 +105,27 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
                 "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
             )
 
-    def test_kivy_pause_preserves_worker_and_resume_restores_read_only_only(self):
+    def test_kivy_pause_preserves_workers_and_resume_restores_saved_mode(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         pause_start = source.index("    def on_pause(self):")
         resume_start = source.index("    def on_resume(self):", pause_start)
         start_start = source.index("    def on_start(self):", resume_start)
         pause = source[pause_start:resume_start]
         resume = source[resume_start:start_start]
+        resume_helper_start = source.index("    def _resume_paper_monitor_if_requested")
+        resume_helper_end = source.index("    def _schedule_startup_connection_check", resume_helper_start)
+        resume_helper = source[resume_helper_start:resume_helper_end]
 
         self.assertIn("_start_background_market_service()", pause)
         self.assertNotIn("_stop_auto_worker(", pause)
         self.assertNotIn("_stop_background_market_service()", resume)
-        self.assertIn("load_market_monitor_intent", resume)
+        self.assertIn("_resume_paper_monitor_if_requested()", resume)
         self.assertIn("_schedule_startup_connection_check(0.5)", resume)
-        self.assertIn("start_read_only_market_data()", resume)
+        self.assertNotIn("start_read_only_market_data()", resume)
         self.assertNotIn("start_auto_paper_trader(", resume)
+        self.assertIn('mode == "paper"', resume_helper)
+        self.assertIn("start_auto_paper_trader(entries_paused=False)", resume_helper)
+        self.assertIn("start_read_only_market_data()", resume_helper)
         self.assertIn("_start_background_market_service()", source[source.index("    def start_auto_paper_trader"):pause_start])
 
     def test_closing_ui_keeps_active_market_worker_and_foreground_service(self):
