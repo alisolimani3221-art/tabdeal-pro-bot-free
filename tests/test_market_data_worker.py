@@ -633,11 +633,10 @@ class SharedMarketSocketTests(unittest.TestCase):
             worker.set_subscription_symbols(["BTC_USDT", "ETH_USDT", "SOL_USDT"])
             self.assertEqual(sent, ["ETH_USDT", "SOL_USDT"])
 
-    def test_external_engine_consumer_prevents_duplicate_primary_candle_building(self):
+    def test_external_engine_consumer_keeps_monitor_builder_but_owns_durable_writes(self):
         with tempfile.TemporaryDirectory() as directory:
-            worker = ReadOnlyMarketDataWorker(
-                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
-            )
+            archive = str(Path(directory) / "candles.sqlite3")
+            worker = ReadOnlyMarketDataWorker("BTC_USDT", archive)
             worker.set_external_candle_consumer(True)
             frame = json.dumps({"trade": {
                 "symbol": "BTC_USDT", "price": "68000",
@@ -645,13 +644,14 @@ class SharedMarketSocketTests(unittest.TestCase):
             }})
             with patch("market_data_worker.is_trade_timestamp_fresh", return_value=True):
                 with patch.object(worker.builder, "add_trade", wraps=worker.builder.add_trade) as add:
-                    outcome = worker.process_message(frame)
+                    with patch.object(worker, "_persist_closed_candles") as persist:
+                        outcome = worker.process_message(frame)
+                        worker.flush_closed_candles()
             self.assertTrue(outcome["accepted"])
-            self.assertEqual(outcome["reason"], "delegated_to_shared_engine")
-            self.assertFalse(outcome["builder_updated"])
-            add.assert_not_called()
+            add.assert_called_once()
+            persist.assert_not_called()
             self.assertEqual(worker.status()["valid_market_trades"], 1)
-            self.assertEqual(worker.builder.status()["closed_candles"], 0)
+            self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 0)
 
     def test_any_subscribed_market_trade_refreshes_shared_watchdog(self):
         with tempfile.TemporaryDirectory() as directory:
