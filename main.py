@@ -4385,9 +4385,16 @@ class FuturesAnalyzerApp(App):
                     or "CERTIFICATE_VERIFY_FAILED" in str(stream_exc)
                 )
                 if cert_failure:
-                    market_connection_state["bypass_proxy"] = True
+                    # A certificate-chain failure is not evidence that the proxy
+                    # is broken. The read-only WebSocket succeeds on the default
+                    # proxy route on this Android device, so switching the paper
+                    # engine to a different direct route only changes the peer
+                    # certificate and can make the same TLS failure permanent.
+                    # Keep the known-good default route and report the exact TLS
+                    # failure; never weaken certificate or hostname verification.
+                    market_connection_state["bypass_proxy"] = False
                     self._update_engine_health(
-                        transport_route="direct_no_proxy_retry",
+                        transport_route="default_proxy_policy",
                         tls_last_failure="certificate_verification",
                     )
                 if not self.auto_stop_event.is_set():
