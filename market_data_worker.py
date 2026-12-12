@@ -5,6 +5,7 @@ candle storage. It deliberately has no dependency on paper engines,
 coordinators, signals, intents, account credentials or order APIs.
 """
 import math
+import re
 import ssl
 import socket
 import threading
@@ -636,10 +637,19 @@ class ReadOnlyMarketDataWorker:
                         socket_state["error"] = (
                             socket_state["error"] or "websocket_closed_before_handshake"
                         )
+                    certificate_failure = _is_certificate_verification_error(
+                        socket_state.get("error") or ""
+                    )
                     self._publish(
                         worker_phase="reconnecting",
-                        transport_route="direct_no_proxy_retry",
-                        transport_route_reason="websocket_handshake_timeout",
+                        transport_route=(
+                            "default_proxy_policy" if certificate_failure
+                            else "direct_no_proxy_retry"
+                        ),
+                        transport_route_reason=(
+                            "certificate_verification" if certificate_failure
+                            else "websocket_handshake_timeout"
+                        ),
                         last_error=socket_state["error"],
                         last_socket_error=socket_state["error"],
                     )
