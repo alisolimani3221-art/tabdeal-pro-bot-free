@@ -53,6 +53,7 @@ on:
       - fix/v1.116-openssl-default-ca-trust-20261211
   push:
     branches:
+      - fix/v1.121-preserve-route-after-established-eof
       - feature/v1.121-shared-market-websocket
       - fix/v1.93-readonly-health-callback-20261208
       - fix/v1.94-data-gap-rearm-worker-20261208
