@@ -4853,6 +4853,11 @@ class FuturesAnalyzerApp(App):
         self._monitor_resume_pending = False
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent = load_market_monitor_intent(intent_path)
+        if intent is None and os.path.exists(intent_path):
+            self.update_auto_status(
+                "فایل وضعیت پایش نامعتبر است؛ برای ایمنی پایش خودکار شروع نشد."
+            )
+            return False
         if intent and intent.get("mode") == "stopped":
             self.update_auto_status(
                 "توقف صریح قبلی حفظ شد؛ پایش و موتور تا فرمان دستی شما خاموش می‌مانند."
@@ -4917,6 +4922,7 @@ class FuturesAnalyzerApp(App):
         )
         if not (data_alive or shared_read_only_alive or paper_alive):
             self.start_read_only_market_data()
+            self._schedule_startup_connection_check(0.5)
         return True
 
     def _start_order_book_polling_if_verified(self):
@@ -5004,8 +5010,8 @@ class FuturesAnalyzerApp(App):
         try:
             if getattr(self, "connection", None) is not None:
                 self.connection.text = fa(
-                    "برنامه آماده شد؛ بررسی اتصال به‌صورت خودکار انجام می‌شود. "
-                    "پایش داده و موتور معامله فقط با فرمان دستی شروع می‌شوند."
+                    "برنامه آماده شد؛ بررسی اتصال و پایش فقط‌داده خودکار شروع می‌شوند. "
+                    "موتور آزمایشی فقط با فرمان دستی فعال می‌شود."
                 )
             if getattr(self, "analysis", None) is not None:
                 self.analysis.text = fa(
