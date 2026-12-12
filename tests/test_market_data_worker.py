@@ -220,14 +220,18 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
     def test_early_ssl_handshake_failure_is_not_misreported_as_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             stop_event = threading.Event()
+            attempts = []
 
             class FailingHandshakeWebSocketApp:
                 def __init__(self, url, on_error, **kwargs):
                     self.on_error = on_error
 
                 def run_forever(self, **kwargs):
-                    self.on_error(self, OSError("SSL: UNEXPECTED_EOF_WHILE_READING"))
-                    stop_event.set()
+                    attempts.append(dict(kwargs))
+                    if len(attempts) == 1:
+                        self.on_error(self, OSError("SSL: UNEXPECTED_EOF_WHILE_READING"))
+                    else:
+                        stop_event.set()
 
                 def close(self):
                     stop_event.set()
@@ -243,15 +247,18 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 "websocket": SimpleNamespace(WebSocketApp=FailingHandshakeWebSocketApp)
             }):
                 thread.start()
-                thread.join(timeout=2.5)
+                thread.join(timeout=3.5)
             self.assertFalse(thread.is_alive())
             status = worker.status()
             self.assertIn("UNEXPECTED_EOF_WHILE_READING", status["last_socket_error"])
             self.assertNotEqual(status["last_error"], "websocket_handshake_timeout")
-            self.assertEqual(status["connection_attempts"], 1)
+            self.assertGreaterEqual(status["connection_attempts"], 2)
             self.assertEqual(status["transport_route"], "direct_no_proxy_retry")
             self.assertEqual(
                 status["transport_route_reason"], "websocket_transport_error"
+            )
+            self.assertEqual(
+                attempts[1].get("http_no_proxy"), ["api1.tabdeal.org"]
             )
 
     def test_successful_handshake_cancels_timeout_close(self):
