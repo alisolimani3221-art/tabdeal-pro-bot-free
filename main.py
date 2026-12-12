@@ -4429,13 +4429,18 @@ class FuturesAnalyzerApp(App):
                             "tls_android_system_ca_count": worker_status.get("tls_android_system_ca_count"),
                             "tls_certificate_verification": worker_status.get("tls_certificate_verification"),
                             "tls_hostname_verification": worker_status.get("tls_hostname_verification"),
+                            "tls_last_failure": worker_status.get("tls_last_failure"),
+                            "tls_verify_code": worker_status.get("tls_verify_code"),
+                            "tls_verify_message": worker_status.get("tls_verify_message"),
                             "transport_route": worker_status.get("transport_route"),
                             "websocket_connected": bool(worker_status.get("websocket_connected")),
                         }
-                        if worker_status.get("last_error"):
-                            tls_updates["last_stream_error"] = str(
-                                worker_status.get("last_error")
-                            )[:180]
+                        worker_error = (
+                            worker_status.get("last_error")
+                            or worker_status.get("last_socket_error")
+                        )
+                        if worker_error:
+                            tls_updates["last_stream_error"] = str(worker_error)[:180]
                         self._update_engine_health(**tls_updates)
                         if (
                             not shared_market_thread.is_alive()
@@ -4471,6 +4476,10 @@ class FuturesAnalyzerApp(App):
                                 ),
                             )
                             break
+                        continue
+                    # A frame may have been dropped while this item was being dequeued.
+                    # Discard this item and let the next loop perform the fail-closed action.
+                    if shared_queue_overflow.is_set():
                         continue
                     if event == "open":
                         socket_key = id(event_ws)
