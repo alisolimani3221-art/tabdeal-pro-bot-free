@@ -437,6 +437,30 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(analysis_rows[0][0], 124 * 60_000)
         self.assertEqual(builder.status()["history_clear_count"], 0)
 
+    def test_restored_23_closed_candles_are_ready_on_adjacent_live_resume(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        rows = []
+        for minute in range(100, 123):
+            rows.append([minute * 60_000, 100.0, 101.0, 99.0, 100.5, 10.0])
+        self.assertEqual(builder.restore_closed_candles(rows), 23)
+
+        # The first live bucket is forming and may be partial, but the analyzer
+        # excludes its final row. The 23 archived closed bars remain contiguous.
+        resumed = builder.add_trade(self.trade(123, second=5, price=101.0))
+        self.assertTrue(resumed["accepted"])
+        self.assertFalse(resumed["gap_detected"])
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.status()["usable_closed_candles"], 23)
+        analysis = analyze_klines(builder.candles_for_analysis())
+        self.assertEqual(analysis["closed_candles"], 23)
+
+        # Never promote the partially observed resume bucket to a closed bar.
+        # At its rollover, the next full candle starts a new contiguous warm-up.
+        builder.add_trade(self.trade(124, second=5, price=101.5))
+        self.assertFalse(builder.is_ready)
+        self.assertTrue(builder.status()["fresh_contiguous_required"])
+        self.assertEqual(builder.status()["usable_closed_candles"], 0)
+
     def test_restores_a_single_closed_candle_and_discards_first_partial_bucket(self):
         builder = TradeCandleBuilder("BTC_USDT")
         row = [[100 * 60_000, 100, 102, 99, 101, 4]]
