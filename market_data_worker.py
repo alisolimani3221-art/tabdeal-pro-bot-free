@@ -476,12 +476,21 @@ class ReadOnlyMarketDataWorker:
                 try:
                     # One worker-owned socket carries every required market.
                     # Subscribe each symbol with the verified plain-text protocol.
-                    with self._lock:
-                        subscription_symbols = tuple(self._subscription_symbols)
-                    for subscribed_symbol in subscription_symbols:
-                        ws.send(subscribed_symbol)
+                    sent_symbols = set()
+                    while True:
+                        with self._lock:
+                            subscription_symbols = tuple(self._subscription_symbols)
+                        pending_symbols = [
+                            value for value in subscription_symbols
+                            if value not in sent_symbols
+                        ]
+                        if not pending_symbols:
+                            break
+                        for subscribed_symbol in pending_symbols:
+                            ws.send(subscribed_symbol)
+                            sent_symbols.add(subscribed_symbol)
                     self._publish(
-                        subscribed_symbols=list(subscription_symbols),
+                        subscribed_symbols=list(sent_symbols),
                         worker_phase="connected_waiting_for_trade",
                         websocket_connected=True, retry_attempt=attempt,
                         last_error="",
