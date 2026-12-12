@@ -129,6 +129,7 @@ class ReadOnlyMarketDataWorker:
         self._ws = None
         self._event_listeners = []
         self._subscription_symbols = (self.symbol,)
+        self._external_candle_consumer = False
         # Session-local counters reset when Android recreates this worker. Keep
         # an explicit session marker and startup restore snapshot so a fresh
         # worker cannot be mistaken for an in-session candle-history reset.
@@ -222,6 +223,12 @@ class ReadOnlyMarketDataWorker:
             except Exception:
                 # A consumer must not be able to kill the sole market socket.
                 continue
+
+    def set_external_candle_consumer(self, enabled=True):
+        """Delegate primary candle mutation to the attached paper coordinator."""
+        with self._lock:
+            self._external_candle_consumer = bool(enabled)
+        return self._external_candle_consumer
 
     def set_subscription_symbols(self, symbols):
         """Expand the worker-owned broadcast subscription without opening another socket."""
@@ -372,6 +379,17 @@ class ReadOnlyMarketDataWorker:
             return {"accepted": False, "reason": "symbol_mismatch"}
 
         with self._lock:
+            if self._external_candle_consumer:
+                self._publish(
+                    valid_market_trades=self._health["valid_market_trades"] + 1,
+                    last_trade_timestamp_ms=parsed["timestamp_ms"],
+                    last_valid_trade_at_ms=received_at_ms,
+                )
+                return {
+                    "accepted": True,
+                    "reason": "delegated_to_shared_engine",
+                    "builder_updated": False,
+                }
             previous_latest_closed = (
                 self.builder.closed[-1][0] if self.builder.closed else None
             )
