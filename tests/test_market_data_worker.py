@@ -590,6 +590,7 @@ class SafeWebSocketCloseTests(unittest.TestCase):
             self.assertEqual(
                 worker.status()["transport_route"], "direct_no_proxy_retry"
             )
+            self.assertTrue(worker._use_android_system_roots)
 
 
 if __name__ == "__main__":

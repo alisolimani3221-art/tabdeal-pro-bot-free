@@ -141,6 +141,19 @@ class AndroidWebSocketTLSTests(unittest.TestCase):
         self.assertTrue(diagnostics["openssl_version"].startswith("OpenSSL"))
         self.assertEqual(diagnostics["ca_crl_count"], 0)
 
+    def test_certifi_only_mode_skips_android_store_and_keeps_strict_verification(self):
+        with tempfile.NamedTemporaryFile() as bundle:
+            self._write_bundle(bundle.name)
+            with patch("android_tls._android_system_ca_pems", side_effect=AssertionError("must not load Android roots")):
+                context, diagnostics = _build_tabdeal_websocket_context(
+                    bundle.name, app_dir="/nonexistent",
+                    include_android_system_roots=False,
+                )
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(diagnostics["trust_source"], "certifi_bundle")
+        self.assertEqual(diagnostics["android_system_ca_count"], 0)
+
     def test_invalid_android_certificate_is_ignored_but_certifi_remains_required(self):
         with tempfile.NamedTemporaryFile() as bundle:
             self._write_bundle(bundle.name)

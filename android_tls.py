@@ -95,7 +95,8 @@ def _android_system_ca_pems():
         return []
 
 
-def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None):
+def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None,
+                                    include_android_system_roots=True):
     """Build a strict TLS 1.2 SSL context using certifi plus Android platform roots.
 
     The REST adapter already succeeds with TLS 1.2 on api1.tabdeal.org. Keep the
@@ -110,7 +111,15 @@ def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None)
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
 
-    pems = _android_system_ca_pems() if android_ca_pems is None else list(android_ca_pems)
+    # The Linux CI probe succeeds with certifi alone, while some Android
+    # OpenSSL builds fail path construction when platform roots are merged.
+    # Keep both trust modes strict and let the caller retry the alternate set.
+    if not isinstance(include_android_system_roots, bool):
+        raise ValueError("include_android_system_roots must be bool")
+    pems = (
+        (_android_system_ca_pems() if android_ca_pems is None else list(android_ca_pems))
+        if include_android_system_roots else []
+    )
     loaded_android_roots = 0
     for pem in pems:
         try:
@@ -138,9 +147,14 @@ def _build_tabdeal_websocket_context(cafile, app_dir=None, android_ca_pems=None)
     }
 
 
-def tabdeal_websocket_ssl_options_with_diagnostics(cafile, app_dir=None):
+def tabdeal_websocket_ssl_options_with_diagnostics(
+    cafile, app_dir=None, include_android_system_roots=True
+):
     """Return strict websocket-client options and non-secret trust diagnostics."""
-    context, diagnostics = _build_tabdeal_websocket_context(cafile, app_dir=app_dir)
+    context, diagnostics = _build_tabdeal_websocket_context(
+        cafile, app_dir=app_dir,
+        include_android_system_roots=include_android_system_roots,
+    )
     return (
         {
             "context": context,

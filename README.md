@@ -2,12 +2,12 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current development status (1.114)
-- Active validation branch: `fix/v1.114-lifecycle-state-machine-20261211`. App/build/diagnostics version is 1.114 (Android versionCode 1114).
+## Current development status (1.116)
+- Active validation branch: `fix/v1.114-lifecycle-state-machine-20261211`. App/build/diagnostics version is 1.116 (Android versionCode 1116).
 - The current policy is manual: data-only monitoring and the paper engine start only after their respective explicit button actions. Relaunch restores the saved symbol and intent but never starts either worker automatically.
 - v1.114 targets stale-worker reuse after stop/crash, distinguishes independent read-only monitoring from shared paper-stream monitoring, and imports a valid legacy JSON candle cache into the durable SQLite archive before starting the independent monitor.
 - Archived candle count is historical storage only; it is never substituted for the contiguous analysis window required for indicators or the 23-candle entry gate. A confirmed data gap requires fresh contiguous warm-up because no validated public historical kline endpoint is available.
-- The strict WebSocket TLS path and cancellation fixes are code-level mitigations, not proof of stable connectivity on the user's Android device. The v1.114 build is not considered ready until regression tests, signed APK verification, and device checks pass.
+- WebSocket TLS now tries the bundled certifi trust set first, then retries with Android system roots added after a certificate-verification failure. Both modes keep certificate and hostname verification mandatory; neither mode disables TLS checks. Proxy bypass remains a separate transport fallback. This is a targeted Android compatibility mitigation, not proof of stable connectivity until the user's device confirms it.
 - Live exchange order placement remains disabled.
 
 ## Historical v1.96 behavior — superseded by manual startup policy

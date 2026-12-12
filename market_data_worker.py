@@ -126,6 +126,9 @@ class ReadOnlyMarketDataWorker:
         self.builder = TradeCandleBuilder(self.symbol, max_candles=2000)
         self._lock = threading.RLock()
         self._ws = None
+        # Start with certifi only, then add Android system roots after a
+        # strict verification failure. Both modes require hostname validation.
+        self._use_android_system_roots = False
         # Session-local counters reset when Android recreates this worker. Keep
         # an explicit session marker and startup restore snapshot so a fresh
         # worker cannot be mistaken for an in-session candle-history reset.
@@ -420,6 +423,8 @@ class ReadOnlyMarketDataWorker:
                 # inherited HTTP(S)_PROXY setting or a proxy returning EOF/502.
                 # Retry this host without an HTTP proxy on the next attempt.
                 # This changes routing only; certificate and hostname checks stay strict.
+                if _is_certificate_verification_error(error):
+                    self._use_android_system_roots = True
                 self._publish(
                     transport_route="direct_no_proxy_retry",
                     transport_route_reason=(
@@ -482,7 +487,8 @@ class ReadOnlyMarketDataWorker:
                     connection_attempts=attempt,
                 )
                 ssl_options, tls_diagnostics = tabdeal_websocket_ssl_options_with_diagnostics(
-                    certifi.where()
+                    certifi.where(),
+                    include_android_system_roots=self._use_android_system_roots,
                 )
                 self._publish(
                     tls_trust_source=tls_diagnostics["trust_source"],
@@ -509,6 +515,8 @@ class ReadOnlyMarketDataWorker:
                         socket_state["error"] = "{}: {}".format(
                             type(exc).__name__, str(exc)[:160]
                         )
+                        if _is_certificate_verification_error(exc):
+                            self._use_android_system_roots = True
                         self._publish(
                             transport_route="direct_no_proxy_retry",
                             transport_route_reason=(
