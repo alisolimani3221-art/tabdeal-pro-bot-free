@@ -413,6 +413,24 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
             [1, 1],
         )
 
+    def test_shared_worker_owned_builder_is_not_reset_twice(self):
+        coordinator = self.make_coordinator()
+        for symbol in coordinator.symbols:
+            state = coordinator.states[symbol]
+            state["builder"].is_ready = True
+            coordinator.on_trade(self.trade(symbol), received_at=10)
+
+        coordinator.reset_after_reconnect(builder_owned_symbols={"BTC_USDT"})
+
+        # The shared WebSocket worker resets BTC in its own on_open callback.
+        # The coordinator resets only the secondary ETH builder, while still
+        # invalidating both symbols' old snapshots and pending ticks.
+        self.assertEqual(coordinator.states["BTC_USDT"]["builder"].resets, 0)
+        self.assertEqual(coordinator.states["ETH_USDT"]["builder"].resets, 1)
+        self.assertEqual(coordinator.candidate_snapshots(now=11), [])
+        self.assertIsNone(coordinator.states["BTC_USDT"]["pending_tick"])
+        self.assertIsNone(coordinator.states["ETH_USDT"]["pending_tick"])
+
     def test_duplicate_symbols_and_invalid_universe_are_rejected(self):
         for symbols in ((), ("BTC_USDT", "BTC_USDT"),
                         ("BTC/USDT", "ETH_USDT")):
