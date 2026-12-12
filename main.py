@@ -2734,7 +2734,7 @@ class FuturesAnalyzerApp(App):
         popup.open()
 
     def start_auto_paper_trader(self, entries_paused=False):
-        """Start the paper worker; entries are enabled only by an explicit manual tap."""
+        """Start or resume the paper consumer on the shared read-only market stream."""
         # Do not reset live telemetry when the operator taps Start again
         # while the existing worker is still running.
         if self.auto_trader_thread is not None and self.auto_trader_thread.is_alive():
@@ -3269,7 +3269,7 @@ class FuturesAnalyzerApp(App):
             return None
 
     def _paper_stream_worker(self, symbol, builder, engine):
-        """Reconnect public trade stream and simulate only after gap-free warm-up."""
+        """Consume the read-only worker's shared broadcast stream and simulate safely."""
         try:
             import websocket
         except Exception:
@@ -4994,9 +4994,16 @@ class FuturesAnalyzerApp(App):
         paper_alive = paper_thread is not None and paper_thread.is_alive()
         data_alive = data_thread is not None and data_thread.is_alive()
         if paper_alive:
-            self.update_auto_status(
-                "موتور آزمایشی موجود حفظ شد؛ راه‌اندازی تکراری انجام نشد."
-            )
+            # Reuse the running consumer and apply the persisted mode to its
+            # entry gate. The shared socket remains live for open-position care.
+            resume_paused = mode in ("read_only", "paper_monitor")
+            resume_runner = getattr(self, "start_auto_paper_trader", None)
+            if callable(resume_runner):
+                resume_runner(entries_paused=resume_paused)
+            else:
+                self.update_auto_status(
+                    "موتور آزمایشی موجود حفظ شد؛ راه‌اندازی تکراری انجام نشد."
+                )
             return True
         if mode == "read_only":
             if not data_alive:
@@ -5008,9 +5015,8 @@ class FuturesAnalyzerApp(App):
             self.start_auto_paper_trader(entries_paused=True)
             return True
         if mode == "paper":
-            # Keep the known-good read-only socket alive while the engine makes
-            # its own strict TLS handshake. The monitor is handed off only after
-            # the paper socket actually opens.
+            # Start the read-only collector first; the paper engine then consumes
+            # that exact socket instead of opening a second TLS/WebSocket session.
             if not data_alive:
                 self.start_read_only_market_data()
             if getattr(self, "_paper_auto_start_pending", False):
