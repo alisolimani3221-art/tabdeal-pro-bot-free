@@ -633,6 +633,24 @@ class SharedMarketSocketTests(unittest.TestCase):
             worker.set_subscription_symbols(["BTC_USDT", "ETH_USDT", "SOL_USDT"])
             self.assertEqual(sent, ["ETH_USDT", "SOL_USDT"])
 
+    def test_any_subscribed_market_trade_refreshes_shared_watchdog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            worker.set_subscription_symbols(["BTC_USDT", "ETH_USDT"])
+            frame = json.dumps({"trade": {
+                "symbol": "ETH_USDT", "price": "2500",
+                "quantity": "0.01", "timestamp": 1,
+            }})
+            with patch("market_data_worker.is_trade_timestamp_fresh", return_value=True):
+                outcome = worker.process_message(frame, now_ms=int(time.time() * 1000))
+            self.assertFalse(outcome["accepted"])
+            self.assertEqual(outcome["reason"], "symbol_mismatch")
+            self.assertEqual(worker.status()["valid_broadcast_trades"], 1)
+            self.assertEqual(worker.status()["valid_market_trades"], 0)
+            self.assertEqual(worker.builder.status()["closed_candles"], 0)
+
     def test_shared_stream_events_are_fanned_out_without_breaking_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = ReadOnlyMarketDataWorker(
