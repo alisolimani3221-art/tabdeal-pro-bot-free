@@ -3539,10 +3539,22 @@ class FuturesAnalyzerApp(App):
                             last_stream_error="subscription_send_failed: " + detail,
                         )
                         raise
+                worker_tls = shared_market_worker.status() if shared_stream_active else {}
+                if shared_stream_active:
+                    self._update_engine_health(
+                        tls_trust_source=worker_tls.get("tls_trust_source"),
+                        tls_android_system_ca_count=worker_tls.get("tls_android_system_ca_count"),
+                        tls_certificate_verification=worker_tls.get("tls_certificate_verification"),
+                        tls_hostname_verification=worker_tls.get("tls_hostname_verification"),
+                        transport_route=worker_tls.get("transport_route"),
+                        shared_websocket_owner="read_only_market_data_worker",
+                        shared_websocket=True,
+                    )
                 Clock.schedule_once(
                     lambda dt: self.update_auto_status(
-                        "اتصال برقرار شد: " + symbol + ". در حال بررسی پیوستگی داده‌ها؛ " 
-                        "در صورت نبود شکاف، کندل‌های معتبر قبلی حفظ می‌شوند."
+                        "وب‌سوکت مشترک پایش و موتور متصل شد: " + symbol + ". "
+                        "در حال بررسی پیوستگی داده‌ها؛ در صورت نبود شکاف، "
+                        "کندل‌های معتبر قبلی حفظ می‌شوند."
                     ), 0
                 )
 
