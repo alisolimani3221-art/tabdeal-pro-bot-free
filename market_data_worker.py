@@ -532,14 +532,19 @@ class ReadOnlyMarketDataWorker:
                 # transport errors may try the direct route; verification stays
                 # mandatory on every attempt.
                 certificate_failure = _is_certificate_verification_error(error)
+                # Only change proxy route when the connection failed before
+                # on_open. An EOF/reset on an already-established socket is a
+                # transient stream failure, not evidence that the proxy is bad.
+                current_route = self.status().get("transport_route") or "default_proxy_policy"
                 self._publish(
                     transport_route=(
                         "default_proxy_policy" if certificate_failure
-                        else "direct_no_proxy_retry"
+                        else (current_route if socket_state["opened"] else "direct_no_proxy_retry")
                     ),
                     transport_route_reason=(
                         "certificate_verification" if certificate_failure
-                        else "websocket_transport_error"
+                        else ("established_socket_transport_error" if socket_state["opened"]
+                              else "websocket_transport_error")
                     ),
                     **(
                         {"tls_last_failure": "certificate_verification",
@@ -631,14 +636,16 @@ class ReadOnlyMarketDataWorker:
                             type(exc).__name__, str(exc)[:160]
                         )
                         certificate_failure = _is_certificate_verification_error(exc)
+                        current_route = self.status().get("transport_route") or "default_proxy_policy"
                         self._publish(
                             transport_route=(
                                 "default_proxy_policy" if certificate_failure
-                                else "direct_no_proxy_retry"
+                                else (current_route if socket_state["opened"] else "direct_no_proxy_retry")
                             ),
                             transport_route_reason=(
                                 "certificate_verification" if certificate_failure
-                                else "socket_thread_exception"
+                                else ("established_socket_thread_exception" if socket_state["opened"]
+                                      else "socket_thread_exception")
                             ),
                             last_error=socket_state["error"],
                             last_socket_error=socket_state["error"],
