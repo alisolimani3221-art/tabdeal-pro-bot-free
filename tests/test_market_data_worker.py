@@ -684,13 +684,15 @@ class SharedMarketSocketTests(unittest.TestCase):
                 "symbol": "BTC_USDT", "price": "68000",
                 "quantity": "0.01", "timestamp": int(time.time() * 1000),
             }})
+            builder = worker.builder
             with patch("market_data_worker.is_trade_timestamp_fresh", return_value=True):
-                with patch.object(worker.builder, "add_trade", wraps=worker.builder.add_trade) as add:
-                    with patch.object(worker, "_persist_closed_candles") as persist:
-                        outcome = worker.process_message(frame)
-                        worker.flush_closed_candles()
+                with patch.object(worker, "_persist_closed_candles") as persist:
+                    outcome = worker.process_message(frame)
+                    worker.flush_closed_candles()
             self.assertTrue(outcome["accepted"])
-            add.assert_called_once()
+            self.assertIsNotNone(builder.current)
+            self.assertEqual(builder.current["symbol"], "BTC_USDT")
+            self.assertEqual(worker.status()["valid_market_trades"], 1)
             persist.assert_not_called()
             self.assertEqual(worker.status()["valid_market_trades"], 1)
             self.assertEqual(count_closed_candles(archive, "BTC_USDT"), 0)
