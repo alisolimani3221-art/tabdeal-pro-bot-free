@@ -3283,16 +3283,26 @@ class FuturesAnalyzerApp(App):
 
         # A persisted position may have crossed protective levels while the
         # process was stopped. Only its own market can reconcile that gap.
-        recovered_open_symbol = (engine.position.get("symbol")
-                                 if isinstance(engine.position, dict) else None)
+        recovered_position_raw = (
+            engine.position.get("symbol")
+            if isinstance(engine.position, dict) else None
+        )
+        # Persisted symbols can come from older app versions or externalized
+        # state. Normalize case/whitespace before comparing against exchangeInfo
+        # and the worker's uppercase subscription set.
+        recovered_open_symbol = (
+            recovered_position_raw.strip().upper()
+            if isinstance(recovered_position_raw, str) and recovered_position_raw.strip()
+            else recovered_position_raw
+        )
+        symbol = str(symbol).strip().upper()
         # Process-restored positions always need explicit reconciliation. A
         # separate flag prevents a brief in-process socket reconnect from being
         # mistaken for an app-process restart.
         startup_recovered_open_symbol = recovered_open_symbol
         reconnect_force_close_symbol = None
-        # The exchange broadcast accepts one plain-text subscription per
-        # symbol on the same socket. Resolve active contracts first; cap this
-        # rollout at two because that is the largest verified simultaneous set.
+        # The exchange broadcast accepts up to five individually verified
+        # plain-text subscriptions on the same socket.
         verified_symbols = set(getattr(self, "verified_market_symbols", set()) or ())
         if not verified_symbols:
             try:
@@ -3318,23 +3328,51 @@ class FuturesAnalyzerApp(App):
                     )
                 )
         subscription_symbols = select_broadcast_symbols(symbol, verified_symbols)
+        active_verified = {
+            value.strip().upper() for value in verified_symbols
+            if isinstance(value, str) and value.strip()
+        }
+        recovered_position_verified = (
+            recovered_open_symbol in active_verified
+            if isinstance(recovered_open_symbol, str) else recovered_open_symbol is None
+        )
         # Keep a restored position market subscribed alongside the UI-selected
         # market; otherwise its protective stop/target could be left unmanaged.
         if recovered_open_symbol and recovered_open_symbol != symbol:
-            active_verified = {
-                value.strip().upper() for value in verified_symbols
-                if isinstance(value, str)
-            }
-            if recovered_open_symbol in active_verified:
+            if recovered_position_verified:
                 subscription_symbols = include_required_symbol(
                     subscription_symbols, recovered_open_symbol
                 )
+        selection_reason = (
+            "no_open_position" if recovered_open_symbol is None
+            else (
+                "required_position_symbol_subscribed"
+                if recovered_open_symbol in subscription_symbols
+                else (
+                    "required_position_symbol_not_verified"
+                    if not recovered_position_verified
+                    else "required_position_symbol_missing_after_selection"
+                )
+            )
+        )
+        self._update_engine_health(
+            recovered_position_symbol=(
+                recovered_open_symbol if isinstance(recovered_open_symbol, str) else ""
+            ),
+            recovered_position_symbol_verified=bool(recovered_position_verified),
+            subscription_selection_reason=selection_reason,
+            candidate_symbols=list(subscription_symbols),
+        )
         if recovered_open_symbol is not None and recovered_open_symbol not in subscription_symbols:
             self.auto_stop_event.set()
             self._update_engine_health(
                 worker_phase="blocked_unsubscribed_open_position",
                 subscribed_symbols=list(subscription_symbols),
-                last_stream_error="recovered_position_symbol_not_subscribed:" + recovered_open_symbol,
+                last_stream_error=(
+                    "recovered_position_symbol_not_subscribed:{}; reason={}; verified={}".format(
+                        recovered_open_symbol, selection_reason, recovered_position_verified
+                    )
+                ),
             )
             Clock.schedule_once(
                 lambda dt, value=recovered_open_symbol: self.update_auto_status(
