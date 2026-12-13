@@ -1,6 +1,7 @@
 """Regression tests for strict TLS diagnostics on the shared market socket."""
 from pathlib import Path
 import unittest
+import re
 
 
 class TLSVerifyDiagnosticsTests(unittest.TestCase):
@@ -29,8 +30,11 @@ class TLSVerifyDiagnosticsTests(unittest.TestCase):
     def test_app_and_diagnostic_versions_are_aligned(self):
         source = Path("main.py").read_text(encoding="utf-8")
         diagnostics = Path("ai_diagnostics.py").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "1.124"', source)
-        self.assertIn('APP_VERSION = "1.124"', diagnostics)
+        app_version = re.search(r'APP_VERSION = "([0-9.]+)"', source)
+        diagnostic_version = re.search(r'APP_VERSION = "([0-9.]+)"', diagnostics)
+        self.assertIsNotNone(app_version)
+        self.assertIsNotNone(diagnostic_version)
+        self.assertEqual(app_version.group(1), diagnostic_version.group(1))
 
 
 if __name__ == "__main__":
