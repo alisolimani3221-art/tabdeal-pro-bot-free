@@ -2406,7 +2406,16 @@ class FuturesAnalyzerApp(App):
                 if getattr(self, "read_only_market_data_worker", None) is not worker:
                     return
                 try:
-                    live_builder = builder.status()
+                    if getattr(self, "read_only_shared_stream_mode", False):
+                        coordinator = getattr(self, "auto_multi_symbol_coordinator", None)
+                        market_status = (
+                            coordinator.status().get(symbol, {})
+                            if coordinator is not None else {}
+                        )
+                        live_builder = market_status.get("builder", {})
+                    else:
+                        with worker._lock:
+                            live_builder = builder.status()
                 except Exception:
                     live_builder = {}
                 phase = snapshot.get("worker_phase", "running")
