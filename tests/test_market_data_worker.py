@@ -690,7 +690,7 @@ class SharedMarketSocketTests(unittest.TestCase):
                     outcome = worker.process_message(frame)
                     worker.flush_closed_candles()
             self.assertTrue(outcome["accepted"])
-            self.assertEqual(outcome["reason"], "delegated_to_external_consumer")
+            self.assertEqual(outcome["builder"]["reason"], "delegated_to_external_consumer")
             self.assertIsNone(builder.current)
             self.assertEqual(worker.status()["valid_market_trades"], 1)
             persist.assert_not_called()
