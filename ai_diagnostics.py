@@ -267,6 +267,7 @@ def build_worker_status_line(app):
         "ACTIVE": "فعال",
         "WARMING_UP": "در حال تکمیل تاریخچه کندل",
         "WAITING_FOR_FIRST_SCAN": "آماده تحلیل؛ در انتظار اسکن",
+        "analysis_ready_no_candidates": "تحلیل آماده؛ فعلاً نامزد ورود ندارد",
         "SCAN_STALE": "اسکن قدیمی",
         "SELECTED_SYMBOL_STALE": "داده نماد انتخابی قدیمی",
         "WAITING_FOR_SELECTED_SYMBOL_TRADE": "در انتظار معامله نماد انتخابی",
@@ -709,7 +710,17 @@ def build_engine_health_report_lines(app):
         "کندل‌های معتبر برای تحلیل پس از شکاف فقط داده: {}/۲۳".format(
             data["builder_analysis_usable_closed_candles"]
         ),
-        "نیاز به تاریخچه تازه پس از شکاف فقط داده: " + str(data["builder_fresh_contiguous_required"]),
+        "الزام به استفاده از تاریخچه پیوسته تازه پس از شکاف: " + str(data["builder_fresh_contiguous_required"]),
+        "وضعیت تکمیل تاریخچه تازه پس از شکاف: " + (
+            "تکمیل شده" if (
+                data["builder_fresh_contiguous_required"]
+                and data["builder_ready"]
+                and data["builder_analysis_usable_closed_candles"] >= 23
+            ) else (
+                "در حال تکمیل" if data["builder_fresh_contiguous_required"]
+                else "الزام فعال نیست"
+            )
+        ),
         "آمادگی کندل‌ساز فقط داده: " + str(data["builder_ready"]),
         "مانع آمادگی کندل‌ساز فقط داده: " + (
             ",".join(data["builder_ready_blockers"])
