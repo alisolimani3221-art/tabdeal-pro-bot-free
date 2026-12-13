@@ -3291,9 +3291,8 @@ class FuturesAnalyzerApp(App):
         # state. Normalize case/whitespace before comparing against exchangeInfo
         # and the worker's uppercase subscription set.
         recovered_open_symbol = (
-            recovered_position_raw.strip().upper()
-            if isinstance(recovered_position_raw, str) and recovered_position_raw.strip()
-            else recovered_position_raw
+            str(recovered_position_raw).strip().upper()
+            if recovered_position_raw is not None else None
         )
         symbol = str(symbol).strip().upper()
         # Process-restored positions always need explicit reconciliation. A
