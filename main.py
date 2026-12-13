@@ -92,7 +92,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.124"  # Retain verified candle history after post-finalization timestamp gaps
+APP_VERSION = "1.125"  # Retain verified candle history after post-finalization timestamp gaps
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -4260,6 +4260,21 @@ class FuturesAnalyzerApp(App):
                         )
                     candidates = coordinator.candidate_snapshots(now=now)
                     if not candidates:
+                        # The market data and 23-candle gate are ready, but no
+                        # symbol currently qualifies as an entry candidate.
+                        # Publish this completed evaluation so diagnostics do
+                        # not misleadingly remain at "waiting_for_scan".
+                        last_scan = now
+                        self._update_engine_health(
+                            worker_phase="analysis_ready_no_candidates",
+                            last_scan_at=last_scan,
+                            builder_ready=True,
+                            candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
+                            retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                            candidate_count=0,
+                            candidate_symbols=[],
+                            per_symbol_health=market_status,
+                        )
                         if scan_stop.wait(0.25):
                             return
                         continue
