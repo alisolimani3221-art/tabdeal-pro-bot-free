@@ -1098,5 +1098,19 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("shared_market_worker.stop", worker)
         self.assertNotIn("app.connect(", worker)
         self.assertNotIn("websocket.WebSocket(", worker)
+    def test_open_position_tick_state_is_checkpointed_even_without_exit_event(self):
+        source = Path("main.py").read_text(encoding="utf-8")
+        tick_at = source.index("tick_event = coordinator.reconcile_tick(")
+        checkpoint_at = source.index("if tick_event or tick_checkpoint_due:", tick_at)
+        persist_at = source.index("self._persist_paper_engine_state(engine)", checkpoint_at)
+        close_branch_at = source.index("if tick_event:", persist_at)
+        self.assertLess(tick_at, checkpoint_at)
+        self.assertLess(checkpoint_at, persist_at)
+        self.assertLess(persist_at, close_branch_at)
+        checkpoint_block = source[checkpoint_at:close_branch_at]
+        self.assertIn("engine.position is not None", checkpoint_block)
+        self.assertIn("_last_paper_position_checkpoint", checkpoint_block)
+        self.assertIn(">= 1.0", checkpoint_block)
+
 if __name__ == "__main__":
     unittest.main()
