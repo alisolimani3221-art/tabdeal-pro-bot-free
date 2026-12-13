@@ -504,19 +504,23 @@ class SafeWebSocketCloseTests(unittest.TestCase):
         raw = RawSocket()
         app_socket = SimpleNamespace(sock=raw)
         app = SimpleNamespace(sock=app_socket, keep_running=True)
+        app.run_forever = lambda **kwargs: None
         def close():
             app.keep_running = False
+            app.sock = None
             calls.append(("app_close", None))
         app.close = close
         self.assertTrue(_safe_close_websocket(app))
         self.assertEqual(calls[0][0], "shutdown")
         self.assertEqual(calls[1][0], "raw_close")
-        self.assertEqual(calls[2][0], "app_close")
+        self.assertEqual(len(calls), 2)
         self.assertFalse(app.keep_running)
+        self.assertIs(app.sock, app_socket)
 
     def test_app_without_socket_still_receives_shutdown_request(self):
         from market_data_worker import _safe_close_websocket
         app = SimpleNamespace(sock=None, keep_running=True)
+        app.run_forever = lambda **kwargs: None
         app.close = lambda: setattr(app, "keep_running", False)
         self.assertTrue(_safe_close_websocket(app))
         self.assertFalse(app.keep_running)
@@ -524,9 +528,29 @@ class SafeWebSocketCloseTests(unittest.TestCase):
     def test_cleared_transport_still_receives_app_shutdown_request(self):
         from market_data_worker import _safe_close_websocket
         app = SimpleNamespace(sock=SimpleNamespace(sock=None), keep_running=True)
+        app.run_forever = lambda **kwargs: None
         app.close = lambda: setattr(app, "keep_running", False)
         self.assertTrue(_safe_close_websocket(app))
         self.assertFalse(app.keep_running)
+        self.assertIsNotNone(app.sock)
+
+    def test_websocket_app_keeps_wrapper_for_run_forever_dispatcher(self):
+        from market_data_worker import _safe_close_websocket
+        calls = []
+        class RawSocket:
+            def shutdown(self, how):
+                calls.append("shutdown")
+            def close(self):
+                calls.append("raw_close")
+        raw = RawSocket()
+        wrapper = SimpleNamespace(sock=raw)
+        app = SimpleNamespace(sock=wrapper, keep_running=True)
+        app.run_forever = lambda **kwargs: None
+        app.close = lambda: (calls.append("app_close"), setattr(app, "sock", None))
+        self.assertTrue(_safe_close_websocket(app))
+        self.assertFalse(app.keep_running)
+        self.assertIs(app.sock, wrapper)
+        self.assertEqual(calls, ["shutdown", "raw_close"])
 
     def test_live_socket_is_closed(self):
         from market_data_worker import _safe_close_websocket
