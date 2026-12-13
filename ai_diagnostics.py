@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.122"
+APP_VERSION = "1.123"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -41,6 +41,8 @@ HEALTH_KEYS = (
     "reconnect_last_gap_missing_minutes", "reconnect_last_history_clear_reason",
     "duplicate_sequence_rejections", "older_sequence_rejections",
     "out_of_order_rejections", "last_stream_error",
+    "recovered_position_symbol", "recovered_position_symbol_verified",
+    "subscription_selection_reason",
     "multi_timeframe_ready", "multi_timeframe_agreement",
     "timeframe_history_progress", "subscribed_symbols", "candidate_symbols",
 )
@@ -655,6 +657,9 @@ def build_engine_health_report_lines(app):
         ),
         "پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
         "علت دقیق آماده‌نبودن کندل‌ساز هر نماد: " + value("per_symbol_readiness", "ثبت نشده"),
+        "نماد موقعیت بازیابی‌شده: " + value("recovered_position_symbol", "ندارد"),
+        "تأیید نماد موقعیت در فهرست صرافی: " + value("recovered_position_symbol_verified", "ثبت نشده"),
+        "علت انتخاب/رد اشتراک نماد موقعیت: " + value("subscription_selection_reason", "ثبت نشده"),
         "نمادهای تحت پایش موتور: " + (
             "، ".join(health.get("subscribed_symbols", []))
             if isinstance(health.get("subscribed_symbols"), list) and health.get("subscribed_symbols")

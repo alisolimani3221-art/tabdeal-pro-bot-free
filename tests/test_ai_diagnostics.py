@@ -306,6 +306,9 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "last_stream_error": "",
                 "subscribed_symbols": ["BTC_USDT", "BNB_USDT"],
                 "candidate_symbols": ["BNB_USDT"],
+                "recovered_position_symbol": "XRP_USDT",
+                "recovered_position_symbol_verified": False,
+                "subscription_selection_reason": "required_position_symbol_not_verified",
                 "per_symbol_health": {
                     "BTC_USDT": {"builder": {
                         "closed_candles": 33,
@@ -339,6 +342,9 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای نماد انتخابی: 1m: 23/23 (contiguous closed candles)", rendered)
         self.assertIn("پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: BNB_USDT 1m=20/23 | BTC_USDT 1m=23/23", rendered)
         self.assertIn("نمادهای تحت پایش موتور: BTC_USDT، BNB_USDT", rendered)
+        self.assertIn("نماد موقعیت بازیابی‌شده: XRP_USDT", rendered)
+        self.assertIn("تأیید نماد موقعیت در فهرست صرافی: False", rendered)
+        self.assertIn("علت انتخاب/رد اشتراک نماد موقعیت: required_position_symbol_not_verified", rendered)
         self.assertIn("نمادهای دارای تصویر تحلیلی تازه: BNB_USDT", rendered)
         self.assertIn("آخرین خطای جریان: ندارد", rendered)
 
