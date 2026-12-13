@@ -732,3 +732,31 @@ class SharedMarketSocketTests(unittest.TestCase):
             self.assertTrue(worker.remove_event_listener(listener))
             worker._notify_stream_event("close", ws=socket, message={})
             self.assertEqual(len(events), 2)
+
+
+class SafeWebSocketWrapperShutdownTests(unittest.TestCase):
+    def test_websocket_wrapper_without_raw_transport_is_not_shutdown_as_raw_socket(self):
+        from market_data_worker import _safe_close_websocket
+        calls = []
+
+        class WebSocketWrapper:
+            # Mirrors websocket.WebSocket: shutdown takes no arguments, and
+            # sock can be None before/after transport teardown.
+            sock = None
+
+            def shutdown(self):
+                calls.append("wrapper_shutdown")
+
+            def close(self):
+                calls.append("wrapper_close")
+
+        class WebSocketApp:
+            def __init__(self):
+                self.sock = WebSocketWrapper()
+
+            def close(self):
+                calls.append("app_close")
+
+        app = WebSocketApp()
+        self.assertTrue(_safe_close_websocket(app))
+        self.assertEqual(calls, ["app_close"])
