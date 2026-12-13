@@ -291,15 +291,19 @@ class TradeCandleBuilder:
                     self.gaps += 1
                 gap_detected = True
                 risk_gap_detected = True
-                # Do not let indicators bridge an unknown interval.
-                self.closed.clear()
-                self.history_clear_count += 1
-                self._fresh_contiguous_start_open_time = None
-                self._fresh_contiguous_required = False
-                self.last_history_clear_reason = "timestamp_gap"
-                self.last_gap_missing_minutes = max(0, (bucket - previous_bucket) // self.interval_ms - 1)
-                self.last_reset_reason = "timestamp_gap"
-                self.discard_next_close = True
+                # Keep verified pre-gap candles for archive/diagnostics. The
+                # resumed bucket is partial; discard it at rollover and begin
+                # the new analysis suffix with the next fully observed minute.
+                self._fresh_contiguous_start_open_time = bucket + self.interval_ms
+                self._fresh_contiguous_required = True
+                self._restored_partial_bucket = True
+                self._preserve_history_after_partial = True
+                self._reconnect_warmup_pending = True
+                self.last_gap_missing_minutes = max(
+                    0, (bucket - previous_bucket) // self.interval_ms - 1
+                )
+                self.last_reset_reason = "timestamp_gap_history_retained"
+                self.discard_next_close = False
             self.current = self._new_candle(bucket, price, quantity, timestamp)
 
         self.last_timestamp_ms = timestamp
