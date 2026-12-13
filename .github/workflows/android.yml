@@ -60,6 +60,7 @@ on:
       - fix/v1.125-preserve-candle-history-after-timestamp-gap
       - fix/v1.126-live-candle-health-report
       - fix/v1.127-websocket-safe-shutdown
+      - fix/v1.128-websocket-none-sock-diagnostics
       - fix/v1.124-preserve-candle-history-after-timestamp-gap
       - fix/v1.122-preserve-warmup-after-short-resume
       - feature/v1.121-shared-market-websocket
