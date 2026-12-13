@@ -67,9 +67,14 @@ def _safe_close_websocket(ws):
         transport_socket = getattr(app_socket, "sock", None)
         if (
             transport_socket is None
+            and not hasattr(app_socket, "sock")
             and callable(getattr(app_socket, "shutdown", None))
             and callable(getattr(app_socket, "close", None))
         ):
+            # A low-level raw socket has no nested .sock attribute. A
+            # websocket.WebSocket wrapper does have .sock (which may be None)
+            # and its shutdown() takes no arguments; never treat that wrapper
+            # as the raw transport or pass SHUT_RDWR to its shutdown method.
             transport_socket = app_socket
         if transport_socket is not None:
             try:
