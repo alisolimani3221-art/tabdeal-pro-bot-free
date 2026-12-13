@@ -57,6 +57,7 @@ on:
     branches:
       - fix/v1.123-position-subscription-diagnostics
       - fix/v1.125-preserve-candle-history-after-timestamp-gap
+      - fix/v1.124-preserve-candle-history-after-timestamp-gap
       - fix/v1.122-preserve-warmup-after-short-resume
       - feature/v1.121-shared-market-websocket
       - fix/v1.93-readonly-health-callback-20261208
