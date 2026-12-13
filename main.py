@@ -92,7 +92,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.125"  # Retain verified candle history after post-finalization timestamp gaps
+APP_VERSION = "1.126"  # Publish live candle-builder health, not stale socket callback snapshots
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2398,58 +2398,96 @@ class FuturesAnalyzerApp(App):
             return
 
         def report_health(snapshot):
-            phase = snapshot.get("worker_phase", "running")
-            exit_reason = str(snapshot.get("worker_exit_reason") or "—")[:80]
-            count = snapshot.get("closed_candles", 0)
-            analysis_count = snapshot.get("builder_analysis_usable_closed_candles", 0)
-            analysis_required = snapshot.get("builder_analysis_required_candles", 23)
-            builder_ready = bool(snapshot.get("builder_ready", False))
-            blocker_codes = snapshot.get("builder_ready_blockers", [])
-            blocker_labels = {
-                "insufficient_contiguous_closed_candles": "۲۳ کندل کامل و پیوسته هنوز تکمیل نشده",
-                "missing_forming_candle": "در انتظار اولین معامله و تشکیل کندل جاری",
-                "forming_candle_not_adjacent": "کندل جاری به تاریخچه متصل نیست",
-                "first_partial_candle_pending": "در انتظار بسته‌شدن کندل ناقص آغاز نشست",
-                "reconnect_continuity_check_pending": "در حال بررسی پیوستگی پس از اتصال مجدد",
-                "reconnect_warmup_pending": "در حال ساخت تاریخچه تازه پس از اتصال مجدد",
-            }
-            blocker_label = "؛ ".join(
-                blocker_labels.get(code, str(code)) for code in blocker_codes
-            ) or "بدون مانع ثبت‌شده"
-            restored = snapshot.get("startup_restored_closed_candles")
-            restored_label = "--" if restored is None else str(restored)
-            durable = snapshot.get("durable_candle_count", 0)
-            session_started = snapshot.get("worker_started_at_ms", 0)
-            reconnects = snapshot.get("builder_reconnect_count", 0)
-            gaps = snapshot.get("builder_gaps", 0)
-            clears = snapshot.get("builder_history_clear_count", 0)
-            reset_reason = str(snapshot.get("builder_last_reset_reason") or "--")[:52]
-            clear_reason = str(snapshot.get("builder_last_history_clear_reason") or "--")[:52]
-            missing = snapshot.get("builder_last_gap_missing_minutes")
-            missing_label = "--" if missing is None else str(missing)
-            partials = snapshot.get("builder_partial_buckets_discarded", 0)
-            received = snapshot.get("received_messages", 0)
-            valid = snapshot.get("valid_market_trades", 0)
-            connected = bool(snapshot.get("websocket_connected", False))
-            message = (
-                "پایش فقط داده: {} | اتصال WS: {} | کندل‌های بسته‌شده: {} | "
-                "قابل‌استفاده برای تحلیل: {}/{} | آمادگی: {} | مانع: {} | "
-                "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
-                "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
-                "شکاف‌ها: {} | پاک‌سازی تاریخچه: {} | دقیقه ازدست‌رفته: {} | "
-                "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {} | "
-                "علت توقف کارگر: {}. معامله و سفارش واقعی غیرفعال است."
-            ).format(
-                symbol, "متصل" if connected else phase, count,
-                analysis_count, analysis_required,
-                "آماده" if builder_ready else "در حال تکمیل", blocker_label,
-                restored_label, durable, session_started, valid, received,
-                reconnects, gaps, clears, missing_label, partials,
-                reset_reason, clear_reason, exit_reason,
-            )
-            Clock.schedule_once(
-                lambda _dt, value=message: self.update_auto_status(value), 0
-            )
+            # Health callbacks originate on the socket thread. Kivy may execute
+            # scheduled callbacks later, after newer candle state has arrived.
+            # Read the shared builder at UI-publication time instead of rendering
+            # a stale callback snapshot that can disagree with per-symbol health.
+            def publish_current_health(_dt):
+                if getattr(self, "read_only_market_data_worker", None) is not worker:
+                    return
+                try:
+                    live_builder = builder.status()
+                except Exception:
+                    live_builder = {}
+                phase = snapshot.get("worker_phase", "running")
+                exit_reason = str(snapshot.get("worker_exit_reason") or "—")[:80]
+                count = live_builder.get("closed_candles", snapshot.get("closed_candles", 0))
+                analysis_count = live_builder.get(
+                    "usable_closed_candles",
+                    live_builder.get(
+                        "contiguous_closed_candles",
+                        snapshot.get("builder_analysis_usable_closed_candles", 0),
+                    ),
+                )
+                analysis_required = live_builder.get(
+                    "analysis_required_candles",
+                    snapshot.get("builder_analysis_required_candles", 23),
+                )
+                builder_ready = bool(live_builder.get("ready", snapshot.get("builder_ready", False)))
+                blocker_codes = live_builder.get(
+                    "ready_blockers", snapshot.get("builder_ready_blockers", [])
+                )
+                blocker_labels = {
+                    "insufficient_contiguous_closed_candles": "۲۳ کندل کامل و پیوسته هنوز تکمیل نشده",
+                    "missing_forming_candle": "در انتظار اولین معامله و تشکیل کندل جاری",
+                    "forming_candle_not_adjacent": "کندل جاری به تاریخچه متصل نیست",
+                    "first_partial_candle_pending": "در انتظار بسته‌شدن کندل ناقص آغاز نشست",
+                    "reconnect_continuity_check_pending": "در حال بررسی پیوستگی پس از اتصال مجدد",
+                    "reconnect_warmup_pending": "در حال ساخت تاریخچه تازه پس از اتصال مجدد",
+                }
+                blocker_label = "؛ ".join(
+                    blocker_labels.get(code, str(code)) for code in blocker_codes
+                ) or "بدون مانع ثبت‌شده"
+                restored = snapshot.get("startup_restored_closed_candles")
+                restored_label = "--" if restored is None else str(restored)
+                durable = snapshot.get("durable_candle_count", 0)
+                session_started = snapshot.get("worker_started_at_ms", 0)
+                reconnects = live_builder.get(
+                    "reconnect_count", snapshot.get("builder_reconnect_count", 0)
+                )
+                gaps = live_builder.get("gaps", snapshot.get("builder_gaps", 0))
+                clears = live_builder.get(
+                    "history_clear_count", snapshot.get("builder_history_clear_count", 0)
+                )
+                reset_reason = str(
+                    live_builder.get("last_reset_reason")
+                    or snapshot.get("builder_last_reset_reason") or "--"
+                )[:52]
+                clear_reason = str(
+                    live_builder.get("last_history_clear_reason")
+                    or snapshot.get("builder_last_history_clear_reason") or "--"
+                )[:52]
+                missing = live_builder.get(
+                    "last_gap_missing_minutes",
+                    snapshot.get("builder_last_gap_missing_minutes"),
+                )
+                missing_label = "--" if missing is None else str(missing)
+                partials = live_builder.get(
+                    "partial_buckets_discarded",
+                    snapshot.get("builder_partial_buckets_discarded", 0),
+                )
+                received = snapshot.get("received_messages", 0)
+                valid = snapshot.get("valid_market_trades", 0)
+                connected = bool(snapshot.get("websocket_connected", False))
+                message = (
+                    "پایش فقط داده: {} | اتصال WS: {} | کندل‌های بسته‌شده: {} | "
+                    "قابل‌استفاده برای تحلیل: {}/{} | آمادگی: {} | مانع: {} | "
+                    "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
+                    "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
+                    "شکاف‌ها: {} | پاک‌سازی تاریخچه: {} | دقیقه ازدست‌رفته: {} | "
+                    "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {} | "
+                    "علت توقف کارگر: {}. معامله و سفارش واقعی غیرفعال است."
+                ).format(
+                    symbol, "متصل" if connected else phase, count,
+                    analysis_count, analysis_required,
+                    "آماده" if builder_ready else "در حال تکمیل", blocker_label,
+                    restored_label, durable, session_started, valid, received,
+                    reconnects, gaps, clears, missing_label, partials,
+                    reset_reason, clear_reason, exit_reason,
+                )
+                self.update_auto_status(message)
+
+            Clock.schedule_once(publish_current_health, 0)
 
         worker = ReadOnlyMarketDataWorker(
             symbol, archive_path, cache_path=cache_path,
