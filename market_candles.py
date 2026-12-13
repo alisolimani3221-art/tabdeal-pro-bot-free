@@ -196,19 +196,25 @@ class TradeCandleBuilder:
                     return self._reject("late_after_finalization")
                 if bucket != last_closed_bucket + self.interval_ms:
                     if not resume_gap_handled:
-                        self.closed.clear()
-                        self.history_clear_count += 1
+                        # A watermark may finalize the last candle while no
+                        # trade is arriving. When the next trade finally comes,
+                        # a missing minute is a continuity break, not a reason
+                        # to erase the verified closed history. Retain those
+                        # rows for diagnostics/archive, but exclude them from
+                        # analysis until 23 fully observed post-gap candles
+                        # have closed. The first resumed bucket is partial.
                         self.gaps += 1
-                        self._fresh_contiguous_start_open_time = None
-                        self._fresh_contiguous_required = False
-                        self.last_history_clear_reason = "timestamp_gap_after_finalization"
-                        self.last_gap_missing_minutes = max(0, (bucket - last_closed_bucket) // self.interval_ms - 1)
-                        self.last_reset_reason = "timestamp_gap_after_finalization"
+                        self._fresh_contiguous_required = True
+                        self._fresh_contiguous_start_open_time = bucket + self.interval_ms
+                        self.last_gap_missing_minutes = max(
+                            0, (bucket - last_closed_bucket) // self.interval_ms - 1
+                        )
+                        self.last_reset_reason = "timestamp_gap_after_finalization_history_retained"
                         risk_gap_detected = True
-                        self.discard_next_close = True
-                        self._reconnect_warmup_pending = False
-                        self._restored_partial_bucket = False
-                        self._preserve_history_after_partial = False
+                        self.discard_next_close = False
+                        self._reconnect_warmup_pending = True
+                        self._restored_partial_bucket = True
+                        self._preserve_history_after_partial = True
                         gap_detected = True
             self.current = self._new_candle(bucket, price, quantity, timestamp)
         elif bucket < self.current["open_time"]:
