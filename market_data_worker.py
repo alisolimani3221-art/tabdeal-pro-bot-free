@@ -50,10 +50,11 @@ def _safe_close_websocket(ws):
     """Interrupt an in-flight transport, then request WebSocketApp teardown.
 
     During TLS negotiation websocket-client may have assigned its raw socket
-    while its WebSocket.connected flag is still false. WebSocket.close() then
-    returns without closing that raw socket. Shutting down the raw transport
-    first makes a pending TLS handshake unwind; WebSocketApp.close() also
-    clears keep_running so the event loop cannot continue after handoff.
+    while its WebSocket.connected flag is still false. Shutting down the raw
+    transport first makes a pending TLS handshake unwind. For WebSocketApp,
+    only clear keep_running here: run_forever's dispatcher still dereferences
+    app.sock.sock, so calling app.close() from another thread can set app.sock
+    to None while the dispatcher is active. run_forever owns wrapper teardown.
     """
     if ws is None:
         return False
