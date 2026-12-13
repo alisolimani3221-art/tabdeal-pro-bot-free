@@ -534,6 +534,8 @@ jobs:
           retention-days: 7
 
       - name: Read-only five-symbol broadcast capacity gate
+        # Optional capacity experiment: transient exchange/network errors must not block APK packaging.
+        continue-on-error: true
         timeout-minutes: 4
         run: |
           python - <<'PY'
