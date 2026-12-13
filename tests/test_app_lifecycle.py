@@ -731,7 +731,10 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_worker_distinguishes_process_restore_from_brief_websocket_reconnect(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         self.assertIn(
-            'recovered_open_symbol = (engine.position.get("symbol")', source
+            'recovered_position_raw = (\n            engine.position.get("symbol")', source
+        )
+        self.assertIn(
+            'str(recovered_position_raw).strip().upper()', source
         )
         self.assertIn("startup_recovered_open_symbol = recovered_open_symbol", source)
         self.assertIn("nonlocal startup_recovered_open_symbol, reconnect_force_close_symbol", source)
