@@ -140,6 +140,8 @@ class LivePaperSignalPipelineTests(unittest.TestCase):
         # analysis until a new uninterrupted 23-candle suffix is rebuilt.
         self.assertEqual(status["closed_candles"], 52)
         self.assertEqual(status["usable_closed_candles"], 0)
+        self.assertEqual(status["history_clear_count"], 0)
+        self.assertEqual(status["gaps"], 1)
         self.assertTrue(status["fresh_contiguous_required"])
         self.assertEqual(len(builder.candles_for_analysis()), 1)
         self.assertFalse(builder.is_ready)
