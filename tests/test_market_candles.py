@@ -569,18 +569,38 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(late["reason"], "late_after_finalization")
         self.assertEqual(builder.closed[-1][0], 101 * 60_000)
 
-    def test_gap_after_watermark_finalization_clears_history(self):
+    def test_gap_after_watermark_finalization_retains_history_and_rewarms(self):
         builder = TradeCandleBuilder("BTC_USDT")
-        builder.add_trade(self.trade(100, second=1))
-        builder.add_trade(self.trade(101, second=1))
-        builder.finalize_due(102 * 60_000 + 30_000)
+        # Build a mature closed history, then let the watermark finalize it.
+        for minute in range(100, 125):
+            builder.add_trade(self.trade(minute, second=1))
+        self.assertGreaterEqual(len(builder.closed), 23)
+        builder.finalize_due(126 * 60_000 + 30_000)
+        retained = len(builder.closed)
+        self.assertGreaterEqual(retained, 23)
 
-        gap = builder.add_trade(self.trade(103, second=1))
+        # One missing minute after finalization must not erase the archive.
+        gap = builder.add_trade(self.trade(127, second=1))
         self.assertTrue(gap["accepted"])
         self.assertTrue(gap["gap_detected"])
-        self.assertEqual(len(builder.closed), 0)
+        self.assertTrue(gap["risk_gap_detected"])
+        self.assertEqual(len(builder.closed), retained)
+        self.assertEqual(builder.status()["history_clear_count"], 0)
+        self.assertTrue(builder.status()["fresh_contiguous_required"])
+        self.assertFalse(builder.is_ready)
         self.assertEqual(builder.status()["last_reset_reason"],
-                         "timestamp_gap_after_finalization")
+                         "timestamp_gap_after_finalization_history_retained")
+
+        # The resumed bucket is partial. Start the new 23-bar run at the
+        # following minute and never mix the pre-gap candles into its window.
+        builder.add_trade(self.trade(128, second=1))
+        self.assertEqual(len(builder.closed), retained)
+        self.assertFalse(builder.is_ready)
+        for minute in range(129, 153):
+            builder.add_trade(self.trade(minute, second=1))
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
+        self.assertEqual(builder.status()["history_clear_count"], 0)
 
     def test_contiguous_trade_after_watermark_finalization_starts_new_forming_bucket(self):
         builder = TradeCandleBuilder("BTC_USDT")
