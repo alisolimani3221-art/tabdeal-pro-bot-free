@@ -507,13 +507,17 @@ class SafeWebSocketCloseTests(unittest.TestCase):
                 calls.append(("raw_close", None))
         raw = RawSocket()
         app_socket = SimpleNamespace(sock=raw)
-        app = SimpleNamespace(sock=app_socket, keep_running=True)
-        app.run_forever = lambda **kwargs: None
-        def close():
-            app.keep_running = False
-            app.sock = None
-            calls.append(("app_close", None))
-        app.close = close
+        class WebSocketApp:
+            def __init__(self):
+                self.sock = app_socket
+                self.keep_running = True
+            def run_forever(self, **kwargs):
+                return None
+            def close(self):
+                self.keep_running = False
+                self.sock = None
+                calls.append(("app_close", None))
+        app = WebSocketApp()
         self.assertTrue(_safe_close_websocket(app))
         self.assertEqual(calls[0][0], "shutdown")
         self.assertEqual(calls[1][0], "raw_close")
