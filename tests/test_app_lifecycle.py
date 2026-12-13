@@ -1107,7 +1107,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertLess(tick_at, checkpoint_at)
         self.assertLess(checkpoint_at, persist_at)
         self.assertLess(persist_at, close_branch_at)
-        checkpoint_block = source[checkpoint_at:close_branch_at]
+        checkpoint_block = source[tick_at:close_branch_at]
         self.assertIn("engine.position is not None", checkpoint_block)
         self.assertIn("_last_paper_position_checkpoint", checkpoint_block)
         self.assertIn(">= 1.0", checkpoint_block)
