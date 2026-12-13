@@ -94,7 +94,10 @@ def _safe_close_websocket(ws):
         # AttributeError: 'NoneType' object has no attribute 'sock'.
         # Keep the WebSocket wrapper object in place; closing its raw transport
         # interrupts TLS/read, and run_forever() performs wrapper teardown itself.
-        is_websocket_app = callable(getattr(ws, "run_forever", None))
+        is_websocket_app = (
+            type(ws).__name__.endswith("WebSocketApp")
+            and callable(getattr(ws, "run_forever", None))
+        )
         if is_websocket_app:
             try:
                 ws.keep_running = False
