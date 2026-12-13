@@ -55,6 +55,7 @@ on:
       - fix/v1.116-openssl-default-ca-trust-20261211
   push:
     branches:
+      - fix/v1.123-position-subscription-diagnostics
       - fix/v1.122-preserve-warmup-after-short-resume
       - feature/v1.121-shared-market-websocket
       - fix/v1.93-readonly-health-callback-20261208
