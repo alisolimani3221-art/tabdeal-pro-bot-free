@@ -675,7 +675,7 @@ class SharedMarketSocketTests(unittest.TestCase):
             worker.set_subscription_symbols(["BTC_USDT", "ETH_USDT", "SOL_USDT"])
             self.assertEqual(sent, ["ETH_USDT", "SOL_USDT"])
 
-    def test_external_engine_consumer_keeps_monitor_builder_but_owns_durable_writes(self):
+    def test_external_engine_consumer_delegates_builder_updates_and_owns_durable_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = str(Path(directory) / "candles.sqlite3")
             worker = ReadOnlyMarketDataWorker("BTC_USDT", archive)
@@ -690,8 +690,8 @@ class SharedMarketSocketTests(unittest.TestCase):
                     outcome = worker.process_message(frame)
                     worker.flush_closed_candles()
             self.assertTrue(outcome["accepted"])
-            self.assertIsNotNone(builder.current)
-            self.assertEqual(builder.current["symbol"], "BTC_USDT")
+            self.assertEqual(outcome["reason"], "delegated_to_external_consumer")
+            self.assertIsNone(builder.current)
             self.assertEqual(worker.status()["valid_market_trades"], 1)
             persist.assert_not_called()
             self.assertEqual(worker.status()["valid_market_trades"], 1)
