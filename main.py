@@ -4013,8 +4013,23 @@ class FuturesAnalyzerApp(App):
                             reconnect_force_close=reconnect_force_close,
                         ),
                     )
-                    if tick_event:
+                    # process_tick mutates last_price, excursion extrema and the
+                    # trailing stop even when it returns no exit event. Checkpoint
+                    # an open position at least once per second so a sudden process
+                    # death cannot leave the durable stop materially behind memory.
+                    # Any close/halt event is persisted immediately, without throttle.
+                    tick_checkpoint_now = time.monotonic()
+                    tick_checkpoint_due = (
+                        engine.position is not None
+                        and tick_checkpoint_now - float(getattr(
+                            self, "_last_paper_position_checkpoint", 0.0
+                        )) >= 1.0
+                    )
+                    if tick_event or tick_checkpoint_due:
                         self._persist_paper_engine_state(engine)
+                        if engine.position is not None:
+                            self._last_paper_position_checkpoint = tick_checkpoint_now
+                    if tick_event:
                         last_processed_bucket = parsed["timestamp_ms"] - parsed["timestamp_ms"] % 60_000
                         trade = tick_event["trade"]
                         tick_message = "خروج حفاظتی معامله آزمایشی: {}؛ سود/زیان خالص={:.4f} USDT.".format(trade["reason"], trade["net_pnl"])
