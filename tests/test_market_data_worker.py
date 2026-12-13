@@ -85,7 +85,9 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
 
                 def run_forever(self, **kwargs):
                     captured["options"] = kwargs
-                    closed.wait(3.0)
+                    while getattr(self, "keep_running", True) and not closed.wait(0.01):
+                        pass
+                    closed.set()
 
                 def close(self):
                     closed.set()
@@ -455,7 +457,9 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                     captured.update(kwargs)
                     self.on_open(self)
                     opened.set()
-                    closed.wait(3.0)
+                    while getattr(self, "keep_running", True) and not closed.wait(0.01):
+                        pass
+                    closed.set()
 
                 def send(self, message):
                     self.subscription = message
@@ -544,9 +548,16 @@ class SafeWebSocketCloseTests(unittest.TestCase):
                 calls.append("raw_close")
         raw = RawSocket()
         wrapper = SimpleNamespace(sock=raw)
-        app = SimpleNamespace(sock=wrapper, keep_running=True)
-        app.run_forever = lambda **kwargs: None
-        app.close = lambda: (calls.append("app_close"), setattr(app, "sock", None))
+        class WebSocketApp:
+            def __init__(self):
+                self.sock = wrapper
+                self.keep_running = True
+            def run_forever(self, **kwargs):
+                return None
+            def close(self):
+                calls.append("app_close")
+                self.sock = None
+        app = WebSocketApp()
         self.assertTrue(_safe_close_websocket(app))
         self.assertFalse(app.keep_running)
         self.assertIs(app.sock, wrapper)
