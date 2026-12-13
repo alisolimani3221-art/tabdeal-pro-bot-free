@@ -135,7 +135,12 @@ class LivePaperSignalPipelineTests(unittest.TestCase):
         })
         self.assertTrue(gap["gap_detected"])
         self.assertFalse(builder.is_ready)
-        self.assertEqual(builder.status()["closed_candles"], 0)
+        status = builder.status()
+        # Verified pre-gap candles remain archived, but none are eligible for
+        # analysis until a new uninterrupted 23-candle suffix is rebuilt.
+        self.assertEqual(status["closed_candles"], 52)
+        self.assertEqual(status["usable_closed_candles"], 0)
+        self.assertTrue(status["fresh_contiguous_required"])
         self.assertEqual(len(builder.candles_for_analysis()), 1)
         self.assertFalse(builder.is_ready)
 
