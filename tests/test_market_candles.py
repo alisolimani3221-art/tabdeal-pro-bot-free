@@ -81,7 +81,37 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertTrue(builder.is_ready)
         builder.add_trade(self.trade(126))
         self.assertFalse(builder.is_ready)
-        self.assertEqual(len(builder.closed), 0)
+        self.assertEqual(len(builder.closed), 24)
+        self.assertEqual(builder.status()["history_clear_count"], 0)
+        self.assertTrue(builder.status()["fresh_contiguous_required"])
+        self.assertEqual(builder.status()["contiguous_closed_candles"], 0)
+
+    def test_midstream_timestamp_gap_retains_history_and_rewarms(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        for minute in range(100, 125):
+            builder.add_trade(self.trade(minute))
+        self.assertTrue(builder.is_ready)
+        original_closed = len(builder.closed)
+
+        gap = builder.add_trade(self.trade(126))
+        self.assertTrue(gap["accepted"])
+        self.assertTrue(gap["gap_detected"])
+        self.assertTrue(gap["risk_gap_detected"])
+        self.assertEqual(len(builder.closed), original_closed + 1)
+        self.assertEqual(builder.status()["history_clear_count"], 0)
+        self.assertTrue(builder.status()["fresh_contiguous_required"])
+        self.assertFalse(builder.is_ready)
+
+        # Minute 126 is partial and is discarded. Only minutes 127 onward
+        # count toward the new 23-closed-candle contiguous analysis window.
+        builder.add_trade(self.trade(127))
+        self.assertEqual(len(builder.closed), original_closed + 1)
+        self.assertFalse(builder.is_ready)
+        for minute in range(128, 151):
+            builder.add_trade(self.trade(minute))
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
+        self.assertEqual(builder.status()["history_clear_count"], 0)
 
     def test_adjacent_reconnect_reuses_closed_history_until_partial_rollover(self):
         builder = TradeCandleBuilder("BTC_USDT")
