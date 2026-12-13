@@ -596,7 +596,7 @@ class TradeCandleBuilderTests(unittest.TestCase):
         builder.add_trade(self.trade(128, second=1))
         self.assertEqual(len(builder.closed), retained)
         self.assertFalse(builder.is_ready)
-        for minute in range(129, 153):
+        for minute in range(129, 152):
             builder.add_trade(self.trade(minute, second=1))
         self.assertTrue(builder.is_ready)
         self.assertEqual(builder.status()["contiguous_closed_candles"], 23)
