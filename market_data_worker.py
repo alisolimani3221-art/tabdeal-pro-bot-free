@@ -379,43 +379,58 @@ class ReadOnlyMarketDataWorker:
             return {"accepted": False, "reason": "symbol_mismatch"}
 
         with self._lock:
-            previous_latest_closed = (
-                self.builder.closed[-1][0] if self.builder.closed else None
-            )
-            result = self.builder.add_trade(parsed)
-            if not result.get("accepted"):
-                return result
-            self._publish(
-                valid_market_trades=self._health["valid_market_trades"] + 1,
-                last_trade_timestamp_ms=parsed["timestamp_ms"],
-                last_valid_trade_at_ms=received_at_ms,
-            )
-            # add_trade() closes the previous candle when the next minute's
-            # first trade arrives. That rollover is the normal close path;
-            # finalize_due() below applies to the NEW forming candle and will
-            # usually return watermark_not_due. Persist whenever either path
-            # advanced the latest closed candle, not only when finalize_due()
-            # itself performed the close.
-            finalized = self.builder.finalize_due(
-                parsed["timestamp_ms"], grace_ms=30_000
-            )
-            latest_closed = (
-                self.builder.closed[-1][0] if self.builder.closed else None
-            )
-            candle_closed = (
-                latest_closed is not None
-                and latest_closed != previous_latest_closed
-            )
-            if candle_closed and not self._external_candle_persistence_owner:
-                self._persist_closed_candles()
-            closed_count = len(self.builder.closed)
-            ready = bool(self.builder.is_ready)
+            external_consumer = self._external_candle_persistence_owner
+            if external_consumer:
+                # The paper coordinator is now the sole owner of this shared
+                # builder. The raw frame was already queued to it above; do not
+                # race it by adding the same selected-symbol trade a second time.
+                self._publish(
+                    valid_market_trades=self._health["valid_market_trades"] + 1,
+                    last_trade_timestamp_ms=parsed["timestamp_ms"],
+                    last_valid_trade_at_ms=received_at_ms,
+                )
+                result = {"accepted": True, "reason": "delegated_to_external_consumer"}
+                finalized = {"finalized": False, "reason": "external_consumer_owns_builder"}
+                candle_closed = False
+            else:
+                previous_latest_closed = (
+                    self.builder.closed[-1][0] if self.builder.closed else None
+                )
+                result = self.builder.add_trade(parsed)
+                if not result.get("accepted"):
+                    return result
+                self._publish(
+                    valid_market_trades=self._health["valid_market_trades"] + 1,
+                    last_trade_timestamp_ms=parsed["timestamp_ms"],
+                    last_valid_trade_at_ms=received_at_ms,
+                )
+                # add_trade() closes the previous candle when the next minute's
+                # first trade arrives. That rollover is the normal close path;
+                # finalize_due() below applies to the NEW forming candle and will
+                # usually return watermark_not_due. Persist whenever either path
+                # advanced the latest closed candle, not only when finalize_due()
+                # itself performed the close.
+                finalized = self.builder.finalize_due(
+                    parsed["timestamp_ms"], grace_ms=30_000
+                )
+                latest_closed = (
+                    self.builder.closed[-1][0] if self.builder.closed else None
+                )
+                candle_closed = (
+                    latest_closed is not None
+                    and latest_closed != previous_latest_closed
+                )
+                if candle_closed:
+                    self._persist_closed_candles()
         finalize_reason = finalized.get("reason")
         if candle_closed and not finalized.get("finalized"):
             finalize_reason = "closed_on_bucket_rollover"
         self._publish_builder_diagnostics(finalize_reason)
-        return {"accepted": True, "builder": result, "finalized": finalized,
-                "candle_closed": candle_closed}
+        return {
+            "accepted": True, "builder": result, "finalized": finalized,
+            "candle_closed": candle_closed,
+            "delegated_to_external_consumer": external_consumer,
+        }
 
     def flush_closed_candles(self):
         """Persist only when this worker owns durable candle writes."""
