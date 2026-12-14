@@ -507,6 +507,66 @@ def _read_only_market_data_health(app):
     for key in ("builder_fresh_contiguous_required", "builder_discard_next_close",
                 "builder_forming_adjacent", "builder_ready"):
         result[key] = result.get(key) if type(result.get(key)) is bool else False
+
+    # The worker may delegate candle construction to the paper coordinator.
+    # In that case retain this worker's socket telemetry but report the
+    # coordinator's selected-symbol builder as the authoritative analysis gate.
+    paper_thread = getattr(app, "auto_trader_thread", None)
+    paper_alive = bool(paper_thread is not None and paper_thread.is_alive())
+    if result.get("last_finalize_reason") == "external_consumer_owns_builder" and paper_alive:
+        engine_health = _engine_health(app, True)
+        selected_builder = engine_health.get("selected_symbol_builder_status")
+        selected_builder = selected_builder if isinstance(selected_builder, dict) else {}
+        result["candle_source"] = "paper_coordinator_shared_builder"
+        result["closed_candles"] = engine_health.get(
+            "retained_closed_candle_count", engine_health.get("candle_count", result["closed_candles"])
+        )
+        result["durable_candle_count"] = engine_health.get(
+            "durable_candle_count", result["durable_candle_count"]
+        )
+        result["builder_contiguous_closed_candles"] = engine_health.get(
+            "selected_symbol_contiguous_closed_candles", 0
+        )
+        result["builder_analysis_usable_closed_candles"] = engine_health.get(
+            "selected_symbol_usable_closed_candles", 0
+        )
+        result["builder_ready"] = engine_health.get("selected_symbol_builder_ready") is True
+        result["builder_ready_blockers"] = engine_health.get("selected_symbol_ready_blockers", [])
+        result["builder_fresh_contiguous_required"] = (
+            engine_health.get("selected_symbol_fresh_contiguous_required") is True
+        )
+        result["builder_discard_next_close"] = (
+            engine_health.get("selected_symbol_discard_next_close") is True
+        )
+        result["builder_forming_adjacent"] = (
+            engine_health.get("selected_symbol_forming_adjacent") is True
+        )
+        result["builder_gaps"] = selected_builder.get("gaps", result["builder_gaps"])
+        result["builder_reconnect_count"] = selected_builder.get(
+            "reconnect_count", engine_health.get("reconnect_count", result["builder_reconnect_count"])
+        )
+        result["builder_history_clear_count"] = selected_builder.get(
+            "history_clear_count", engine_health.get("reconnect_history_clear_count", result["builder_history_clear_count"])
+        )
+        result["builder_last_history_clear_reason"] = selected_builder.get(
+            "last_history_clear_reason", engine_health.get("reconnect_last_history_clear_reason", "")
+        )
+        result["builder_last_gap_missing_minutes"] = selected_builder.get(
+            "last_gap_missing_minutes", engine_health.get("reconnect_last_gap_missing_minutes")
+        )
+        result["builder_partial_buckets_discarded"] = selected_builder.get(
+            "partial_buckets_discarded", engine_health.get("reconnect_partial_buckets_discarded", 0)
+        )
+        result["builder_last_reset_reason"] = selected_builder.get(
+            "last_reset_reason", engine_health.get("reconnect_last_reset_reason", "")
+        )
+        result["builder_reconnect_check_pending"] = selected_builder.get("reconnect_check_pending", False)
+        result["builder_reconnect_warmup_pending"] = selected_builder.get("reconnect_warmup_pending", False)
+        result["builder_has_forming_candle"] = selected_builder.get("has_forming_candle", False)
+        result["builder_forming_open_time_ms"] = selected_builder.get("forming_open_time_ms")
+        result["builder_last_trade_timestamp_ms"] = selected_builder.get("last_trade_timestamp_ms")
+    else:
+        result["candle_source"] = "read_only_worker_builder"
     return result
 
 
