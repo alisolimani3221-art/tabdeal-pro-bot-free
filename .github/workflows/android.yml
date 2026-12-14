@@ -65,6 +65,7 @@ on:
       - fix/v1.130-websocket-health-diagnostics
       - fix/v1.131-mobile-websocket-heartbeat
       - fix/v1.133-exit-source-audit
+      - fix/v1.133-background-health-diagnostics
       - fix/v1.124-preserve-candle-history-after-timestamp-gap
       - fix/v1.122-preserve-warmup-after-short-resume
       - feature/v1.121-shared-market-websocket
