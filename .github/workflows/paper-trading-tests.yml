@@ -23,6 +23,7 @@ on:
       - fix/v1.98-auto-readonly-manual-paper-20261209
       - fix/v1.128-websocket-none-sock-diagnostics
       - fix/v1.129-paper-position-checkpoint
+      - fix/v1.130-websocket-health-diagnostics
     paths:
       - '**.py'
       - 'tests/**'
