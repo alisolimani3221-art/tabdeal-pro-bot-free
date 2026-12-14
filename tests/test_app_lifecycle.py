@@ -779,8 +779,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("self.trade_watchdog.mark_valid_trade()", worker_source)
         self.assertIn("self.trade_watchdog.is_stale()", worker_source)
         self.assertIn('"websocket_trade_silence_timeout"', worker_source)
-        self.assertIn('"ping_interval": 20', worker_source)
-        self.assertIn('"ping_timeout": 10', worker_source)
+        self.assertIn('"ping_interval": 30', worker_source)
+        self.assertIn('"ping_timeout": 20', worker_source)
     def test_websocket_close_callback_records_close_reason_for_diagnostics(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("            def on_close(ws, close_status_code, close_message):")
