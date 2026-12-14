@@ -7,6 +7,34 @@ from ai_diagnostics import (APP_VERSION, build_ai_diagnostic_context,
 
 
 class AIDiagnosticContextTests(unittest.TestCase):
+    def test_background_service_request_is_not_misreported_as_os_confirmation(self):
+        paper_thread = Mock()
+        paper_thread.is_alive.return_value = True
+        app = SimpleNamespace(
+            auto_trader_thread=paper_thread,
+            read_only_market_data_thread=None,
+            _background_service_active=True,
+            _background_service_error="",
+        )
+        context = build_ai_diagnostic_context(app)
+        service = context["background_service"]
+        self.assertEqual(service["state"], "START_REQUESTED_NOT_OS_CONFIRMED")
+        self.assertTrue(service["start_requested"])
+        self.assertTrue(service["paper_worker_alive"])
+        self.assertFalse(service["read_only_worker_alive"])
+        self.assertFalse(service["os_service_confirmed"])
+
+    def test_background_service_start_error_is_reported_without_claiming_alive(self):
+        app = SimpleNamespace(
+            _background_service_active=False,
+            _background_service_error="RuntimeError: " + ("E" * 300),
+        )
+        service = build_ai_diagnostic_context(app)["background_service"]
+        self.assertEqual(service["state"], "START_FAILED")
+        self.assertFalse(service["start_requested"])
+        self.assertEqual(len(service["start_error"]), 180)
+        self.assertFalse(service["any_market_worker_alive"])
+
     def test_context_reports_current_app_version(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
         self.assertRegex(APP_VERSION, r"^\d+\.\d+$")
