@@ -101,8 +101,8 @@ class TabdealApiContractTests(unittest.TestCase):
         self.assertNotIn("websocket.WebSocket(", source)
         self.assertIn("app.run_forever(**run_options)", worker)
         self.assertIn('"sslopt": ssl_options', worker)
-        self.assertIn('"ping_interval": 20', worker)
-        self.assertIn('"ping_timeout": 10', worker)
+        self.assertIn('"ping_interval": 30', worker)
+        self.assertIn('"ping_timeout": 20', worker)
         self.assertIn("tabdeal_websocket_ssl_options_with_diagnostics", worker)
         # The Android runner must never apply a process-wide default timeout.
         self.assertNotIn("websocket.setdefaulttimeout(", source)
