@@ -27,6 +27,11 @@ from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
 _WS_CLOSE_LOCK = threading.RLock()
 _WS_MISSING = object()
 
+# Mobile networks can briefly delay control frames even while trade data flows.
+# Keep transport heartbeat tolerant; the independent trade watchdog remains strict.
+WS_PING_INTERVAL_SECONDS = 30
+WS_PING_TIMEOUT_SECONDS = 20
+
 
 def _is_certificate_verification_error(error):
     """Recognize TLS chain/hostname verification failures across Python builds."""
@@ -200,6 +205,8 @@ class ReadOnlyMarketDataWorker:
             "last_message_received_at_ms": None,
             "websocket_ping_received": 0,
             "websocket_pong_received": 0,
+            "websocket_ping_interval_seconds": WS_PING_INTERVAL_SECONDS,
+            "websocket_ping_timeout_seconds": WS_PING_TIMEOUT_SECONDS,
             "last_ping_received_at_ms": None,
             "last_pong_received_at_ms": None,
             "valid_market_trades": 0,
@@ -674,8 +681,8 @@ class ReadOnlyMarketDataWorker:
                 def run_socket():
                     run_options = {
                         "sslopt": ssl_options,
-                        "ping_interval": 20,
-                        "ping_timeout": 10,
+                        "ping_interval": WS_PING_INTERVAL_SECONDS,
+                        "ping_timeout": WS_PING_TIMEOUT_SECONDS,
                     }
                     if self.status().get("transport_route") == "direct_no_proxy_retry":
                         run_options["http_no_proxy"] = ["api1.tabdeal.org"]
