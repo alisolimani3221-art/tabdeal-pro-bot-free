@@ -24,6 +24,7 @@ on:
       - fix/v1.128-websocket-none-sock-diagnostics
       - fix/v1.129-paper-position-checkpoint
       - fix/v1.130-websocket-health-diagnostics
+      - fix/v1.131-mobile-websocket-heartbeat
     paths:
       - '**.py'
       - 'tests/**'
