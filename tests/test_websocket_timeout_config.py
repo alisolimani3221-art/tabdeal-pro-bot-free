@@ -39,8 +39,8 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertIn("shared_event_queue", main_source)
         self.assertIn("app.run_forever(**run_options)", worker_source)
         self.assertIn('"sslopt": ssl_options', worker_source)
-        self.assertIn('"ping_interval": 20', worker_source)
-        self.assertIn('"ping_timeout": 10', worker_source)
+        self.assertIn('"ping_interval": 30', worker_source)
+        self.assertIn('"ping_timeout": 20', worker_source)
         self.assertIn("tabdeal_websocket_ssl_options_with_diagnostics", worker_source)
 
     def test_market_data_worker_uses_trade_watchdog_and_owns_ping_pong(self):
@@ -54,8 +54,8 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertIn("self.trade_watchdog.mark_valid_trade()", worker_source)
         self.assertIn("self.trade_watchdog.is_stale()", worker_source)
         self.assertIn('"websocket_trade_silence_timeout"', worker_source)
-        self.assertIn('"ping_interval": 20', worker_source)
-        self.assertIn('"ping_timeout": 10', worker_source)
+        self.assertIn('"ping_interval": 30', worker_source)
+        self.assertIn('"ping_timeout": 20', worker_source)
 
     def test_tls_verification_failure_preserves_default_proxy_route(self):
         source = Path("market_data_worker.py").read_text(encoding="utf-8")
