@@ -129,6 +129,8 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertFalse(thread.is_alive(), "worker did not stop after handshake timeout")
             self.assertEqual(worker.status()["last_error"], "websocket_handshake_timeout")
             self.assertNotIn("timeout", captured.get("options", {}))
+            self.assertEqual(captured["options"]["ping_interval"], 30)
+            self.assertEqual(captured["options"]["ping_timeout"], 20)
 
     def test_sync_builder_snapshot_reports_restored_history_and_archive_count(self):
         from candle_archive import record_closed_candles
