@@ -34,7 +34,14 @@ HEALTH_KEYS = (
     "tls_certificate_verification", "tls_hostname_verification",
     "tls_ca_bundle_sha256", "tls_ca_cert_count", "tls_ca_crl_count",
     "tls_openssl_version", "tls_verify_code", "tls_verify_message",
-    "received_messages", "valid_market_trades", "control_messages", "selected_symbol_trade_count",
+    "received_messages", "last_message_received_at_ms",
+    "websocket_ping_received", "websocket_pong_received",
+    "last_ping_received_at_ms", "last_pong_received_at_ms",
+    "valid_market_trades", "last_valid_trade_at_ms", "last_socket_error",
+    "last_close_code", "last_close_reason", "last_disconnect_at_ms",
+    "last_connected_at_ms", "last_reconnect_delay_seconds",
+    "connection_attempts", "successful_connections",
+    "control_messages", "selected_symbol_trade_count",
     "candle_count", "retained_closed_candle_count", "builder_ready", "analysis_required_candles",
     "candle_interval_seconds", "durable_candle_count", "reconnect_partial_buckets_discarded",
     "reconnect_history_clear_count", "reconnect_last_reset_reason",
@@ -331,7 +338,10 @@ def _read_only_market_data_health(app):
             "closed_candles": engine_health.get("retained_closed_candle_count", 0),
             "durable_candle_count": engine_health.get("durable_candle_count", 0),
             "last_error": _safe_status(engine_health.get("last_stream_error", ""), 240),
-            "last_socket_error": _safe_status(engine_health.get("last_stream_error", ""), 240),
+            "last_socket_error": _safe_status(
+                engine_health.get("last_socket_error")
+                or engine_health.get("last_stream_error", ""), 240
+            ),
             "transport_route": engine_health.get("transport_route", "default_proxy_policy"),
             # This is the shared paper stream, so its TLS diagnostics must come
             # from the same engine health snapshot. Omitting these keys made a
@@ -347,13 +357,17 @@ def _read_only_market_data_health(app):
             "tls_openssl_version": engine_health.get("tls_openssl_version", ""),
             "tls_verify_code": engine_health.get("tls_verify_code"),
             "tls_verify_message": engine_health.get("tls_verify_message", ""),
-            "last_close_code": None,
-            "last_close_reason": "",
-            "last_disconnect_at_ms": None,
-            "last_connected_at_ms": None,
-            "last_reconnect_delay_seconds": None,
-            "connection_attempts": engine_health.get("retry_attempt", 0),
-            "successful_connections": engine_health.get("reconnect_count", 0) + 1,
+            "last_close_code": engine_health.get("last_close_code"),
+            "last_close_reason": _safe_status(engine_health.get("last_close_reason", ""), 160),
+            "last_disconnect_at_ms": engine_health.get("last_disconnect_at_ms"),
+            "last_connected_at_ms": engine_health.get("last_connected_at_ms"),
+            "last_reconnect_delay_seconds": engine_health.get("last_reconnect_delay_seconds"),
+            "connection_attempts": engine_health.get(
+                "connection_attempts", engine_health.get("retry_attempt", 0)
+            ),
+            "successful_connections": engine_health.get(
+                "successful_connections", engine_health.get("reconnect_count", 0) + 1
+            ),
             "builder_gaps": builder_status.get("gaps", 0),
             "builder_contiguous_closed_candles": engine_health.get("selected_symbol_contiguous_closed_candles", 0),
             "builder_analysis_usable_closed_candles": engine_health.get("selected_symbol_usable_closed_candles", 0),
