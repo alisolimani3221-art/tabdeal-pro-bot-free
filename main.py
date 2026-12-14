@@ -4546,22 +4546,52 @@ class FuturesAnalyzerApp(App):
                     except queue.Empty:
                         worker_status = shared_market_worker.status()
                         tls_updates = {
+                            # Keep the diagnostic center in sync with the worker's
+                            # actual socket telemetry. Previously only a small TLS
+                            # subset crossed this boundary, so message/ping/pong
+                            # timestamps appeared permanently empty even while the
+                            # socket was receiving thousands of trades.
                             "tls_trust_source": worker_status.get("tls_trust_source"),
                             "tls_android_system_ca_count": worker_status.get("tls_android_system_ca_count"),
+                            "tls_openssl_default_ca_count": worker_status.get("tls_openssl_default_ca_count"),
                             "tls_certificate_verification": worker_status.get("tls_certificate_verification"),
                             "tls_hostname_verification": worker_status.get("tls_hostname_verification"),
+                            "tls_ca_bundle_sha256": worker_status.get("tls_ca_bundle_sha256"),
+                            "tls_ca_cert_count": worker_status.get("tls_ca_cert_count"),
+                            "tls_ca_crl_count": worker_status.get("tls_ca_crl_count"),
+                            "tls_openssl_version": worker_status.get("tls_openssl_version"),
                             "tls_last_failure": worker_status.get("tls_last_failure"),
                             "tls_verify_code": worker_status.get("tls_verify_code"),
                             "tls_verify_message": worker_status.get("tls_verify_message"),
                             "transport_route": worker_status.get("transport_route"),
                             "websocket_connected": bool(worker_status.get("websocket_connected")),
+                            "received_messages": worker_status.get("received_messages", 0),
+                            "last_message_received_at_ms": worker_status.get("last_message_received_at_ms"),
+                            "websocket_ping_received": worker_status.get("websocket_ping_received", 0),
+                            "websocket_pong_received": worker_status.get("websocket_pong_received", 0),
+                            "last_ping_received_at_ms": worker_status.get("last_ping_received_at_ms"),
+                            "last_pong_received_at_ms": worker_status.get("last_pong_received_at_ms"),
+                            "valid_market_trades": worker_status.get("valid_market_trades", 0),
+                            "valid_broadcast_trades": worker_status.get("valid_broadcast_trades", 0),
+                            "last_valid_broadcast_trade_at_ms": worker_status.get("last_valid_broadcast_trade_at_ms"),
+                            "last_valid_trade_at_ms": worker_status.get("last_valid_trade_at_ms"),
+                            "last_trade_silence_seconds": worker_status.get("last_trade_silence_seconds"),
+                            "last_socket_error": worker_status.get("last_socket_error", ""),
+                            "last_close_code": worker_status.get("last_close_code"),
+                            "last_close_reason": worker_status.get("last_close_reason", ""),
+                            "last_disconnect_at_ms": worker_status.get("last_disconnect_at_ms"),
+                            "last_connected_at_ms": worker_status.get("last_connected_at_ms"),
+                            "last_reconnect_delay_seconds": worker_status.get("last_reconnect_delay_seconds"),
+                            "connection_attempts": worker_status.get("connection_attempts", 0),
+                            "successful_connections": worker_status.get("successful_connections", 0),
                         }
                         worker_error = (
                             worker_status.get("last_error")
                             or worker_status.get("last_socket_error")
                         )
-                        if worker_error:
-                            tls_updates["last_stream_error"] = str(worker_error)[:180]
+                        tls_updates["last_stream_error"] = (
+                            str(worker_error)[:180] if worker_error else ""
+                        )
                         self._update_engine_health(**tls_updates)
                         if (
                             not shared_market_thread.is_alive()
