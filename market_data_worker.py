@@ -46,6 +46,21 @@ def _certificate_verification_details(error):
     }
 
 
+def _tls_health_fields(diagnostics):
+    """Map the effective verified TLS trust store into read-only diagnostics."""
+    return {
+        "tls_trust_source": str(diagnostics.get("trust_source") or "unknown"),
+        "tls_android_system_ca_count": int(diagnostics.get("android_system_ca_count", 0)),
+        "tls_openssl_default_ca_count": int(diagnostics.get("openssl_default_ca_count", 0)),
+        "tls_ca_bundle_sha256": str(diagnostics.get("ca_bundle_sha256") or ""),
+        "tls_ca_cert_count": int(diagnostics.get("ca_cert_count", 0)),
+        "tls_ca_crl_count": int(diagnostics.get("ca_crl_count", 0)),
+        "tls_openssl_version": str(diagnostics.get("openssl_version") or ""),
+        "tls_certificate_verification": str(diagnostics.get("certificate_verification") or "required"),
+        "tls_hostname_verification": bool(diagnostics.get("hostname_verification", True)),
+    }
+
+
 def _safe_close_websocket(ws):
     """Interrupt an in-flight transport, then request WebSocketApp teardown.
 
@@ -167,6 +182,11 @@ class ReadOnlyMarketDataWorker:
             "worker_phase": "idle",
             "tls_trust_source": "not_initialized",
             "tls_android_system_ca_count": 0,
+            "tls_openssl_default_ca_count": 0,
+            "tls_ca_bundle_sha256": "",
+            "tls_ca_cert_count": 0,
+            "tls_ca_crl_count": 0,
+            "tls_openssl_version": "",
             "tls_certificate_verification": "required",
             "tls_hostname_verification": True,
             "transport_route": "default_proxy_policy",
@@ -649,12 +669,7 @@ class ReadOnlyMarketDataWorker:
                 ssl_options, tls_diagnostics = tabdeal_websocket_ssl_options_with_diagnostics(
                     certifi.where()
                 )
-                self._publish(
-                    tls_trust_source=tls_diagnostics["trust_source"],
-                    tls_android_system_ca_count=tls_diagnostics["android_system_ca_count"],
-                    tls_certificate_verification=tls_diagnostics["certificate_verification"],
-                    tls_hostname_verification=tls_diagnostics["hostname_verification"],
-                )
+                self._publish(**_tls_health_fields(tls_diagnostics))
 
                 def run_socket():
                     run_options = {
