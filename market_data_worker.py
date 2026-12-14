@@ -681,8 +681,8 @@ class ReadOnlyMarketDataWorker:
                 def run_socket():
                     run_options = {
                         "sslopt": ssl_options,
-                        "ping_interval": WS_PING_INTERVAL_SECONDS,
-                        "ping_timeout": WS_PING_TIMEOUT_SECONDS,
+                        "ping_interval": 30,
+                        "ping_timeout": 20,
                     }
                     if self.status().get("transport_route") == "direct_no_proxy_retry":
                         run_options["http_no_proxy"] = ["api1.tabdeal.org"]
