@@ -193,6 +193,81 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("وضعیت پایش فقط داده: SHARED_STREAM_ACTIVE", report)
         self.assertIn("معاملات معتبر کارگر فقط داده: 204", report)
 
+    def test_delegated_worker_reports_coordinator_candle_builder_not_idle_local_builder(self):
+        import time
+        from ai_diagnostics import build_ai_diagnostic_context
+        paper_thread = Mock()
+        paper_thread.is_alive.return_value = True
+        data_worker = Mock()
+        data_worker.status.return_value = {
+            "worker_phase": "connected_waiting_for_trade",
+            "websocket_connected": True,
+            "received_messages": 100,
+            "valid_market_trades": 80,
+            "closed_candles": 45,
+            "builder_contiguous_closed_candles": 0,
+            "builder_analysis_usable_closed_candles": 45,
+            "builder_ready": False,
+            "builder_ready_blockers": [
+                "missing_forming_candle",
+                "reconnect_continuity_check_pending",
+            ],
+            "durable_candle_count": 3983,
+            "last_finalize_reason": "external_consumer_owns_builder",
+        }
+        data_thread = Mock()
+        data_thread.is_alive.return_value = True
+        app = SimpleNamespace(
+            current_symbol="BTC_USDT",
+            auto_trader_thread=paper_thread,
+            read_only_market_data_worker=data_worker,
+            read_only_market_data_thread=data_thread,
+            auto_health={
+                "websocket_connected": True,
+                "worker_phase": "collecting_one_minute_history",
+                "last_selected_symbol_trade_at": time.monotonic(),
+                "candle_count": 14,
+                "retained_closed_candle_count": 69,
+                "durable_candle_count": 4007,
+                "analysis_required_candles": 23,
+                "per_symbol_health": {
+                    "BTC_USDT": {
+                        "market_history_ready": False,
+                        "timeframe_closed_candles": {"1": 14},
+                        "builder": {
+                            "contiguous_closed_candles": 14,
+                            "usable_closed_candles": 14,
+                            "ready": False,
+                            "has_forming_candle": True,
+                            "forming_adjacent": True,
+                            "fresh_contiguous_required": False,
+                            "discard_next_close": False,
+                            "ready_blockers": ["insufficient_contiguous_closed_candles"],
+                            "gaps": 0,
+                            "reconnect_count": 3,
+                            "history_clear_count": 0,
+                            "partial_buckets_discarded": 2,
+                            "last_reset_reason": "reconnect_partial_bucket_discarded_history_retained",
+                            "reconnect_check_pending": False,
+                            "reconnect_warmup_pending": False,
+                        },
+                    }
+                },
+            },
+        )
+        data = build_ai_diagnostic_context(app)["read_only_market_data"]
+        self.assertEqual(data["candle_source"], "paper_coordinator_shared_builder")
+        self.assertEqual(data["builder_contiguous_closed_candles"], 14)
+        self.assertEqual(data["builder_analysis_usable_closed_candles"], 14)
+        self.assertTrue(data["builder_has_forming_candle"])
+        self.assertTrue(data["builder_forming_adjacent"])
+        self.assertEqual(data["builder_ready_blockers"], [
+            "insufficient_contiguous_closed_candles"
+        ])
+        self.assertEqual(data["closed_candles"], 69)
+        self.assertEqual(data["durable_candle_count"], 4007)
+        self.assertEqual(data["last_finalize_reason"], "external_consumer_owns_builder")
+
     def test_read_only_worker_not_started_is_explicit(self):
         context = build_ai_diagnostic_context(SimpleNamespace())
         self.assertEqual(
