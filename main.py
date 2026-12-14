@@ -92,7 +92,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.130"  # Preserve detailed WebSocket/TLS health telemetry in diagnostics
+APP_VERSION = "1.131"  # Use a mobile-tolerant WebSocket heartbeat without weakening TLS
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -4569,6 +4569,8 @@ class FuturesAnalyzerApp(App):
                             "last_message_received_at_ms": worker_status.get("last_message_received_at_ms"),
                             "websocket_ping_received": worker_status.get("websocket_ping_received", 0),
                             "websocket_pong_received": worker_status.get("websocket_pong_received", 0),
+                            "websocket_ping_interval_seconds": worker_status.get("websocket_ping_interval_seconds", 30),
+                            "websocket_ping_timeout_seconds": worker_status.get("websocket_ping_timeout_seconds", 20),
                             "last_ping_received_at_ms": worker_status.get("last_ping_received_at_ms"),
                             "last_pong_received_at_ms": worker_status.get("last_pong_received_at_ms"),
                             "valid_market_trades": worker_status.get("valid_market_trades", 0),
