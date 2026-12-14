@@ -62,6 +62,7 @@ on:
       - fix/v1.127-websocket-safe-shutdown
       - fix/v1.128-websocket-none-sock-diagnostics
       - fix/v1.129-paper-position-checkpoint
+      - fix/v1.130-websocket-health-diagnostics
       - fix/v1.124-preserve-candle-history-after-timestamp-gap
       - fix/v1.122-preserve-warmup-after-short-resume
       - feature/v1.121-shared-market-websocket
