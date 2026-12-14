@@ -509,8 +509,8 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                     closed.wait(1.5),
                     "quiet but open WebSocket was not closed by the trade-silence watchdog",
                 )
-                self.assertEqual(captured["ping_interval"], 20)
-                self.assertEqual(captured["ping_timeout"], 10)
+                self.assertEqual(captured["ping_interval"], 30)
+                self.assertEqual(captured["ping_timeout"], 20)
                 self.assertEqual(
                     worker.status()["last_error"],
                     "websocket_trade_silence_timeout",
