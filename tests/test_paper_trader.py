@@ -3,6 +3,7 @@ from paper_trader import (PaperTradingEngine, rank_signal, diagnose_signal,
                           prepare_live_market_snapshot, PAPER_SCAN_INTERVAL_SECONDS,
                           paper_scan_due, reconcile_paper_market_tick,
                           summarize_closed_trades)
+from paper_gap_policy import effective_position_risk_gap
 
 
 def setup(symbol="AAA_USDT", price=100.0, signal="BULLISH"):
@@ -25,6 +26,42 @@ def setup(symbol="AAA_USDT", price=100.0, signal="BULLISH"):
                 "closed_candles": {"1": 1439, "5": 288, "15": 96},
                 "signals": {"1": "BEARISH", "5": "BEARISH", "15": "BEARISH"},
                 "risk_range_by_timeframe": {"5": 0.8}}}
+
+
+class PaperProcessRestartRecoveryTests(unittest.TestCase):
+    def test_restored_open_position_is_preserved_then_flattened_on_first_fresh_tick(self):
+        original = PaperTradingEngine(capital=8)
+        original.process_scan([setup()])
+        self.assertIsNotNone(original.position)
+        saved_position = dict(original.position)
+        snapshot = original.export_state()
+
+        # Simulate a process death and a new process restoring only durable state.
+        restored = PaperTradingEngine.restore_state(snapshot)
+        self.assertEqual(restored.position, saved_position)
+        self.assertFalse(restored.halted)
+        restored.set_entries_paused(True)
+
+        # No synthetic ticks are replayed for the offline interval. The first
+        # verified live tick after restart is treated as a risk gap and safely
+        # flattens the local simulation instead of pretending protection ran
+        # while the phone was powered off.
+        risk_gap = effective_position_risk_gap(
+            {"gap_detected": False, "risk_gap_detected": False},
+            persisted_position_recovery=True,
+        )
+        self.assertTrue(risk_gap)
+        event = restored.halt_for_data_gap("AAA_USDT", 99.0)
+        self.assertIsNotNone(event)
+        self.assertTrue(event["halted"])
+        self.assertEqual(event["halt_reason"], "DATA_GAP")
+        self.assertEqual(event["trade"]["reason"], "DATA_GAP")
+        self.assertIsNone(restored.position)
+        self.assertTrue(restored.halted)
+        self.assertEqual(restored.closed_trades[-1]["symbol"], "AAA_USDT")
+        blocked = restored.process_scan([setup()])
+        self.assertTrue(blocked["halted"])
+        self.assertEqual(blocked["events"], [])
 
 
 class PaperTradeSummaryTests(unittest.TestCase):
