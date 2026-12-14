@@ -794,6 +794,15 @@ def build_engine_health_report_lines(app):
         "عمر اتصال WebSocket (ثانیه): " + age("connected_age_seconds"),
         "آخرین خطای جریان: " + value("last_stream_error", "ندارد")[:240],
     ]
+    background = _background_service_health(app)
+    lines.extend([
+        "وضعیت درخواست سرویس پس‌زمینه: " + background["state"],
+        "درخواست شروع سرویس ثبت شده: " + str(background["start_requested"]),
+        "خطای شروع سرویس پس‌زمینه: " + (background["start_error"] or "ندارد"),
+        "رشته موتور آزمایشی زنده: " + str(background["paper_worker_alive"]),
+        "رشته پایش فقط‌داده زنده: " + str(background["read_only_worker_alive"]),
+        "تأیید مستقیم فعال‌بودن سرویس توسط اندروید: خیر؛ از این صفحه قابل تأیید نیست",
+    ])
     # This collector is deliberately independent of the paper engine and its
     # emergency/risk gates; expose its own transport and ingestion evidence.
     data = _read_only_market_data_health(app)
