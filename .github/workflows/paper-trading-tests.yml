@@ -7,6 +7,7 @@ on:
       - fix/full-paper-engine-audit-20261201
       - fix/v1.85-shared-readonly-market-stream-20261207
       - fix/v1.88-four-reliability-audits-20261207
+      - fix/v1.131-mobile-websocket-heartbeat
   push:
     branches:
       - fix/paper-persistence-fail-closed-20261124
