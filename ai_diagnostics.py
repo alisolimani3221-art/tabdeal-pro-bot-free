@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.132"
+APP_VERSION = "1.133"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -584,6 +584,36 @@ def _read_only_market_data_health(app):
     return result
 
 
+def _background_service_health(app):
+    """Report the app's service-start request separately from verified worker health.
+
+    Android startService returning successfully is not proof that the OS kept the
+    service/process alive. The actual worker and WebSocket telemetry remain the
+    authority for whether market data is being received.
+    """
+    paper_thread = getattr(app, "auto_trader_thread", None)
+    data_thread = getattr(app, "read_only_market_data_thread", None)
+    paper_alive = bool(paper_thread is not None and paper_thread.is_alive())
+    data_alive = bool(data_thread is not None and data_thread.is_alive())
+    requested = bool(getattr(app, "_background_service_active", False))
+    error = _safe_status(getattr(app, "_background_service_error", ""), 180)
+    if error:
+        state = "START_FAILED"
+    elif requested:
+        state = "START_REQUESTED_NOT_OS_CONFIRMED"
+    else:
+        state = "NOT_REQUESTED_OR_NOT_RECORDED"
+    return {
+        "state": state,
+        "start_requested": requested,
+        "start_error": error,
+        "paper_worker_alive": paper_alive,
+        "read_only_worker_alive": data_alive,
+        "any_market_worker_alive": paper_alive or data_alive,
+        "os_service_confirmed": False,
+    }
+
+
 def build_ai_diagnostic_context(app):
     """Build a read-only snapshot; never include account data, API keys or secrets."""
     diagnostics = _bounded_mapping(
@@ -623,6 +653,7 @@ def build_ai_diagnostic_context(app):
         "market_snapshot": market,
         "technical_analysis": technical,
         "read_only_market_data": _read_only_market_data_health(app),
+        "background_service": _background_service_health(app),
         "engine": {
             "thread_alive": worker_alive,
             "worker_status": _safe_status(
