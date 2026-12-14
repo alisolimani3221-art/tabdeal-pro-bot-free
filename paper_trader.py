@@ -865,8 +865,8 @@ class PaperTradingEngine:
                 "live_order_submitted": False,
             }
 
-    def emergency_close(self, detail=None):
-        """Close any simulated position and persist a short, non-secret stop diagnostic."""
+    def emergency_close(self, detail=None, exit_source=None):
+        """Close a simulated position and retain the precise protective-stop origin."""
         with self._lock:
             self.halted = True
             self.halt_reason = "EMERGENCY_STOP"
@@ -875,6 +875,10 @@ class PaperTradingEngine:
             self.halt_detail = " ".join(str(detail).split())[:240] or "unspecified emergency stop"
             if self.position is None:
                 return {"event": "STOPPED", "trade": None}
+            if isinstance(exit_source, str) and exit_source.strip():
+                # Keep the historical operator-stop default, but allow internal
+                # fail-closed paths to identify their actual trigger in the trade.
+                self.position["exit_source"] = " ".join(exit_source.split())[:48]
             return self._close(self.position["last_price"], "EMERGENCY_STOP")
 
     def halt_for_data_gap(self, symbol, price):
