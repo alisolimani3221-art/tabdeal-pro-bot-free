@@ -1,9 +1,9 @@
-"""Persist the last explicitly selected paper/read-only mode as metadata.
+"""Persist the selected paper/read-only operating mode as startup metadata.
 
-The intent records the desired startup mode: read-only collection, explicitly
-started paper simulation, or an explicit stopped state. Read-only collection
-never enables entries. Paper mode is restored only when it was explicitly
-started before; a clean install defaults to read-only collection.
+The restore helper in the app interprets a missing intent as paper mode on a
+clean install. A saved read_only or paper_monitor choice remains distinct, and
+an explicit stopped state always prevents automatic restart. Read-only mode
+never enables new paper entries.
 """
 import json
 import os
