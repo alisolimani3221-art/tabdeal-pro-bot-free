@@ -33,6 +33,28 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             details["tls_verify_message"], "unable to get local issuer certificate"
         )
 
+    def test_tls_diagnostics_publish_complete_verified_trust_store_fields(self):
+        from market_data_worker import _tls_health_fields
+        fields = _tls_health_fields({
+            "trust_source": "openssl_defaults_plus_certifi_plus_android_system",
+            "android_system_ca_count": 125,
+            "openssl_default_ca_count": 0,
+            "ca_bundle_sha256": "a" * 64,
+            "ca_cert_count": 143,
+            "ca_crl_count": 0,
+            "openssl_version": "OpenSSL test",
+            "certificate_verification": "required",
+            "hostname_verification": True,
+        })
+        self.assertEqual(fields["tls_android_system_ca_count"], 125)
+        self.assertEqual(fields["tls_openssl_default_ca_count"], 0)
+        self.assertEqual(fields["tls_ca_cert_count"], 143)
+        self.assertEqual(fields["tls_ca_crl_count"], 0)
+        self.assertEqual(fields["tls_ca_bundle_sha256"], "a" * 64)
+        self.assertEqual(fields["tls_openssl_version"], "OpenSSL test")
+        self.assertEqual(fields["tls_certificate_verification"], "required")
+        self.assertTrue(fields["tls_hostname_verification"])
+
     # Handshake deadline uses an event watcher so open/timeout races are deterministic.
     def test_worker_is_explicitly_read_only_and_does_not_require_paper_engine(self):
         with tempfile.TemporaryDirectory() as directory:
