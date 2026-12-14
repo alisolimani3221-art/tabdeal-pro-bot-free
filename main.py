@@ -3787,7 +3787,8 @@ class FuturesAnalyzerApp(App):
                     except Exception as secondary_exc:
                         try:
                             engine.emergency_close(
-                                "secondary tick reconciliation failure: {}".format(type(secondary_exc).__name__)
+                                "secondary tick reconciliation failure: {}".format(type(secondary_exc).__name__),
+                                exit_source="SECONDARY_TICK_RECONCILIATION_FAILURE",
                             )
                             self._persist_paper_engine_state(engine)
                         except Exception:
@@ -4060,7 +4061,10 @@ class FuturesAnalyzerApp(App):
                             return
                 except Exception as persist_exc:
                     try:
-                        engine.emergency_close("tick persistence failure: {}".format(type(persist_exc).__name__))
+                        engine.emergency_close(
+                            "tick persistence failure: {}".format(type(persist_exc).__name__),
+                            exit_source="TICK_PERSISTENCE_FAILURE",
+                        )
                         self._persist_paper_engine_state(engine)
                     except Exception:
                         pass
@@ -4250,7 +4254,8 @@ class FuturesAnalyzerApp(App):
                                     )
                                     if stale_result is None and not engine.halted:
                                         engine.emergency_close(
-                                            "position market stale; protective gap close failed"
+                                            "position market stale; protective gap close failed",
+                                            exit_source="POSITION_STALE_CLOSE_FAILURE",
                                         )
                                 self._persist_paper_engine_state(engine)
                             except Exception as stale_exc:
@@ -4258,7 +4263,8 @@ class FuturesAnalyzerApp(App):
                                     engine.emergency_close(
                                         "position market stale: {}".format(
                                             type(stale_exc).__name__
-                                        )
+                                        ),
+                                        exit_source="POSITION_STALE_WATCHDOG_FAILURE",
                                     )
                                     self._persist_paper_engine_state(engine)
                                 except Exception:
@@ -4452,7 +4458,8 @@ class FuturesAnalyzerApp(App):
                                 self._persist_paper_engine_state(engine)
                             else:
                                 engine.emergency_close(
-                                    "periodic scan failure: {}".format(type(scan_exc).__name__)
+                                    "periodic scan failure: {}".format(type(scan_exc).__name__),
+                                    exit_source="PERIODIC_SCAN_FAILURE",
                                 )
                                 self._persist_paper_engine_state(engine)
                         except Exception:
@@ -4517,7 +4524,8 @@ class FuturesAnalyzerApp(App):
                         try:
                             if engine.position is not None:
                                 engine.emergency_close(
-                                    "shared market stream queue overflow; tick continuity lost"
+                                    "shared market stream queue overflow; tick continuity lost",
+                                    exit_source="SHARED_STREAM_QUEUE_OVERFLOW",
                                 )
                             else:
                                 engine.halt_for_data_gap(
@@ -4528,7 +4536,8 @@ class FuturesAnalyzerApp(App):
                         except Exception:
                             try:
                                 engine.emergency_close(
-                                    "shared market stream queue overflow safety fallback"
+                                    "shared market stream queue overflow safety fallback",
+                                    exit_source="SHARED_STREAM_QUEUE_OVERFLOW_FALLBACK",
                                 )
                                 self._persist_paper_engine_state(engine)
                             except Exception:
@@ -4605,7 +4614,8 @@ class FuturesAnalyzerApp(App):
                             try:
                                 if isinstance(engine.position, dict):
                                     engine.emergency_close(
-                                        "shared market WebSocket worker exited; position data unavailable"
+                                        "shared market WebSocket worker exited; position data unavailable",
+                                        exit_source="SHARED_MARKET_WORKER_EXIT",
                                     )
                                 else:
                                     engine.halt_for_data_gap(symbol, None)
@@ -4613,7 +4623,8 @@ class FuturesAnalyzerApp(App):
                             except Exception:
                                 try:
                                     engine.emergency_close(
-                                        "shared market WebSocket worker exited; safety fallback"
+                                        "shared market WebSocket worker exited; safety fallback",
+                                        exit_source="SHARED_MARKET_WORKER_EXIT_FALLBACK",
                                     )
                                     self._persist_paper_engine_state(engine)
                                 except Exception:
@@ -4836,6 +4847,15 @@ class FuturesAnalyzerApp(App):
                     "DAILY_RISK_LOCK": "محدودیت زیان روزانه",
                     "OPERATOR_EMERGENCY_STOP": "توقف اضطراری",
                     "LEGACY_UNCLASSIFIED": "رکورد قدیمی/نامشخص",
+                    "SHARED_STREAM_QUEUE_OVERFLOW": "پرشدن صف دادهٔ بازار",
+                    "SHARED_STREAM_QUEUE_OVERFLOW_FALLBACK": "خطای پشتیبان صف داده",
+                    "SHARED_MARKET_WORKER_EXIT": "توقف جریان مشترک بازار",
+                    "SHARED_MARKET_WORKER_EXIT_FALLBACK": "خطای پشتیبان جریان بازار",
+                    "SECONDARY_TICK_RECONCILIATION_FAILURE": "خطای تطبیق قیمت",
+                    "TICK_PERSISTENCE_FAILURE": "خطای ذخیرهٔ قیمت",
+                    "PERIODIC_SCAN_FAILURE": "خطای پایش دوره‌ای",
+                    "POSITION_STALE_CLOSE_FAILURE": "خطای بستن موقعیت کهنه",
+                    "POSITION_STALE_WATCHDOG_FAILURE": "خطای ناظر کهنگی قیمت",
                 }
                 source_summary = " | ".join(
                     "{}: {}".format(source_labels.get(key, key), count)
