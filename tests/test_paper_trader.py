@@ -642,6 +642,23 @@ class PaperTraderTests(unittest.TestCase):
             result["trade"]["gross_pnl"] - result["trade"]["fees_entry"] - result["trade"]["fees_exit"]
         )
 
+    def test_internal_emergency_close_preserves_specific_exit_source(self):
+        engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
+        engine.process_scan([setup()])
+
+        result = engine.emergency_close(
+            "shared market stream queue overflow",
+            exit_source="SHARED_STREAM_QUEUE_OVERFLOW",
+        )
+
+        self.assertEqual(result["event"], "CLOSED")
+        self.assertEqual(result["trade"]["reason"], "EMERGENCY_STOP")
+        self.assertEqual(
+            result["trade"]["exit_source"], "SHARED_STREAM_QUEUE_OVERFLOW"
+        )
+        self.assertTrue(engine.halted)
+        self.assertIsNone(engine.position)
+
     def test_emergency_stop_with_no_position_is_idempotent(self):
         engine = PaperTradingEngine(capital=8)
         self.assertEqual(engine.emergency_close(), {"event": "STOPPED", "trade": None})
