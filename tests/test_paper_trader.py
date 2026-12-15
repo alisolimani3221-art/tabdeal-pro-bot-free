@@ -754,10 +754,20 @@ class PaperTraderTests(unittest.TestCase):
         legacy.pop("state_saved_at_utc")
         restored = PaperTradingEngine.restore_state(legacy)
         self.assertIsNone(restored.persisted_state_age_seconds)
+        # Re-exporting the upgraded legacy state must not invent a fresh market
+        # checkpoint and accidentally permit an old open position to survive.
+        migrated = restored.export_state()
+        self.assertIsNone(migrated["state_saved_at_utc"])
+        restored_again = PaperTradingEngine.restore_state(migrated)
+        self.assertIsNone(restored_again.persisted_state_age_seconds)
 
     def test_schema_v6_rejects_missing_or_invalid_checkpoint_timestamp(self):
         current = PaperTradingEngine(capital=8).export_state()
-        for value in (None, "", "2026-12-15T12:00:00", "not-a-time"):
+        missing = dict(current)
+        missing.pop("state_saved_at_utc")
+        with self.assertRaises(ValueError):
+            PaperTradingEngine.restore_state(missing)
+        for value in ("", "2026-12-15T12:00:00", "not-a-time"):
             with self.subTest(value=value):
                 invalid = dict(current)
                 invalid["state_saved_at_utc"] = value
