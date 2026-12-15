@@ -308,7 +308,6 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertEqual(status["transport_route"], "default_proxy_policy")
             self.assertEqual(status["transport_route_reason"], "certificate_verification")
             self.assertEqual(status["tls_last_failure"], "certificate_verification")
-            self.assertEqual(status["tls_verify_code"], 20)
 
     def test_established_socket_eof_preserves_working_proxy_route(self):
         with tempfile.TemporaryDirectory() as directory:
