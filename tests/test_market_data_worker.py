@@ -13,6 +13,67 @@ from candle_archive import count_closed_candles
 
 
 class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
+    def test_watchdog_close_and_late_socket_frame_are_serialized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            now = [1000.0]
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                clock=lambda: now[0],
+            )
+            worker.trade_watchdog.connected()
+            now[0] += 46.0
+            state = {"closing": False}
+            silence = worker._begin_stale_socket_close(state)
+            self.assertEqual(silence, 46.0)
+            self.assertTrue(state["closing"])
+
+            frame = json.dumps({"trade": {
+                "symbol": "BTC_USDT", "price": "68000",
+                "quantity": "0.01", "timestamp": int(time.time() * 1000),
+            }})
+            result = worker._process_socket_message(state, object(), frame)
+            self.assertEqual(result["reason"], "socket_closing")
+            self.assertEqual(worker.status()["valid_market_trades"], 0)
+            self.assertEqual(worker.trade_watchdog.seconds_since_valid_trade(), 46.0)
+
+    def test_socket_close_blocks_late_trade_and_heartbeat_callbacks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            now = [1000.0]
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                clock=lambda: now[0],
+            )
+            worker.trade_watchdog.connected()
+            state = {"closing": False}
+            worker._mark_socket_closing(state)
+            frame = json.dumps({"trade": {
+                "symbol": "BTC_USDT", "price": "68000",
+                "quantity": "0.01", "timestamp": int(time.time() * 1000),
+            }})
+            result = worker._process_socket_message(state, object(), frame)
+            self.assertEqual(result["reason"], "socket_closing")
+            self.assertEqual(worker.status()["valid_market_trades"], 0)
+            self.assertTrue(state["closing"])
+
+    def test_trade_arriving_before_watchdog_check_prevents_stale_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            now = [1000.0]
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                clock=lambda: now[0],
+            )
+            worker.trade_watchdog.connected()
+            now[0] += 46.0
+            frame = json.dumps({"trade": {
+                "symbol": "BTC_USDT", "price": "68000",
+                "quantity": "0.01", "timestamp": int(time.time() * 1000),
+            }})
+            state = {"closing": False}
+            result = worker._process_socket_message(state, object(), frame)
+            self.assertTrue(result["accepted"])
+            self.assertIsNone(worker._begin_stale_socket_close(state))
+            self.assertFalse(state["closing"])
+
     def test_certificate_verification_errors_are_classified_for_direct_retry(self):
         from market_data_worker import _is_certificate_verification_error
         self.assertTrue(_is_certificate_verification_error(

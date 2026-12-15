@@ -173,6 +173,11 @@ class ReadOnlyMarketDataWorker:
         )
         self.builder = TradeCandleBuilder(self.symbol, max_candles=2000)
         self._lock = threading.RLock()
+        # Serialize socket callbacks against the silence watchdog. Without this,
+        # a late frame can refresh trade timestamps after the watchdog has already
+        # decided to close the socket, leaving diagnostics falsely "fresh" while
+        # websocket_connected is False.
+        self._stream_state_lock = threading.RLock()
         self._ws = None
         self._event_listeners = []
         self._subscription_symbols = (self.symbol,)
@@ -277,6 +282,27 @@ class ReadOnlyMarketDataWorker:
             except Exception:
                 # A consumer must not be able to kill the sole market socket.
                 continue
+
+    def _process_socket_message(self, socket_state, ws, message):
+        """Process frames atomically with the watchdog's stale/close decision."""
+        with self._stream_state_lock:
+            if socket_state.get("closing") or self.stop_event.is_set():
+                return {"accepted": False, "reason": "socket_closing"}
+            self._notify_stream_event("message", ws=ws, message=message)
+            return self.process_message(message)
+
+    def _begin_stale_socket_close(self, socket_state):
+        """Claim a stale close only if no validated trade arrived first."""
+        with self._stream_state_lock:
+            if socket_state.get("closing") or not self.trade_watchdog.is_stale():
+                return None
+            socket_state["closing"] = True
+            return self.trade_watchdog.seconds_since_valid_trade()
+
+    def _mark_socket_closing(self, socket_state):
+        """Prevent any later callback from refreshing a socket after close."""
+        with self._stream_state_lock:
+            socket_state["closing"] = True
 
     def set_external_candle_consumer(self, enabled=True):
         """Keep diagnostic candles local; delegate durable writes to the paper engine."""
@@ -535,7 +561,10 @@ class ReadOnlyMarketDataWorker:
 
             def on_open(ws):
                 nonlocal connected_once
-                self.trade_watchdog.connected()
+                with self._stream_state_lock:
+                    if socket_state.get("closing"):
+                        return
+                    self.trade_watchdog.connected()
                 if connected_once:
                     self.builder.reset_after_reconnect()
                 connected_once = True
@@ -580,11 +609,10 @@ class ReadOnlyMarketDataWorker:
                     _safe_close_websocket(ws)
 
             def on_message(ws, message):
-                # Fan out the raw frame before the read-only single-symbol
-                # candle filter. The paper engine validates/routes all subscribed
-                # symbols independently, while this worker persists its own symbol.
-                self._notify_stream_event("message", ws=ws, message=message)
-                outcome = self.process_message(message)
+                # Fan out and validate under the same lock used by the watchdog.
+                # A frame arriving after a stale-close decision must not make the
+                # disconnected socket appear to have fresh market data.
+                outcome = self._process_socket_message(socket_state, ws, message)
                 if (not outcome.get("accepted")
                         and outcome.get("reason") not in {
                             "non_trade_event", "symbol_mismatch", "stale_trade"
@@ -637,27 +665,35 @@ class ReadOnlyMarketDataWorker:
                     pass
 
             def on_ping(ws, message):
-                self._publish(
-                    websocket_ping_received=self.status()["websocket_ping_received"] + 1,
-                    last_ping_received_at_ms=int(time.time() * 1000),
-                )
+                with self._stream_state_lock:
+                    if socket_state.get("closing"):
+                        return
+                    self._publish(
+                        websocket_ping_received=self.status()["websocket_ping_received"] + 1,
+                        last_ping_received_at_ms=int(time.time() * 1000),
+                    )
 
             def on_pong(ws, message):
-                self._publish(
-                    websocket_pong_received=self.status()["websocket_pong_received"] + 1,
-                    last_pong_received_at_ms=int(time.time() * 1000),
-                )
+                with self._stream_state_lock:
+                    if socket_state.get("closing"):
+                        return
+                    self._publish(
+                        websocket_pong_received=self.status()["websocket_pong_received"] + 1,
+                        last_pong_received_at_ms=int(time.time() * 1000),
+                    )
 
             def on_close(ws, code, reason):
                 close_reason = str(reason or "")[:160]
+                # Mark this socket closed before publishing or notifying consumers.
+                # websocket-client may deliver callbacks on different threads; a
+                # late on_message must never refresh trade freshness after on_close.
+                self._mark_socket_closing(socket_state)
                 self._publish(
                     websocket_connected=False,
                     last_close_code=code,
                     last_close_reason=close_reason,
                     last_disconnect_at_ms=int(time.time() * 1000),
                 )
-                # Publish the disconnected state before waking the consumer;
-                # it must not mistake a closing socket for a fresh open session.
                 self._notify_stream_event(
                     "close", ws=ws,
                     message={"code": code, "reason": close_reason},
@@ -772,8 +808,8 @@ class ReadOnlyMarketDataWorker:
                             pass
 
                 while socket_thread.is_alive():
-                    if self.trade_watchdog.is_stale():
-                        silence_seconds = self.trade_watchdog.seconds_since_valid_trade()
+                    silence_seconds = self._begin_stale_socket_close(socket_state)
+                    if silence_seconds is not None:
                         socket_state["error"] = "websocket_trade_silence_timeout"
                         self._publish(
                             worker_phase="reconnecting",
@@ -835,6 +871,7 @@ class ReadOnlyMarketDataWorker:
                     )
                 )
             finally:
+                self._mark_socket_closing(socket_state)
                 self._ws = None
                 self._publish(websocket_connected=False)
             if self.stop_event.is_set():
