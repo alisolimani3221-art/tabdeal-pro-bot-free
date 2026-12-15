@@ -3597,12 +3597,11 @@ class FuturesAnalyzerApp(App):
                         )
                     else:
                         reconnect_force_close_symbol = None
-                    # The selected-symbol builder is the coordinator's local
-                    # TradeCandleBuilder created above, not worker.builder. The
-                    # worker delegates candle ownership to this coordinator, so
-                    # excluding the selected symbol here leaves its interrupted
-                    # forming candle unmarked after a socket reconnect.
-                    coordinator.reset_after_reconnect()
+                    # The selected-symbol builder is shared with the worker,
+                    # which resets it in its own on_open callback. Reset only the
+                    # secondary coordinator-owned builders here to avoid a
+                    # duplicate reset of the selected builder.
+                    coordinator.reset_after_reconnect(builder_owned_symbols={symbol})
                     last_processed_bucket = None
                 connected_once = True
                 self._update_engine_health(
