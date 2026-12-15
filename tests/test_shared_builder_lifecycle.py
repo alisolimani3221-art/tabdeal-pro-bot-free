@@ -15,10 +15,15 @@ class SharedBuilderLifecycleTests(unittest.TestCase):
         self.assertIn("builder = previous_builder", reuse_block)
         self.assertNotIn("reset_after_reconnect", reuse_block)
 
-    def test_engine_reconnect_skips_selected_worker_owned_builder(self):
+    def test_engine_reconnect_resets_every_coordinator_owned_builder(self):
         source = Path("main.py").read_text(encoding="utf-8")
-        self.assertIn(
+        self.assertIn("coordinator.reset_after_reconnect()", source)
+        self.assertNotIn(
             "coordinator.reset_after_reconnect(builder_owned_symbols={symbol})",
+            source,
+        )
+        self.assertIn(
+            "selected-symbol TradeCandleBuilder belongs to the coordinator",
             source,
         )
 
