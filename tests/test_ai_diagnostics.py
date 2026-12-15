@@ -493,9 +493,11 @@ class AIDiagnosticContextTests(unittest.TestCase):
         from ai_diagnostics import build_engine_health_report_lines
         engine = SimpleNamespace(closed_trades=[
             {"net_pnl": -0.02, "reason": "STOP_LOSS", "side": "BULLISH",
-             "duration_seconds": 18.0, "fees_entry": 0.001, "fees_exit": 0.001},
+             "duration_seconds": 18.0, "exit_source": "LIVE_TICK_PROTECTION",
+             "fees_entry": 0.001, "fees_exit": 0.001},
             {"net_pnl": 0.03, "reason": "TAKE_PROFIT", "side": "BEARISH",
-             "duration_seconds": 72.0, "fees_entry": 0.001, "fees_exit": 0.001},
+             "duration_seconds": 72.0, "exit_source": "ENGINE_RULE",
+             "fees_entry": 0.001, "fees_exit": 0.001},
         ])
         rendered = "\\n".join(build_engine_health_report_lines(
             SimpleNamespace(auto_engine=engine)
@@ -505,6 +507,9 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("میانگین زمان نگهداری معامله: 45.0 ثانیه", rendered)
         self.assertIn("STOP_LOSS=1", rendered)
         self.assertIn("TAKE_PROFIT=1", rendered)
+        self.assertIn("منبع فنی خروج معاملات: ENGINE_RULE=1، LIVE_TICK_PROTECTION=1", rendered)
+        self.assertIn("مدت نگهداری به تفکیک علت خروج: STOP_LOSS: 1 معامله، میانگین 18.0 ثانیه", rendered)
+        self.assertIn("TAKE_PROFIT: 1 معامله، میانگین 72.0 ثانیه", rendered)
 
     def test_connected_selected_trades_replace_stale_startup_phase(self):
         import time
