@@ -1,3 +1,4 @@
+# Android release: v1.135; paper trading only.
 import os
 import sys
 import traceback
