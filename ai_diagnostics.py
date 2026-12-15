@@ -49,6 +49,8 @@ HEALTH_KEYS = (
     "duplicate_sequence_rejections", "older_sequence_rejections",
     "out_of_order_rejections", "last_stream_error",
     "recovered_position_symbol", "recovered_position_symbol_verified",
+    "persisted_position_checkpoint_age_seconds",
+    "persisted_position_recovery_requires_flatten",
     "subscription_selection_reason",
     "multi_timeframe_ready", "multi_timeframe_agreement",
     "timeframe_history_progress", "subscribed_symbols", "candidate_symbols",
