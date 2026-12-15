@@ -720,6 +720,33 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNone(restored.halt_detail)
         self.assertFalse(restored.halted)
 
+    def test_schema_v6_checkpoint_timestamp_is_validated_and_restored(self):
+        engine = PaperTradingEngine(capital=8)
+        saved = engine.export_state()
+        self.assertEqual(saved["schema_version"], 6)
+        self.assertIsNotNone(saved["state_saved_at_utc"])
+        restored = PaperTradingEngine.restore_state(saved)
+        self.assertIsNotNone(restored.persisted_state_age_seconds)
+        self.assertGreaterEqual(restored.persisted_state_age_seconds, 0)
+        self.assertLess(restored.persisted_state_age_seconds, 5)
+
+    def test_schema_v5_and_legacy_checkpoints_have_unknown_age(self):
+        current = PaperTradingEngine(capital=8).export_state()
+        legacy = dict(current)
+        legacy["schema_version"] = 5
+        legacy.pop("state_saved_at_utc")
+        restored = PaperTradingEngine.restore_state(legacy)
+        self.assertIsNone(restored.persisted_state_age_seconds)
+
+    def test_schema_v6_rejects_missing_or_invalid_checkpoint_timestamp(self):
+        current = PaperTradingEngine(capital=8).export_state()
+        for value in (None, "", "2026-12-15T12:00:00", "not-a-time"):
+            with self.subTest(value=value):
+                invalid = dict(current)
+                invalid["state_saved_at_utc"] = value
+                with self.assertRaises(ValueError):
+                    PaperTradingEngine.restore_state(invalid)
+
     def test_restore_remains_compatible_with_schema_v1_and_v2(self):
         engine = PaperTradingEngine(capital=8)
         current = engine.export_state()
