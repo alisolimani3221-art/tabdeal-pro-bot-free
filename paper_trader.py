@@ -353,13 +353,17 @@ class PaperTradingEngine:
         # Set only when restoring a durable checkpoint. Missing/legacy values
         # intentionally remain unknown and therefore fail closed on recovery.
         self.persisted_state_age_seconds = None
+        # This is the timestamp of the last verified market-driven engine
+        # update, not the last disk write. UI/startup persistence must not make
+        # an old open position look fresh after a process restart.
+        self.state_saved_at_utc = _utc_timestamp()
 
     def export_state(self):
         """Return a JSON-safe snapshot suitable for atomic local persistence."""
         with self._lock:
             return {
                 "schema_version": 6,
-                "state_saved_at_utc": _utc_timestamp(),
+                "state_saved_at_utc": self.state_saved_at_utc,
                 "initial_capital": self.initial_capital,
                 "cash": self.cash,
                 "risk_percent": self.risk_percent,
@@ -472,6 +476,9 @@ class PaperTradingEngine:
             )
             if saved_at is None:
                 raise ValueError("paper state saved timestamp is required")
+            engine.state_saved_at_utc = (
+                saved_at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            )
             age_seconds = (datetime.now(timezone.utc) - saved_at).total_seconds()
             # A device clock rollback must not turn a future checkpoint into a
             # fresh one. Unknown age follows the same fail-closed path as legacy
@@ -914,6 +921,7 @@ class PaperTradingEngine:
             if not isinstance(symbol, str) or symbol.upper() != self.position["symbol"]:
                 return None
             latest = _positive(price, "reconnect tick price")
+            self.state_saved_at_utc = _utc_timestamp()
             p = self.position
             p["last_price"] = latest
             # Include the first fresh reconnect mark in excursion diagnostics.
@@ -997,6 +1005,7 @@ class PaperTradingEngine:
             if not isinstance(symbol, str) or symbol.upper() != self.position["symbol"]:
                 return None
             latest = _positive(price, "tick price")
+            self.state_saved_at_utc = _utc_timestamp()
             p = self.position
             p["last_price"] = latest
             # Preserve the full price excursion from entry for post-trade
@@ -1078,6 +1087,9 @@ class PaperTradingEngine:
                     "closed_trades": len(self.closed_trades), "halted": True,
                     "halt_reason": self.halt_reason}
         self.scans += 1
+        # The scan input is a verified market snapshot. Refresh the recovery
+        # checkpoint here, never from export_state()/disk writes.
+        self.state_saved_at_utc = _utc_timestamp()
         events = []
         if not isinstance(candidates, (list, tuple)):
             candidates = []
