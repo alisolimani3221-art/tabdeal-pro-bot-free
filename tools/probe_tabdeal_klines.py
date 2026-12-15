@@ -1,95 +1,110 @@
-"""Read-only probe for the candidate Tabdeal Futures kline history route.
+"""Read-only five-market probe for Tabdeal Futures 1m candle history.
 
-This is diagnostic only: one public GET request, no API key, no account access,
-and no order/trading endpoints. A successful response is not trusted until its
-OHLCV schema and closed-candle timestamps are validated.
+Only public GET requests are made. No API credentials, account endpoints, or
+order endpoints are used. A route is accepted only when each requested symbol
+returns at least 23 unique, fully closed, contiguous OHLCV bars.
 """
 import json
-import os
+import math
 import sys
 import time
 
 import requests
 
 BASE = "https://api1.tabdeal.org/r/fapi/v1"
-SYMBOL = os.environ.get("TABDEAL_PROBE_SYMBOL", "BTC_USDT")
+SYMBOLS = ("BTC_USDT", "ETH_USDT", "XRP_USDT", "BNB_USDT", "SOL_USDT")
 INTERVAL = "1m"
-LIMIT = 5
+LIMIT = 30
+TIMEOUT = (8, 15)
 
 
-def main():
-    url = BASE + "/klines"
-    params = {"symbol": SYMBOL, "interval": INTERVAL, "limit": LIMIT}
-    print("READ_ONLY_PROBE=1")
-    print("URL_PATH=/r/fapi/v1/klines")
-    print("SYMBOL={}".format(SYMBOL))
-    try:
-        response = requests.get(
-            url, params=params, timeout=(8, 15),
-            headers={"Accept": "application/json", "User-Agent": "TabdealCandleHistoryProbe/1.0"},
-        )
-    except requests.RequestException as exc:
-        print("RESULT=NETWORK_ERROR")
-        print("ERROR={}: {}".format(type(exc).__name__, str(exc)[:240]))
-        return 0
-
-    print("HTTP_STATUS={}".format(response.status_code))
-    print("CONTENT_TYPE={}".format(response.headers.get("Content-Type", "")))
-    body = response.text[:1200]
-    if response.status_code != 200:
-        print("RESULT=ROUTE_NOT_CONFIRMED")
-        print("BODY_PREFIX={}".format(body.replace("\\n", " ")[:500]))
-        return 0
-
-    try:
-        payload = response.json()
-    except ValueError:
-        print("RESULT=INVALID_JSON")
-        print("BODY_PREFIX={}".format(body.replace("\\n", " ")[:500]))
-        return 0
-
-    rows = payload
+def _rows(payload):
+    if isinstance(payload, list):
+        return payload
     if isinstance(payload, dict):
-        rows = payload.get("klines", payload.get("data"))
-    if not isinstance(rows, list):
-        print("RESULT=UNKNOWN_RESPONSE_SHAPE")
-        print("JSON_PREFIX={}".format(json.dumps(payload, ensure_ascii=False)[:900]))
-        return 0
+        for key in ("klines", "data", "rows", "result"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                return value
+    return None
 
-    valid = []
-    errors = []
-    for index, row in enumerate(rows):
+
+def _validate(payload, now_ms):
+    rows = _rows(payload)
+    if not isinstance(rows, list):
+        return False, "unknown_response_shape", 0
+    parsed = []
+    for row in rows:
         if not isinstance(row, (list, tuple)) or len(row) < 6:
-            errors.append("row_{}_not_ohlcv_array".format(index))
-            continue
+            return False, "row_not_ohlcv_array", len(rows)
         try:
             stamp = int(row[0])
             op, high, low, close, volume = (float(row[i]) for i in range(1, 6))
-            if stamp <= 0 or min(op, high, low, close) <= 0 or volume < 0:
-                raise ValueError("nonpositive timestamp/price or negative volume")
-            if high < max(op, close, low) or low > min(op, close, high):
-                raise ValueError("inconsistent OHLC")
-            valid.append([stamp, op, high, low, close, volume])
-        except (TypeError, ValueError, OverflowError) as exc:
-            errors.append("row_{}_{}".format(index, str(exc)[:100]))
-
-    now_ms = int(time.time() * 1000)
+        except (TypeError, ValueError, OverflowError):
+            return False, "nonnumeric_ohlcv", len(rows)
+        if stamp <= 0 or stamp % 60_000:
+            return False, "timestamp_not_minute_aligned", len(rows)
+        if not all(math.isfinite(value) for value in (op, high, low, close, volume)):
+            return False, "nonfinite_ohlcv", len(rows)
+        if min(op, high, low, close) <= 0 or volume < 0:
+            return False, "ohlcv_out_of_range", len(rows)
+        if high < max(op, close, low) or low > min(op, close, high):
+            return False, "inconsistent_ohlc", len(rows)
+        parsed.append((stamp, op, high, low, close, volume))
+    parsed.sort(key=lambda item: item[0])
+    stamps = [item[0] for item in parsed]
+    if len(set(stamps)) != len(stamps):
+        return False, "duplicate_timestamps", len(rows)
     current_bucket = now_ms - now_ms % 60_000
-    closed = [row for row in valid if row[0] + 60_000 <= current_bucket]
-    closed.sort(key=lambda row: row[0])
-    contiguous = all(
-        closed[i][0] - closed[i - 1][0] == 60_000
-        for i in range(1, len(closed))
-    )
-    print("RESULT={}".format("OHLCV_SCHEMA_CONFIRMED" if valid and not errors and contiguous else "SCHEMA_NEEDS_REVIEW"))
-    print("ROWS_RETURNED={}".format(len(rows)))
-    print("ROWS_VALID={}".format(len(valid)))
-    print("ROWS_CLOSED={}".format(len(closed)))
-    print("CONTIGUOUS_CLOSED={}".format(contiguous))
-    print("ROW_ERRORS={}".format(json.dumps(errors[:5])))
-    if valid:
-        print("LATEST_VALID_OPEN_TIME_MS={}".format(max(row[0] for row in valid)))
-    return 0
+    closed = [item for item in parsed if item[0] + 60_000 <= current_bucket]
+    if len(closed) < 23:
+        return False, "fewer_than_23_closed_bars", len(closed)
+    if any(closed[i][0] - closed[i - 1][0] != 60_000
+           for i in range(1, len(closed))):
+        return False, "closed_history_has_gap", len(closed)
+    return True, "validated_contiguous_closed_1m", len(closed)
+
+
+def probe_symbol(session, symbol):
+    url = BASE + "/klines"
+    params = {"symbol": symbol, "interval": INTERVAL, "limit": LIMIT}
+    try:
+        response = session.get(
+            url, params=params, timeout=TIMEOUT,
+            headers={"Accept": "application/json",
+                     "User-Agent": "TabdealFiveMarketHistoryProbe/1.0"},
+        )
+    except requests.RequestException as exc:
+        return {"symbol": symbol, "valid": False,
+                "detail": "network_" + type(exc).__name__}
+    if response.status_code != 200:
+        return {"symbol": symbol, "valid": False,
+                "http_status": response.status_code, "detail": "http_error"}
+    try:
+        payload = response.json()
+    except ValueError:
+        return {"symbol": symbol, "valid": False, "http_status": 200,
+                "detail": "invalid_json"}
+    valid, detail, closed_count = _validate(payload, int(time.time() * 1000))
+    return {"symbol": symbol, "valid": valid, "http_status": 200,
+            "detail": detail, "closed_bars": closed_count}
+
+
+def main():
+    print("READ_ONLY_PROBE=1")
+    print("ENDPOINT=/r/fapi/v1/klines")
+    print("SYMBOL_COUNT={}".format(len(SYMBOLS)))
+    with requests.Session() as session:
+        results = [probe_symbol(session, symbol) for symbol in SYMBOLS]
+    for result in results:
+        print(json.dumps(result, sort_keys=True))
+    passed = sum(1 for result in results if result["valid"])
+    print("VALID_SYMBOLS={}/{}".format(passed, len(SYMBOLS)))
+    print("RESULT={}".format(
+        "ALL_FIVE_MARKETS_CONFIRMED" if passed == len(SYMBOLS)
+        else "HISTORY_ROUTE_NOT_CONFIRMED_FOR_ALL_MARKETS"
+    ))
+    return 0 if passed == len(SYMBOLS) else 1
 
 
 if __name__ == "__main__":
