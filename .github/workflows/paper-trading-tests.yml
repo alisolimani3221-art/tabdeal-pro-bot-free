@@ -33,6 +33,8 @@ on:
       - 'tests/**'
       - 'requirements.txt'
       - '.github/workflows/paper-trading-tests.yml'
+      - '.github/workflows/tabdeal-candle-probe.yml'
+      - 'tools/probe_tabdeal_klines.py'
   workflow_dispatch:
 
 permissions:
