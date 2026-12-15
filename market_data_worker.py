@@ -813,10 +813,17 @@ class ReadOnlyMarketDataWorker:
                 socket_state["error"] = "{}: {}".format(
                     type(exc).__name__, str(exc)[:160]
                 )
+                certificate_failure = _is_certificate_verification_error(exc)
+                current_route = self.status().get("transport_route") or "default_proxy_policy"
                 self._publish(
-                    transport_route="direct_no_proxy_retry",
+                    # Never bypass a configured proxy because certificate
+                    # validation failed. A route change cannot repair an
+                    # untrusted/expired/mismatched peer certificate.
+                    transport_route=(
+                        current_route if certificate_failure else "direct_no_proxy_retry"
+                    ),
                     transport_route_reason=(
-                        "certificate_verification" if _is_certificate_verification_error(exc)
+                        "certificate_verification" if certificate_failure
                         else "worker_transport_exception"
                     ),
                     last_error=socket_state["error"],
@@ -824,7 +831,7 @@ class ReadOnlyMarketDataWorker:
                     **(
                         {"tls_last_failure": "certificate_verification",
                          **_certificate_verification_details(exc)}
-                        if _is_certificate_verification_error(exc) else {}
+                        if certificate_failure else {}
                     )
                 )
             finally:
