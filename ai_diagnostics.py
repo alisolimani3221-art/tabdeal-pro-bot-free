@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.133"
+APP_VERSION = "1.134"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -41,6 +41,8 @@ HEALTH_KEYS = (
     "last_close_code", "last_close_reason", "last_disconnect_at_ms",
     "last_connected_at_ms", "last_reconnect_delay_seconds",
     "connection_attempts", "successful_connections",
+    "persisted_position_checkpoint_age_seconds",
+    "persisted_position_recovery_requires_flatten",
     "control_messages", "selected_symbol_trade_count",
     "candle_count", "retained_closed_candle_count", "builder_ready", "analysis_required_candles",
     "candle_interval_seconds", "durable_candle_count", "reconnect_partial_buckets_discarded",
