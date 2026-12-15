@@ -9,6 +9,7 @@ on:
       - fix/v1.85-shared-readonly-market-stream-20261207
       - fix/v1.88-four-reliability-audits-20261207
       - fix/v1.132-exit-source-audit
+      - fix/v1.133-multisymbol-history-probe
   push:
     branches:
       - fix/paper-persistence-fail-closed-20261124
