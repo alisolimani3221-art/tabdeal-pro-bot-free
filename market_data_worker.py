@@ -679,18 +679,21 @@ class ReadOnlyMarketDataWorker:
 
             def on_close(ws, code, reason):
                 close_reason = str(reason or "")[:160]
-                self._publish(
-                    websocket_connected=False,
-                    last_close_code=code,
-                    last_close_reason=close_reason,
-                    last_disconnect_at_ms=int(time.time() * 1000),
-                )
-                # Publish the disconnected state before waking the consumer;
-                # it must not mistake a closing socket for a fresh open session.
-                self._notify_stream_event(
-                    "close", ws=ws,
-                    message={"code": code, "reason": close_reason},
-                )
+                # Mark this socket closed before publishing or notifying consumers.
+                # websocket-client may deliver callbacks on different threads; a
+                # late on_message must never refresh trade freshness after on_close.
+                with self._stream_state_lock:
+                    socket_state["closing"] = True
+                    self._publish(
+                        websocket_connected=False,
+                        last_close_code=code,
+                        last_close_reason=close_reason,
+                        last_disconnect_at_ms=int(time.time() * 1000),
+                    )
+                    self._notify_stream_event(
+                        "close", ws=ws,
+                        message={"code": code, "reason": close_reason},
+                    )
 
             app = None
             try:
