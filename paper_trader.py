@@ -475,16 +475,22 @@ class PaperTradingEngine:
                 state["state_saved_at_utc"], "paper state saved timestamp"
             )
             if saved_at is None:
-                raise ValueError("paper state saved timestamp is required")
-            engine.state_saved_at_utc = (
-                saved_at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-            )
-            age_seconds = (datetime.now(timezone.utc) - saved_at).total_seconds()
-            # A device clock rollback must not turn a future checkpoint into a
-            # fresh one. Unknown age follows the same fail-closed path as legacy
-            # snapshots that have no checkpoint timestamp.
-            if math.isfinite(age_seconds) and age_seconds >= 0:
-                engine.persisted_state_age_seconds = age_seconds
+                # A migrated legacy position may not have a trustworthy market
+                # checkpoint. Preserve that unknown state across subsequent
+                # disk writes so it cannot become falsely fresh on next launch.
+                engine.state_saved_at_utc = None
+            else:
+                engine.state_saved_at_utc = (
+                    saved_at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+                )
+                age_seconds = (datetime.now(timezone.utc) - saved_at).total_seconds()
+                # A device clock rollback must not turn a future checkpoint into
+                # a fresh one. Unknown age follows the same fail-closed path.
+                if math.isfinite(age_seconds) and age_seconds >= 0:
+                    engine.persisted_state_age_seconds = age_seconds
+        else:
+            # Do not mint a timestamp while upgrading a legacy snapshot.
+            engine.state_saved_at_utc = None
 
         def finite(value, name, allow_zero=False, allow_negative=False):
             if isinstance(value, bool):
