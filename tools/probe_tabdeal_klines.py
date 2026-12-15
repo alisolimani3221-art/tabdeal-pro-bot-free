@@ -73,8 +73,23 @@ def _trade_timestamp(row):
         value = next((row.get(key) for key in
                       ("timestamp_ms", "timestamp", "time", "T", "tradeTime")
                       if row.get(key) is not None), None)
-    elif isinstance(row, (list, tuple)) and len(row) >= 5:
-        value = row[4]
+    elif isinstance(row, (list, tuple)):
+        # Public trade and aggregate-trade arrays place event time at
+        # different offsets. Select the last epoch-shaped value in the
+        # timestamp portion rather than mistaking a trade ID for time.
+        value = None
+        for candidate in reversed(row[3:6]):
+            try:
+                number = int(candidate)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            millis = number * 1000 if number < 10_000_000_000 else number
+            if 946_684_800_000 <= millis <= 4_102_444_800_000:
+                value = millis
+                break
+        if value is None:
+            return None
+        return value
     else:
         value = None
     try:
