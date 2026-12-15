@@ -32,11 +32,30 @@ class PaperGapPolicyTests(unittest.TestCase):
                     risk_gap_detected=False,
                 ))
 
-    def test_process_restart_always_requires_position_reconciliation(self):
+    def test_recent_persisted_checkpoint_can_reconcile_without_forced_flatten(self):
+        for age in (0, 1, 180, MAX_CONTINUOUS_RECONNECT_SECONDS):
+            with self.subTest(age=age):
+                self.assertFalse(position_recovery_requires_flatten(
+                    persisted_position=True,
+                    persisted_state_age_seconds=age,
+                    risk_gap_detected=False,
+                ))
+
+    def test_old_or_unknown_persisted_checkpoint_fails_closed(self):
+        for age in (MAX_CONTINUOUS_RECONNECT_SECONDS + 0.001, None,
+                    float("nan"), float("inf"), -1, True, "unknown"):
+            with self.subTest(age=age):
+                self.assertTrue(position_recovery_requires_flatten(
+                    persisted_position=True,
+                    persisted_state_age_seconds=age,
+                    risk_gap_detected=False,
+                ))
+
+    def test_confirmed_gap_overrides_recent_persisted_checkpoint(self):
         self.assertTrue(position_recovery_requires_flatten(
             persisted_position=True,
-            reconnect_age_seconds=0,
-            risk_gap_detected=False,
+            persisted_state_age_seconds=1,
+            risk_gap_detected=True,
         ))
 
     def test_confirmed_candle_risk_gap_always_requires_flatten(self):

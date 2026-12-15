@@ -9,7 +9,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.132"
+APP_VERSION = "1.135"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -41,6 +41,8 @@ HEALTH_KEYS = (
     "last_close_code", "last_close_reason", "last_disconnect_at_ms",
     "last_connected_at_ms", "last_reconnect_delay_seconds",
     "connection_attempts", "successful_connections",
+    "persisted_position_checkpoint_age_seconds",
+    "persisted_position_recovery_requires_flatten",
     "control_messages", "selected_symbol_trade_count",
     "candle_count", "retained_closed_candle_count", "builder_ready", "analysis_required_candles",
     "candle_interval_seconds", "durable_candle_count", "reconnect_partial_buckets_discarded",
@@ -49,6 +51,8 @@ HEALTH_KEYS = (
     "duplicate_sequence_rejections", "older_sequence_rejections",
     "out_of_order_rejections", "last_stream_error",
     "recovered_position_symbol", "recovered_position_symbol_verified",
+    "persisted_position_checkpoint_age_seconds",
+    "persisted_position_recovery_requires_flatten",
     "subscription_selection_reason",
     "multi_timeframe_ready", "multi_timeframe_agreement",
     "timeframe_history_progress", "subscribed_symbols", "candidate_symbols",
@@ -733,6 +737,9 @@ def build_engine_health_report_lines(app):
         "پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
         "علت دقیق آماده‌نبودن کندل‌ساز هر نماد: " + value("per_symbol_readiness", "ثبت نشده"),
         "نماد موقعیت بازیابی‌شده: " + value("recovered_position_symbol", "ندارد"),
+        "سن آخرین ذخیرهٔ موقعیت بازیابی‌شده (ثانیه): " + age("persisted_position_checkpoint_age_seconds"),
+        "نیاز به بستن موقعیت هنگام بازیابی: " + value("persisted_position_recovery_requires_flatten", "ثبت نشده"),
+        "وضعیت بازیابی کندل‌های ازدست‌رفته: مسیر عمومی معتبر تاریخچه هنوز تأیید نشده؛ کندل ساختگی تولید نمی‌شود و پس از شکاف واقعی ۲۳ کندل تازه لازم است.",
         "تأیید نماد موقعیت در فهرست صرافی: " + value("recovered_position_symbol_verified", "ثبت نشده"),
         "علت انتخاب/رد اشتراک نماد موقعیت: " + value("subscription_selection_reason", "ثبت نشده"),
         "نمادهای تحت پایش موتور: " + (
@@ -851,6 +858,24 @@ def build_engine_health_report_lines(app):
             "{}={}".format(str(reason)[:32], count)
             for reason, count in sorted(reasons.items())
         ) or "ثبت نشده"
+        exit_sources = summary.get("exit_sources", {})
+        exit_source_text = "، ".join(
+            "{}={}".format(str(source)[:40], count)
+            for source, count in sorted(exit_sources.items())
+        ) or "ثبت نشده"
+        holding_by_reason = summary.get("holding_time_by_reason", {})
+        holding_reason_text = "، ".join(
+            "{}: {} معامله، میانگین {} ثانیه".format(
+                str(reason)[:32],
+                stats.get("count", 0),
+                ("{:.1f}".format(stats["average_seconds"])
+                 if isinstance(stats.get("average_seconds"), (int, float))
+                 and not isinstance(stats.get("average_seconds"), bool)
+                 else "نامشخص"),
+            )
+            for reason, stats in sorted(holding_by_reason.items())
+            if isinstance(stats, dict)
+        ) or "ثبت نشده"
         lines.extend([
             "ممیزی آخرین معاملات آزمایشی: {} معامله معتبر از {} بررسی‌شده".format(
                 summary.get("valid", 0), summary.get("requested", 0)
@@ -864,6 +889,8 @@ def build_engine_health_report_lines(app):
             ),
             "میانگین زمان نگهداری معامله: " + average_text,
             "علت‌های ثبت‌شده خروج: " + reason_text,
+            "منبع فنی خروج معاملات: " + exit_source_text,
+            "مدت نگهداری به تفکیک علت خروج: " + holding_reason_text,
             "کارمزد مجموع معاملات بررسی‌شده (USDT): {:.8f}".format(
                 summary.get("fees_total", 0.0)
             ),

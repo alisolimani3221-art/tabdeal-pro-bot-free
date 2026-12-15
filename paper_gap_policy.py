@@ -17,19 +17,22 @@ def reconnect_age_requires_flatten(age_seconds):
 
 def position_recovery_requires_flatten(*, persisted_position,
                                        reconnect_age_seconds=None,
-                                       risk_gap_detected=False):
+                                       risk_gap_detected=False,
+                                       persisted_state_age_seconds=None):
     """Decide whether a recovered open paper position must be flattened.
 
-    A position restored after an app-process restart is always reconciled
-    conservatively. During an in-process reconnect, only an explicit candle
-    risk gap or an unknown/over-five-minute outage forces a flatten. A reconnect within
-    that window still invalidates candle analysis, but the first fresh tick is
-    checked against normal protective and loss-limit logic.
+    A process-restored position is not flattened merely because the Python
+    process changed: a recent, timestamped checkpoint can be reconciled against
+    the first verified live tick. Missing/invalid timestamps and checkpoints
+    older than five minutes fail closed. Any confirmed candle risk gap still
+    forces a flatten, independent of checkpoint age.
     """
     if type(persisted_position) is not bool or type(risk_gap_detected) is not bool:
         raise ValueError("recovery flags must be booleans")
-    if persisted_position or risk_gap_detected:
+    if risk_gap_detected:
         return True
+    if persisted_position:
+        return reconnect_age_requires_flatten(persisted_state_age_seconds)
     return reconnect_age_requires_flatten(reconnect_age_seconds)
 
 

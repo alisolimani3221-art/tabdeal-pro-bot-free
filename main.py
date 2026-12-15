@@ -1,3 +1,4 @@
+# Android release: v1.135; paper trading only.
 import os
 import sys
 import traceback
@@ -92,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.132"  # Audit fail-closed paper exit sources; retain exact close provenance; paper-only
+APP_VERSION = "1.135"  # Safe candle continuity and timestamped paper restart recovery
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -3342,11 +3343,29 @@ class FuturesAnalyzerApp(App):
             if recovered_position_raw is not None else None
         )
         symbol = str(symbol).strip().upper()
-        # Process-restored positions always need explicit reconciliation. A
-        # separate flag prevents a brief in-process socket reconnect from being
-        # mistaken for an app-process restart.
+        # Reconcile a process-restored position against the age of its last
+        # durable checkpoint. A recent checkpoint can continue through the first
+        # verified live tick; missing/old timestamps fail closed. A confirmed
+        # candle gap independently forces flattening in the tick reconciliation.
+        persisted_state_age = getattr(engine, "persisted_state_age_seconds", None)
+        startup_recovery_requires_flatten = bool(
+            recovered_open_symbol
+            and position_recovery_requires_flatten(
+                persisted_position=True,
+                persisted_state_age_seconds=persisted_state_age,
+                risk_gap_detected=False,
+            )
+        )
         startup_recovered_open_symbol = recovered_open_symbol
         reconnect_force_close_symbol = None
+        self._update_engine_health(
+            persisted_position_checkpoint_age_seconds=(
+                round(persisted_state_age, 3)
+                if isinstance(persisted_state_age, (int, float))
+                and math.isfinite(persisted_state_age) else None
+            ),
+            persisted_position_recovery_requires_flatten=startup_recovery_requires_flatten,
+        )
         # The exchange broadcast accepts up to five individually verified
         # plain-text subscriptions on the same socket.
         verified_symbols = set(getattr(self, "verified_market_symbols", set()) or ())
@@ -3737,8 +3756,14 @@ class FuturesAnalyzerApp(App):
                     )
                     if not secondary_update.get("accepted"):
                         return
-                    startup_recovery = startup_recovered_open_symbol == event_symbol
-                    if startup_recovery:
+                    is_startup_recovered_position = (
+                        startup_recovered_open_symbol == event_symbol
+                    )
+                    startup_recovery = bool(
+                        is_startup_recovered_position
+                        and startup_recovery_requires_flatten
+                    )
+                    if is_startup_recovered_position:
                         startup_recovered_open_symbol = None
                     reconnect_force_close = reconnect_force_close_symbol == event_symbol
                     if reconnect_force_close:
@@ -4003,8 +4028,14 @@ class FuturesAnalyzerApp(App):
                 # Every accepted, fresh trade may manage an open paper position,
                 # including the first tick that reveals a candle-history gap.
                 try:
-                    startup_recovery = startup_recovered_open_symbol == symbol
-                    if startup_recovery:
+                    is_startup_recovered_position = (
+                        startup_recovered_open_symbol == symbol
+                    )
+                    startup_recovery = bool(
+                        is_startup_recovered_position
+                        and startup_recovery_requires_flatten
+                    )
+                    if is_startup_recovered_position:
                         startup_recovered_open_symbol = None
                     reconnect_force_close = reconnect_force_close_symbol == symbol
                     if reconnect_force_close:
