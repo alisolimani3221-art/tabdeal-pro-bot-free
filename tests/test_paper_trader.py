@@ -1316,7 +1316,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertFalse(restored.halted)
         # The one-time migration is durable and does not repeat on next launch.
         upgraded = restored.export_state()
-        self.assertEqual(upgraded["schema_version"], 5)
+        self.assertEqual(upgraded["schema_version"], 6)
         self.assertTrue({
             "daily_loss_percent", "daily_loss_date", "daily_start_equity"
         }.issubset(upgraded))
