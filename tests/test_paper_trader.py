@@ -1298,6 +1298,7 @@ class PaperTraderTests(unittest.TestCase):
         engine.scans = 27
         legacy = engine.export_state()
         legacy["schema_version"] = 4
+        legacy.pop("state_saved_at_utc")
         for field in (
             "daily_loss_percent", "daily_loss_date", "daily_start_equity",
             "max_trade_loss_usdt", "daily_loss_limit_usdt",
@@ -1357,7 +1358,7 @@ class PaperTraderTests(unittest.TestCase):
 
         unsupported = dict(valid, schema_version=99)
         with self.assertRaisesRegex(
-                ValueError, r"schema_version 99.*supported versions: 1-5"):
+                ValueError, r"schema_version 99.*supported versions: 1-6"):
             PaperTradingEngine.restore_state(unsupported)
 
         missing = dict(valid)
