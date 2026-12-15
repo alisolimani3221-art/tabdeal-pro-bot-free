@@ -350,12 +350,16 @@ class PaperTradingEngine:
         self.halt_detail = None
         # Operator safety pause: keep existing-position protection active while blocking new entries.
         self.entries_paused = False
+        # Set only when restoring a durable checkpoint. Missing/legacy values
+        # intentionally remain unknown and therefore fail closed on recovery.
+        self.persisted_state_age_seconds = None
 
     def export_state(self):
         """Return a JSON-safe snapshot suitable for atomic local persistence."""
         with self._lock:
             return {
-                "schema_version": 5,
+                "schema_version": 6,
+                "state_saved_at_utc": _utc_timestamp(),
                 "initial_capital": self.initial_capital,
                 "cash": self.cash,
                 "risk_percent": self.risk_percent,
@@ -418,15 +422,17 @@ class PaperTradingEngine:
                 "daily_loss_percent", "daily_loss_date", "daily_start_equity",
             }
             legacy_v4_daily = set(state) == expected - legacy_daily_fields
-        elif version == 5:
+        elif version in (5, 6):
             expected = common | {
                 "last_entry_candle", "halt_detail", "daily_loss_percent",
                 "daily_loss_date", "daily_start_equity",
                 "max_trade_loss_usdt", "daily_loss_limit_usdt",
             }
+            if version == 6:
+                expected.add("state_saved_at_utc")
         else:
             raise ValueError(
-                "unsupported paper-engine schema_version {}; supported versions: 1-5"
+                "unsupported paper-engine schema_version {}; supported versions: 1-6"
                 .format(version)
             )
         actual = set(state)
@@ -459,6 +465,17 @@ class PaperTradingEngine:
             max_trade_loss_usdt=state.get("max_trade_loss_usdt", 1.0),
             daily_loss_limit_usdt=state.get("daily_loss_limit_usdt", 3.0),
         )
+        engine.persisted_state_age_seconds = None
+        if version >= 6:
+            saved_at = _parse_utc_timestamp(
+                state["state_saved_at_utc"], "paper state saved timestamp"
+            )
+            age_seconds = (datetime.now(timezone.utc) - saved_at).total_seconds()
+            # A device clock rollback must not turn a future checkpoint into a
+            # fresh one. Unknown age follows the same fail-closed path as legacy
+            # snapshots that have no checkpoint timestamp.
+            if math.isfinite(age_seconds) and age_seconds >= 0:
+                engine.persisted_state_age_seconds = age_seconds
 
         def finite(value, name, allow_zero=False, allow_negative=False):
             if isinstance(value, bool):
