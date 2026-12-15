@@ -21,7 +21,10 @@ from trade_stream_probe import (
     is_trade_timestamp_fresh,
     parse_trade_message,
 )
-from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
+from trade_stream_watchdog import (
+    TradeStreamWatchdog, reconnect_attempt_after_session,
+    reconnect_backoff_seconds,
+)
 
 
 _WS_CLOSE_LOCK = threading.RLock()
@@ -527,7 +530,7 @@ class ReadOnlyMarketDataWorker:
         connected_once = False
         while not self.stop_event.is_set():
             attempt += 1
-            socket_state = {"opened": False, "error": None}
+            socket_state = {"opened": False, "opened_at_monotonic": None, "error": None}
             handshake_complete = threading.Event()
 
             def on_open(ws):
@@ -537,6 +540,7 @@ class ReadOnlyMarketDataWorker:
                     self.builder.reset_after_reconnect()
                 connected_once = True
                 socket_state["opened"] = True
+                socket_state["opened_at_monotonic"] = time.monotonic()
                 handshake_complete.set()
                 self._ws = ws
                 now_ms = int(time.time() * 1000)
@@ -789,6 +793,22 @@ class ReadOnlyMarketDataWorker:
                     socket_thread.join(timeout=0.2)
 
                 socket_thread.join(timeout=1.5)
+                opened_at = socket_state.get("opened_at_monotonic")
+                if opened_at is not None and not socket_thread.is_alive():
+                    session_seconds = max(0.0, time.monotonic() - opened_at)
+                    reset_attempt = reconnect_attempt_after_session(
+                        attempt, session_seconds
+                    )
+                    healthy_session = reset_attempt == 0
+                    self._publish(
+                        last_connection_uptime_seconds=round(session_seconds, 3),
+                        reconnect_backoff_reset_after_healthy_session=healthy_session,
+                    )
+                    if healthy_session:
+                        # The server may deliberately close a healthy stream
+                        # (for example close code 1000 / "please reconnect").
+                        # Such a rotation is not a consecutive transport failure.
+                        attempt = 0
             except Exception as exc:
                 socket_state["error"] = "{}: {}".format(
                     type(exc).__name__, str(exc)[:160]
