@@ -470,6 +470,8 @@ class PaperTradingEngine:
             saved_at = _parse_utc_timestamp(
                 state["state_saved_at_utc"], "paper state saved timestamp"
             )
+            if saved_at is None:
+                raise ValueError("paper state saved timestamp is required")
             age_seconds = (datetime.now(timezone.utc) - saved_at).total_seconds()
             # A device clock rollback must not turn a future checkpoint into a
             # fresh one. Unknown age follows the same fail-closed path as legacy
