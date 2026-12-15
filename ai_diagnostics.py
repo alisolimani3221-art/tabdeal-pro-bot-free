@@ -858,6 +858,24 @@ def build_engine_health_report_lines(app):
             "{}={}".format(str(reason)[:32], count)
             for reason, count in sorted(reasons.items())
         ) or "ثبت نشده"
+        exit_sources = summary.get("exit_sources", {})
+        exit_source_text = "، ".join(
+            "{}={}".format(str(source)[:40], count)
+            for source, count in sorted(exit_sources.items())
+        ) or "ثبت نشده"
+        holding_by_reason = summary.get("holding_time_by_reason", {})
+        holding_reason_text = "، ".join(
+            "{}: {} معامله، میانگین {} ثانیه".format(
+                str(reason)[:32],
+                stats.get("count", 0),
+                ("{:.1f}".format(stats["average_seconds"])
+                 if isinstance(stats.get("average_seconds"), (int, float))
+                 and not isinstance(stats.get("average_seconds"), bool)
+                 else "نامشخص"),
+            )
+            for reason, stats in sorted(holding_by_reason.items())
+            if isinstance(stats, dict)
+        ) or "ثبت نشده"
         lines.extend([
             "ممیزی آخرین معاملات آزمایشی: {} معامله معتبر از {} بررسی‌شده".format(
                 summary.get("valid", 0), summary.get("requested", 0)
@@ -871,6 +889,8 @@ def build_engine_health_report_lines(app):
             ),
             "میانگین زمان نگهداری معامله: " + average_text,
             "علت‌های ثبت‌شده خروج: " + reason_text,
+            "منبع فنی خروج معاملات: " + exit_source_text,
+            "مدت نگهداری به تفکیک علت خروج: " + holding_reason_text,
             "کارمزد مجموع معاملات بررسی‌شده (USDT): {:.8f}".format(
                 summary.get("fees_total", 0.0)
             ),
