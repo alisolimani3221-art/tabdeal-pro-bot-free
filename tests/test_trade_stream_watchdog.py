@@ -1,6 +1,9 @@
 import unittest
 
-from trade_stream_watchdog import (\n    TradeStreamWatchdog, reconnect_attempt_after_session,\n    reconnect_backoff_seconds,\n)
+from trade_stream_watchdog import (
+    TradeStreamWatchdog, reconnect_attempt_after_session,
+    reconnect_backoff_seconds,
+)
 
 
 class FakeClock:
