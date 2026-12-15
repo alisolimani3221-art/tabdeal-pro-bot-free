@@ -1,9 +1,12 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 from paper_trader import (PaperTradingEngine, rank_signal, diagnose_signal,
                           prepare_live_market_snapshot, PAPER_SCAN_INTERVAL_SECONDS,
                           paper_scan_due, reconcile_paper_market_tick,
                           summarize_closed_trades)
-from paper_gap_policy import effective_position_risk_gap
+from paper_gap_policy import (
+    effective_position_risk_gap, position_recovery_requires_flatten,
+)
 
 
 def setup(symbol="AAA_USDT", price=100.0, signal="BULLISH"):
@@ -29,26 +32,55 @@ def setup(symbol="AAA_USDT", price=100.0, signal="BULLISH"):
 
 
 class PaperProcessRestartRecoveryTests(unittest.TestCase):
-    def test_restored_open_position_is_preserved_then_flattened_on_first_fresh_tick(self):
+    def test_recent_persisted_position_survives_restart_until_live_protection_checks_it(self):
         original = PaperTradingEngine(capital=8)
         original.process_scan([setup()])
         self.assertIsNotNone(original.position)
         saved_position = dict(original.position)
         snapshot = original.export_state()
 
-        # Simulate a process death and a new process restoring only durable state.
+        # Simulate a quick Activity/process restart with a recent durable
+        # checkpoint. No missing candle or stale-price evidence is present.
         restored = PaperTradingEngine.restore_state(snapshot)
         self.assertEqual(restored.position, saved_position)
         self.assertFalse(restored.halted)
+        self.assertLessEqual(restored.persisted_state_age_seconds, 300.0)
         restored.set_entries_paused(True)
 
-        # No synthetic ticks are replayed for the offline interval. The first
-        # verified live tick after restart is treated as a risk gap and safely
-        # flattens the local simulation instead of pretending protection ran
-        # while the phone was powered off.
+        must_flatten = position_recovery_requires_flatten(
+            persisted_position=True,
+            persisted_state_age_seconds=restored.persisted_state_age_seconds,
+            risk_gap_detected=False,
+        )
         risk_gap = effective_position_risk_gap(
             {"gap_detected": False, "risk_gap_detected": False},
-            persisted_position_recovery=True,
+            persisted_position_recovery=must_flatten,
+        )
+        self.assertFalse(risk_gap)
+        event = restored.process_tick("AAA_USDT", 99.0)
+        self.assertIsNone(event)
+        self.assertIsNotNone(restored.position)
+        self.assertFalse(restored.halted)
+
+    def test_old_persisted_position_is_flattened_and_halted_fail_closed(self):
+        original = PaperTradingEngine(capital=8)
+        original.process_scan([setup()])
+        snapshot = original.export_state()
+        snapshot["state_saved_at_utc"] = (
+            datetime.now(timezone.utc) - timedelta(seconds=600)
+        ).isoformat().replace("+00:00", "Z")
+
+        restored = PaperTradingEngine.restore_state(snapshot)
+        self.assertGreater(restored.persisted_state_age_seconds, 300.0)
+        must_flatten = position_recovery_requires_flatten(
+            persisted_position=True,
+            persisted_state_age_seconds=restored.persisted_state_age_seconds,
+            risk_gap_detected=False,
+        )
+        self.assertTrue(must_flatten)
+        risk_gap = effective_position_risk_gap(
+            {"gap_detected": False, "risk_gap_detected": False},
+            persisted_position_recovery=must_flatten,
         )
         self.assertTrue(risk_gap)
         event = restored.halt_for_data_gap("AAA_USDT", 99.0)
@@ -59,9 +91,20 @@ class PaperProcessRestartRecoveryTests(unittest.TestCase):
         self.assertIsNone(restored.position)
         self.assertTrue(restored.halted)
         self.assertEqual(restored.closed_trades[-1]["symbol"], "AAA_USDT")
-        blocked = restored.process_scan([setup()])
-        self.assertTrue(blocked["halted"])
-        self.assertEqual(blocked["events"], [])
+
+    def test_legacy_checkpoint_without_saved_time_is_not_treated_as_fresh(self):
+        engine = PaperTradingEngine(capital=8)
+        engine.process_scan([setup()])
+        snapshot = engine.export_state()
+        snapshot["schema_version"] = 5
+        snapshot.pop("state_saved_at_utc")
+        restored = PaperTradingEngine.restore_state(snapshot)
+        self.assertIsNone(restored.persisted_state_age_seconds)
+        self.assertTrue(position_recovery_requires_flatten(
+            persisted_position=True,
+            persisted_state_age_seconds=restored.persisted_state_age_seconds,
+            risk_gap_detected=False,
+        ))
 
 
 class PaperTradeSummaryTests(unittest.TestCase):
@@ -668,7 +711,7 @@ class PaperTraderTests(unittest.TestCase):
         engine = PaperTradingEngine(capital=8)
         engine.emergency_close("periodic scan failure: RuntimeError")
         saved = engine.export_state()
-        self.assertEqual(saved["schema_version"], 5)
+        self.assertEqual(saved["schema_version"], 6)
         restored = PaperTradingEngine.restore_state(saved)
         self.assertEqual(
             restored.halt_detail, "periodic scan failure: RuntimeError"
@@ -682,6 +725,7 @@ class PaperTraderTests(unittest.TestCase):
         current = engine.export_state()
         version_two = dict(current)
         version_two["schema_version"] = 2
+        version_two.pop("state_saved_at_utc")
         version_two.pop("halt_detail")
         version_two.pop("daily_loss_percent")
         version_two.pop("daily_loss_date")
@@ -699,6 +743,7 @@ class PaperTraderTests(unittest.TestCase):
 
         version_three = dict(current)
         version_three["schema_version"] = 3
+        version_three.pop("state_saved_at_utc")
         version_three.pop("daily_loss_percent")
         version_three.pop("daily_loss_date")
         version_three.pop("daily_start_equity")
@@ -718,7 +763,7 @@ class PaperTraderTests(unittest.TestCase):
             migrated = PaperTradingEngine.restore_state(legacy_halted)
             self.assertIn("EMERGENCY_STOP", migrated.halt_detail)
             upgraded_snapshot = migrated.export_state()
-            self.assertEqual(upgraded_snapshot["schema_version"], 5)
+            self.assertEqual(upgraded_snapshot["schema_version"], 6)
             restored_again = PaperTradingEngine.restore_state(upgraded_snapshot)
             self.assertEqual(restored_again.halt_reason, "EMERGENCY_STOP")
             self.assertIn("EMERGENCY_STOP", restored_again.halt_detail)
