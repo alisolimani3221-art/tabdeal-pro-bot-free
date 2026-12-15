@@ -3597,6 +3597,10 @@ class FuturesAnalyzerApp(App):
                         )
                     else:
                         reconnect_force_close_symbol = None
+                    # The selected-symbol builder is shared with the worker,
+                    # which resets it in its own on_open callback. Reset only the
+                    # secondary coordinator-owned builders here to avoid a
+                    # duplicate reset of the selected builder.
                     coordinator.reset_after_reconnect(builder_owned_symbols={symbol})
                     last_processed_bucket = None
                 connected_once = True

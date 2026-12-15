@@ -134,13 +134,15 @@ class _CachedBuilderAdapter:
         return self._cache.add_trade(trade, now_ms=event_time)
 
     def finalize_due(self, watermark_ms, grace_ms=30_000):
-        result = self._cache.builders[self._symbol].finalize_due(
-            watermark_ms, grace_ms
-        )
-        if result.get("finalized"):
-            cache = self._cache
-            with cache.lock:
-                builder = cache.builders[self._symbol]
+        # Serialize candle finalization with add_trade() and cache writes. The
+        # adapter may be called by the coordinator while the broadcast worker
+        # is ingesting another symbol event; mutating the same builder outside
+        # this lock could split or lose an OHLCV update at a minute boundary.
+        cache = self._cache
+        with cache.lock:
+            builder = cache.builders[self._symbol]
+            result = builder.finalize_due(watermark_ms, grace_ms)
+            if result.get("finalized"):
                 try:
                     path = cache._path(self._symbol)
                     rows = validate_closed_candles(
@@ -153,7 +155,7 @@ class _CachedBuilderAdapter:
                         cache.last_saved[self._symbol] = rows[-1][0]
                 except (OSError, ValueError, TypeError):
                     pass
-        return result
+            return result
 
     def reset_after_reconnect(self):
         return self._cache.builders[self._symbol].reset_after_reconnect()

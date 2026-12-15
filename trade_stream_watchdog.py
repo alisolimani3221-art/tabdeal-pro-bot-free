@@ -10,6 +10,22 @@ def reconnect_backoff_seconds(attempt):
     return min(30, 2 ** min(attempt, 5))
 
 
+def reconnect_attempt_after_session(attempt, session_seconds, healthy_session_seconds=60.0):
+    """Reset consecutive reconnect failures after a sufficiently healthy session."""
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+        raise ValueError("attempt must be a positive integer")
+    try:
+        duration = float(session_seconds)
+        threshold = float(healthy_session_seconds)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("session durations must be positive and finite")
+    if not math.isfinite(duration) or duration < 0:
+        raise ValueError("session_seconds must be finite and non-negative")
+    if not math.isfinite(threshold) or threshold <= 0:
+        raise ValueError("healthy_session_seconds must be positive and finite")
+    return 0 if duration >= threshold else attempt
+
+
 class TradeStreamWatchdog:
     """Monotonic, transport-independent watchdog for validated trade freshness."""
 

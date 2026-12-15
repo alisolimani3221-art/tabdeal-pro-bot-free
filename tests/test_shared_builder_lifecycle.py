@@ -21,6 +21,8 @@ class SharedBuilderLifecycleTests(unittest.TestCase):
             "coordinator.reset_after_reconnect(builder_owned_symbols={symbol})",
             source,
         )
+        worker = Path("market_data_worker.py").read_text(encoding="utf-8")
+        self.assertIn("self.builder.reset_after_reconnect()", worker)
 
 
     def test_health_callback_reads_live_builder_when_ui_publishes_status(self):

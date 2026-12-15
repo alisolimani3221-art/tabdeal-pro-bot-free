@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import unittest
 
 from candle_history import load_candle_cache
@@ -95,6 +96,38 @@ class MultiSymbolCandleCacheTests(unittest.TestCase):
                 "BTC_USDT", now_ms=124 * 60_000,
             )
             self.assertEqual(rows[-1][0], 122 * 60_000)
+
+    def test_finalize_due_serializes_with_concurrent_trade_ingestion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = MultiSymbolCandleCache(directory, {"BTC_USDT"})
+            builder = cache.builder_for("BTC_USDT")
+            for minute in range(100, 123):
+                builder.add_trade(self.trade("BTC_USDT", minute))
+
+            started = threading.Event()
+            completed = threading.Event()
+            outcome = {}
+
+            def finalize():
+                started.set()
+                outcome["result"] = builder.finalize_due(
+                    watermark_ms=124 * 60_000, grace_ms=30_000
+                )
+                completed.set()
+
+            # Hold the cache's shared lock as if another thread were adding a
+            # broadcast trade. Finalization must wait rather than mutate the
+            # same TradeCandleBuilder concurrently.
+            with cache.lock:
+                worker = threading.Thread(target=finalize)
+                worker.start()
+                self.assertTrue(started.wait(1.0))
+                self.assertFalse(completed.wait(0.05))
+
+            worker.join(1.0)
+            self.assertFalse(worker.is_alive())
+            self.assertTrue(completed.is_set())
+            self.assertTrue(outcome["result"]["finalized"])
 
     def test_builder_adapter_invalidates_cached_history_on_confirmed_gap(self):
         with tempfile.TemporaryDirectory() as directory:

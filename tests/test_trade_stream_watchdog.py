@@ -1,6 +1,9 @@
 import unittest
 
-from trade_stream_watchdog import TradeStreamWatchdog, reconnect_backoff_seconds
+from trade_stream_watchdog import (
+    TradeStreamWatchdog, reconnect_attempt_after_session,
+    reconnect_backoff_seconds,
+)
 
 
 class FakeClock:
@@ -18,6 +21,20 @@ class TradeStreamWatchdogTests(unittest.TestCase):
     def test_reconnect_backoff_grows_and_is_bounded(self):
         self.assertEqual([reconnect_backoff_seconds(n) for n in range(1, 7)],
                          [2, 4, 8, 16, 30, 30])
+
+    def test_healthy_session_resets_consecutive_reconnect_attempts(self):
+        self.assertEqual(reconnect_attempt_after_session(7, 60.0), 0)
+        self.assertEqual(reconnect_attempt_after_session(7, 120.5), 0)
+        self.assertEqual(reconnect_attempt_after_session(7, 59.9), 7)
+
+    def test_healthy_session_reset_rejects_invalid_values(self):
+        for attempt, duration, threshold in (
+            (True, 60, 60), (0, 60, 60), (2, -1, 60),
+            (2, float("inf"), 60), (2, 60, 0), (2, 60, float("nan")),
+        ):
+            with self.subTest(attempt=attempt, duration=duration, threshold=threshold):
+                with self.assertRaises(ValueError):
+                    reconnect_attempt_after_session(attempt, duration, threshold)
 
     def test_reconnect_backoff_rejects_invalid_attempts(self):
         for value in (True, 0, -1, 1.5, "2"):

@@ -280,6 +280,35 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 status["transport_route_reason"], "websocket_transport_error"
             )
 
+    def test_certificate_failure_in_worker_exception_does_not_switch_route(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+
+            class CertificateFailingWebSocketApp:
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                def run_forever(self, **kwargs):
+                    stop_event.set()
+                    raise ssl.SSLCertVerificationError(
+                        20, "unable to get local issuer certificate"
+                    )
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=CertificateFailingWebSocketApp,
+            )
+            with patch.dict("sys.modules", {
+                "websocket": SimpleNamespace(WebSocketApp=CertificateFailingWebSocketApp)
+            }):
+                worker.run()
+
+            status = worker.status()
+            self.assertEqual(status["transport_route"], "default_proxy_policy")
+            self.assertEqual(status["transport_route_reason"], "certificate_verification")
+            self.assertEqual(status["tls_last_failure"], "certificate_verification")
+
     def test_established_socket_eof_preserves_working_proxy_route(self):
         with tempfile.TemporaryDirectory() as directory:
             stop_event = threading.Event()
