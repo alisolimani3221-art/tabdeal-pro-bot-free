@@ -299,6 +299,11 @@ class ReadOnlyMarketDataWorker:
             socket_state["closing"] = True
             return self.trade_watchdog.seconds_since_valid_trade()
 
+    def _mark_socket_closing(self, socket_state):
+        """Prevent any later callback from refreshing a socket after close."""
+        with self._stream_state_lock:
+            socket_state["closing"] = True
+
     def set_external_candle_consumer(self, enabled=True):
         """Keep diagnostic candles local; delegate durable writes to the paper engine."""
         with self._lock:
@@ -682,18 +687,17 @@ class ReadOnlyMarketDataWorker:
                 # Mark this socket closed before publishing or notifying consumers.
                 # websocket-client may deliver callbacks on different threads; a
                 # late on_message must never refresh trade freshness after on_close.
-                with self._stream_state_lock:
-                    socket_state["closing"] = True
-                    self._publish(
-                        websocket_connected=False,
-                        last_close_code=code,
-                        last_close_reason=close_reason,
-                        last_disconnect_at_ms=int(time.time() * 1000),
-                    )
-                    self._notify_stream_event(
-                        "close", ws=ws,
-                        message={"code": code, "reason": close_reason},
-                    )
+                self._mark_socket_closing(socket_state)
+                self._publish(
+                    websocket_connected=False,
+                    last_close_code=code,
+                    last_close_reason=close_reason,
+                    last_disconnect_at_ms=int(time.time() * 1000),
+                )
+                self._notify_stream_event(
+                    "close", ws=ws,
+                    message={"code": code, "reason": close_reason},
+                )
 
             app = None
             try:
@@ -867,8 +871,7 @@ class ReadOnlyMarketDataWorker:
                     )
                 )
             finally:
-                with self._stream_state_lock:
-                    socket_state["closing"] = True
+                self._mark_socket_closing(socket_state)
                 self._ws = None
                 self._publish(websocket_connected=False)
             if self.stop_event.is_set():
