@@ -1,4 +1,5 @@
 import unittest
+import time
 from datetime import datetime, timedelta, timezone
 from paper_trader import (PaperTradingEngine, rank_signal, diagnose_signal,
                           prepare_live_market_snapshot, PAPER_SCAN_INTERVAL_SECONDS,
@@ -729,6 +730,22 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNotNone(restored.persisted_state_age_seconds)
         self.assertGreaterEqual(restored.persisted_state_age_seconds, 0)
         self.assertLess(restored.persisted_state_age_seconds, 5)
+
+    def test_disk_writes_do_not_refresh_market_checkpoint_but_live_ticks_do(self):
+        engine = PaperTradingEngine(capital=8)
+        opened = engine.process_scan([setup(symbol="BTC_USDT")])
+        self.assertIsNotNone(opened["open_position"])
+        restored = PaperTradingEngine.restore_state(engine.export_state())
+        checkpoint = restored.export_state()["state_saved_at_utc"]
+
+        # Startup/UI persistence and mode toggles must not disguise an old
+        # position as recently observed by the market.
+        restored.set_entries_paused(True)
+        self.assertEqual(restored.export_state()["state_saved_at_utc"], checkpoint)
+
+        time.sleep(0.02)
+        restored.process_tick("BTC_USDT", 100.1)
+        self.assertNotEqual(restored.export_state()["state_saved_at_utc"], checkpoint)
 
     def test_schema_v5_and_legacy_checkpoints_have_unknown_age(self):
         current = PaperTradingEngine(capital=8).export_state()
