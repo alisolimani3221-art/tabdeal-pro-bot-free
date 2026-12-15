@@ -735,6 +735,9 @@ def build_engine_health_report_lines(app):
         "پیشرفت کندل‌های یک‌دقیقه‌ای به تفکیک نماد: " + value("per_symbol_candle_progress", "ثبت نشده"),
         "علت دقیق آماده‌نبودن کندل‌ساز هر نماد: " + value("per_symbol_readiness", "ثبت نشده"),
         "نماد موقعیت بازیابی‌شده: " + value("recovered_position_symbol", "ندارد"),
+        "سن آخرین ذخیرهٔ موقعیت بازیابی‌شده (ثانیه): " + age("persisted_position_checkpoint_age_seconds"),
+        "نیاز به بستن موقعیت هنگام بازیابی: " + value("persisted_position_recovery_requires_flatten", "ثبت نشده"),
+        "وضعیت بازیابی کندل‌های ازدست‌رفته: مسیر عمومی معتبر تاریخچه هنوز تأیید نشده؛ کندل ساختگی تولید نمی‌شود و پس از شکاف واقعی ۲۳ کندل تازه لازم است.",
         "تأیید نماد موقعیت در فهرست صرافی: " + value("recovered_position_symbol_verified", "ثبت نشده"),
         "علت انتخاب/رد اشتراک نماد موقعیت: " + value("subscription_selection_reason", "ثبت نشده"),
         "نمادهای تحت پایش موتور: " + (
