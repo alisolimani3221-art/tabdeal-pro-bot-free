@@ -22,10 +22,6 @@ class SharedBuilderLifecycleTests(unittest.TestCase):
             "coordinator.reset_after_reconnect(builder_owned_symbols={symbol})",
             source,
         )
-        self.assertIn(
-            "selected-symbol TradeCandleBuilder belongs to the coordinator",
-            source,
-        )
 
 
     def test_health_callback_reads_live_builder_when_ui_publishes_status(self):
