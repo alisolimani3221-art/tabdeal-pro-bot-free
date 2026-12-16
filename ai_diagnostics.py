@@ -959,6 +959,12 @@ def build_engine_health_report_lines(app):
                     evaluation["max_drawdown_percent"]
                 ),
                 "رعایت کنترل ریسک: " + risk_text,
+                "بررسی‌های ریسک موفق/کل: {}/{}".format(
+                    evaluation.get("risk_checks_passed")
+                    if evaluation.get("risk_checks_passed") is not None else "نامشخص",
+                    evaluation.get("risk_checks_total")
+                    if evaluation.get("risk_checks_total") is not None else "نامشخص",
+                ),
                 "سفارش تکراری ثبت‌شده: " + (
                     "تأیید نشده" if evaluation["duplicate_orders"] is None
                     else str(int(evaluation["duplicate_orders"]))
