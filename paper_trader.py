@@ -1296,8 +1296,8 @@ class PaperTradingEngine:
                             or (choice["side"] == "BEARISH" and target < entry < stop)
                         )
                     )
+                    self.evaluation_audit["risk_checks_total"] += 1
                     if risk_ok:
-                        self.evaluation_audit["risk_checks_total"] += 1
                         self.evaluation_audit["risk_checks_passed"] += 1
                     if risk_ok:
                         self.cash -= fee
