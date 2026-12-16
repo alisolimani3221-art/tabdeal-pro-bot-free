@@ -66,3 +66,5 @@ Serialize WebSocket trade, ping, and pong callbacks with stale-socket shutdown. 
 ## Version 1.142 – Raw WebSocket callback diagnostics
 
 Reclassify only the exact internal shared-market-stream worker-exit condition as a paused `DATA_GAP` during startup recovery, and only when there is no open paper position. The engine remains halted until the existing fresh contiguous one-minute candle warmup and risk checks pass. Genuine manual emergency stops and other halt reasons remain unchanged. The shared read-only market collector is preserved during paper-engine safety halts. Full regression and read-only exchange API probes passed; Android APK packaging is run separately for this branch.
+
+- v1.142 diagnostics: tolerate older/shared-stream health snapshots that do not expose raw callback telemetry yet.
