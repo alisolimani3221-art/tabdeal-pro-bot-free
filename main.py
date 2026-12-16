@@ -4733,6 +4733,23 @@ class FuturesAnalyzerApp(App):
                                 except Exception:
                                     pass
                             self.auto_stop_event.set()
+                            # The shared socket failed, but the independent
+                            # read-only monitor intent must survive this paper
+                            # consumer's exit. Otherwise the finally block sees
+                            # the old "paper" intent and stops the collector too,
+                            # preventing candle recovery after a transient worker
+                            # exit or process/activity restoration.
+                            try:
+                                save_market_monitor_intent(
+                                    os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                    symbol, mode="paper_monitor",
+                                )
+                            except Exception as intent_error:
+                                self._update_engine_health(
+                                    monitor_intent_persist_error="{}: {}".format(
+                                        type(intent_error).__name__, str(intent_error)[:120]
+                                    )
+                                )
                             self._update_engine_health(
                                 worker_phase="shared_stream_unavailable",
                                 websocket_connected=False,
