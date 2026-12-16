@@ -343,6 +343,12 @@ class PaperTradingEngine:
         # 15-second scans must not reopen after a stop/target within that candle.
         self.last_entry_candle = None
         self.closed_trades = []
+        self.evaluation_audit = {
+            "risk_checks_total": 0,
+            "risk_checks_passed": 0,
+            "duplicate_orders": 0,
+            "invalid_data_trades": 0,
+        }
         self.scans = 0
         self._lock = threading.RLock()
         self.halted = False
@@ -362,8 +368,9 @@ class PaperTradingEngine:
         """Return a JSON-safe snapshot suitable for atomic local persistence."""
         with self._lock:
             return {
-                "schema_version": 6,
+                "schema_version": 7,
                 "state_saved_at_utc": self.state_saved_at_utc,
+                "evaluation_audit": dict(self.evaluation_audit),
                 "initial_capital": self.initial_capital,
                 "cash": self.cash,
                 "risk_percent": self.risk_percent,
@@ -426,14 +433,16 @@ class PaperTradingEngine:
                 "daily_loss_percent", "daily_loss_date", "daily_start_equity",
             }
             legacy_v4_daily = set(state) == expected - legacy_daily_fields
-        elif version in (5, 6):
+        elif version in (5, 6, 7):
             expected = common | {
                 "last_entry_candle", "halt_detail", "daily_loss_percent",
                 "daily_loss_date", "daily_start_equity",
                 "max_trade_loss_usdt", "daily_loss_limit_usdt",
             }
-            if version == 6:
+            if version >= 6:
                 expected.add("state_saved_at_utc")
+            if version >= 7:
+                expected.add("evaluation_audit")
         else:
             raise ValueError(
                 "unsupported paper-engine schema_version {}; supported versions: 1-6"
@@ -470,6 +479,27 @@ class PaperTradingEngine:
             daily_loss_limit_usdt=state.get("daily_loss_limit_usdt", 3.0),
         )
         engine.persisted_state_age_seconds = None
+        if version >= 7:
+            audit = state["evaluation_audit"]
+            audit_keys = {
+                "risk_checks_total", "risk_checks_passed",
+                "duplicate_orders", "invalid_data_trades",
+            }
+            if not isinstance(audit, dict) or set(audit) != audit_keys:
+                raise ValueError("paper-engine evaluation audit is malformed")
+            for key, value in audit.items():
+                if type(value) is not int or value < 0:
+                    raise ValueError("paper-engine evaluation audit counter is invalid")
+            if audit["risk_checks_passed"] > audit["risk_checks_total"]:
+                raise ValueError("paper-engine risk audit counters are inconsistent")
+            engine.evaluation_audit = dict(audit)
+        else:
+            engine.evaluation_audit = {
+                "risk_checks_total": 0,
+                "risk_checks_passed": 0,
+                "duplicate_orders": 0,
+                "invalid_data_trades": 0,
+            }
         if version >= 6:
             saved_at = _parse_utc_timestamp(
                 state["state_saved_at_utc"], "paper state saved timestamp"
@@ -1242,14 +1272,32 @@ class PaperTradingEngine:
                 target = entry + target_distance if choice["side"] == "BULLISH" else entry - target_distance
                 fee = notional * self.fee_rate
                 if fee < self.cash and notional / leverage <= self.cash - fee:
-                    self.cash -= fee
-                    self.position = {
+                    risk_budget = quantity * risk_per_unit
+                    risk_ok = (
+                        math.isfinite(risk_budget)
+                        and risk_budget > 0
+                        and risk_budget <= risk_cash + max(1e-12, risk_cash * 1e-9)
+                        and leverage <= self.max_leverage
+                        and (
+                            (choice["side"] == "BULLISH" and stop < entry < target)
+                            or (choice["side"] == "BEARISH" and target < entry < stop)
+                        )
+                    )
+                    self.evaluation_audit["risk_checks_total"] += 1
+                    if risk_ok:
+                        self.evaluation_audit["risk_checks_passed"] += 1
+                    if risk_ok:
+                        self.cash -= fee
+                        self.position = {
                         "symbol": choice["symbol"], "side": choice["side"],
                         "entry": entry, "last_price": choice["price"],
                         "stop": stop, "target": target, "quantity": quantity,
                         "notional": notional, "leverage": leverage,
-                        "risk_budget": quantity * risk_per_unit,
-                        "risk_limit": risk_cash, "fees_entry": fee,
+                        "risk_budget": risk_budget,
+                        "risk_limit": risk_cash,
+                        "entry_audit_version": 1,
+                        "entry_data_validated": True,
+                        "entry_candle_open_time": str(choice["candle_open_time"]), "fees_entry": fee,
                         "score": choice["score"],
                         "atr": choice["risk_range"], "trailing_active": False,
                         "best_price": choice["price"],
@@ -1257,12 +1305,12 @@ class PaperTradingEngine:
                         "max_adverse_price": entry,
                         "initial_stop_distance": stop_distance,
                         "entry_time_utc": _utc_timestamp(),
-                    }
-                    self.last_entry_candle = {
-                        "symbol": choice["symbol"],
-                        "open_time": choice["candle_open_time"],
-                    }
-                    events.append({"event": "OPENED", "position": dict(self.position)})
+                        }
+                        self.last_entry_candle = {
+                            "symbol": choice["symbol"],
+                            "open_time": choice["candle_open_time"],
+                        }
+                        events.append({"event": "OPENED", "position": dict(self.position)})
         return {"events": events, "candidates": valid,
                 "equity": self.equity, "cash": self.cash,
                 "open_position": dict(self.position) if self.position else None,
