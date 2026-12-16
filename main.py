@@ -4498,10 +4498,21 @@ class FuturesAnalyzerApp(App):
                         except Exception:
                             pass
                         self.auto_stop_event.set()
+                        # A paper-engine failure must not tear down the independent
+                        # read-only market collector. Persist monitor-only intent before
+                        # this consumer exits; the shared worker remains the sole socket
+                        # owner and continues collecting real market data.
                         try:
-                            _safe_close_websocket(app)
-                        except Exception:
-                            pass
+                            save_market_monitor_intent(
+                                os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                symbol, mode="paper_monitor",
+                            )
+                        except Exception as intent_error:
+                            self._update_engine_health(
+                                monitor_intent_persist_error="{}: {}".format(
+                                    type(intent_error).__name__, str(intent_error)[:120]
+                                )
+                            )
                         if preserved_reason == "MAX_LOSS":
                             stop_message = "قفل ایمنی قدیمی یا وضعیت نامعتبر فعال است؛ قفل حفظ شد و موتور متوقف ماند."
                         elif preserved_reason == "DAILY_MAX_LOSS":
@@ -4576,7 +4587,20 @@ class FuturesAnalyzerApp(App):
                             except Exception:
                                 pass
                         self.auto_stop_event.set()
-                        shared_market_worker.stop(reason="paper_shared_queue_overflow")
+                        # The engine consumer has lost continuity, not the
+                        # read-only collector. Keep collecting for diagnostics and
+                        # fresh candle warm-up after the paper engine is safely halted.
+                        try:
+                            save_market_monitor_intent(
+                                os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                symbol, mode="paper_monitor",
+                            )
+                        except Exception as intent_error:
+                            self._update_engine_health(
+                                monitor_intent_persist_error="{}: {}".format(
+                                    type(intent_error).__name__, str(intent_error)[:120]
+                                )
+                            )
                         self._update_engine_health(
                             worker_phase="halted_shared_queue_overflow",
                             websocket_connected=False,
@@ -4712,8 +4736,14 @@ class FuturesAnalyzerApp(App):
                 scan_stop.set()
                 scan_thread.join(timeout=2.0)
                 if self.auto_stop_event.is_set():
-                    # Stop the sole socket only after engine safety state has been persisted.
-                    shared_market_worker.stop(reason="paper_engine_stopped")
+                    # A manual stop persists mode=stopped and owns collector shutdown.
+                    # Safety halts persist mode=paper_monitor, so this consumer may
+                    # exit while the independent read-only collector remains alive.
+                    intent = load_market_monitor_intent(
+                        os.path.join(self.user_data_dir, "market-monitor-intent.json")
+                    )
+                    if not intent or intent.get("mode") != "paper_monitor":
+                        shared_market_worker.stop(reason="paper_engine_stopped")
                 self.auto_ws = None
                 self._update_engine_health(
                     websocket_connected=bool(
