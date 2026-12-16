@@ -99,6 +99,7 @@ class PaperProcessRestartRecoveryTests(unittest.TestCase):
         snapshot = engine.export_state()
         snapshot["schema_version"] = 5
         snapshot.pop("state_saved_at_utc")
+        snapshot.pop("evaluation_audit")
         restored = PaperTradingEngine.restore_state(snapshot)
         self.assertIsNone(restored.persisted_state_age_seconds)
         self.assertTrue(position_recovery_requires_flatten(
@@ -740,7 +741,7 @@ class PaperTraderTests(unittest.TestCase):
         engine = PaperTradingEngine(capital=8)
         engine.emergency_close("periodic scan failure: RuntimeError")
         saved = engine.export_state()
-        self.assertEqual(saved["schema_version"], 6)
+        self.assertEqual(saved["schema_version"], 7)
         restored = PaperTradingEngine.restore_state(saved)
         self.assertEqual(
             restored.halt_detail, "periodic scan failure: RuntimeError"
@@ -749,7 +750,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNone(restored.halt_detail)
         self.assertFalse(restored.halted)
 
-    def test_schema_v6_checkpoint_timestamp_is_validated_and_restored(self):
+    def test_schema_v7_checkpoint_timestamp_and_audit_are_validated_and_restored(self):
         engine = PaperTradingEngine(capital=8)
         saved = engine.export_state()
         self.assertEqual(saved["schema_version"], 6)
@@ -780,6 +781,7 @@ class PaperTraderTests(unittest.TestCase):
         legacy = dict(current)
         legacy["schema_version"] = 5
         legacy.pop("state_saved_at_utc")
+        legacy.pop("evaluation_audit")
         restored = PaperTradingEngine.restore_state(legacy)
         self.assertIsNone(restored.persisted_state_age_seconds)
         # Re-exporting the upgraded legacy state must not invent a fresh market
@@ -789,7 +791,7 @@ class PaperTraderTests(unittest.TestCase):
         restored_again = PaperTradingEngine.restore_state(migrated)
         self.assertIsNone(restored_again.persisted_state_age_seconds)
 
-    def test_schema_v6_rejects_missing_or_invalid_checkpoint_timestamp(self):
+    def test_schema_v7_rejects_missing_or_invalid_checkpoint_timestamp(self):
         current = PaperTradingEngine(capital=8).export_state()
         missing = dict(current)
         missing.pop("state_saved_at_utc")
@@ -808,6 +810,7 @@ class PaperTraderTests(unittest.TestCase):
         version_two = dict(current)
         version_two["schema_version"] = 2
         version_two.pop("state_saved_at_utc")
+        version_two.pop("evaluation_audit")
         version_two.pop("halt_detail")
         version_two.pop("daily_loss_percent")
         version_two.pop("daily_loss_date")
@@ -826,6 +829,7 @@ class PaperTraderTests(unittest.TestCase):
         version_three = dict(current)
         version_three["schema_version"] = 3
         version_three.pop("state_saved_at_utc")
+        version_three.pop("evaluation_audit")
         version_three.pop("daily_loss_percent")
         version_three.pop("daily_loss_date")
         version_three.pop("daily_start_equity")
@@ -845,7 +849,7 @@ class PaperTraderTests(unittest.TestCase):
             migrated = PaperTradingEngine.restore_state(legacy_halted)
             self.assertIn("EMERGENCY_STOP", migrated.halt_detail)
             upgraded_snapshot = migrated.export_state()
-            self.assertEqual(upgraded_snapshot["schema_version"], 6)
+            self.assertEqual(upgraded_snapshot["schema_version"], 7)
             restored_again = PaperTradingEngine.restore_state(upgraded_snapshot)
             self.assertEqual(restored_again.halt_reason, "EMERGENCY_STOP")
             self.assertIn("EMERGENCY_STOP", restored_again.halt_detail)
@@ -1381,6 +1385,7 @@ class PaperTraderTests(unittest.TestCase):
         legacy = engine.export_state()
         legacy["schema_version"] = 4
         legacy.pop("state_saved_at_utc")
+        legacy.pop("evaluation_audit")
         for field in (
             "daily_loss_percent", "daily_loss_date", "daily_start_equity",
             "max_trade_loss_usdt", "daily_loss_limit_usdt",
@@ -1398,7 +1403,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertFalse(restored.halted)
         # The one-time migration is durable and does not repeat on next launch.
         upgraded = restored.export_state()
-        self.assertEqual(upgraded["schema_version"], 6)
+        self.assertEqual(upgraded["schema_version"], 7)
         self.assertTrue({
             "daily_loss_percent", "daily_loss_date", "daily_start_equity"
         }.issubset(upgraded))
@@ -1440,7 +1445,7 @@ class PaperTraderTests(unittest.TestCase):
 
         unsupported = dict(valid, schema_version=99)
         with self.assertRaisesRegex(
-                ValueError, r"schema_version 99.*supported versions: 1-6"):
+                ValueError, r"schema_version 99.*supported versions: 1-7"):
             PaperTradingEngine.restore_state(unsupported)
 
         missing = dict(valid)
