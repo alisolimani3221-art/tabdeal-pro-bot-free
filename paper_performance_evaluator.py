@@ -7,7 +7,7 @@ MIN_CLOSED_TRADES = 100
 MIN_OBSERVATION_DAYS = 30
 MIN_PROFIT_FACTOR = 1.30
 MAX_DRAWDOWN_PERCENT = 5.0
-_SYMBOL_RE = re.compile(r"[A-Z0-9]+_?USDT\\Z")
+_SYMBOL_RE = re.compile(r"[A-Z0-9]+_?USDT\Z")
 
 
 def _finite(value):
