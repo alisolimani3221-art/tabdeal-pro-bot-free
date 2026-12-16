@@ -61,3 +61,8 @@ Worker-thread error messages are marshalled to Kivy's main thread with `Clock.sc
 ## Version 1.136 – WebSocket late-frame watchdog race
 
 Serialize WebSocket trade, ping, and pong callbacks with stale-socket shutdown. Frames arriving after a socket is marked closing are ignored, preventing stale callbacks from refreshing connection-health timestamps after disconnect. Adds deterministic regression coverage for both watchdog/message race orderings and on-close late-frame rejection. Market data remains read-only; paper-only trading safeguards and candle-gap fail-closed behavior are unchanged. Android APK signing and device validation are performed by the v1.136 release workflow.
+
+
+## Version 1.140 – Recover internal shared-stream exits safely
+
+Reclassify only the exact internal shared-market-stream worker-exit condition as a paused `DATA_GAP` during startup recovery, and only when there is no open paper position. The engine remains halted until the existing fresh contiguous one-minute candle warmup and risk checks pass. Genuine manual emergency stops and other halt reasons remain unchanged. The shared read-only market collector is preserved during paper-engine safety halts. Full regression and read-only exchange API probes passed; Android APK packaging is run separately for this branch.
