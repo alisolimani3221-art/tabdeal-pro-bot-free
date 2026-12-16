@@ -84,6 +84,9 @@ def evaluate_paper_performance(trades, initial_capital=8.0, audit=None):
             continue
         audited.append((item, pnl, closed_at))
 
+    # Equity curve and drawdown must follow execution chronology, not storage order.
+    audited.sort(key=lambda row: row[2])
+
     wins = [p for _, p, _ in audited if p > 0]
     losses = [p for _, p, _ in audited if p < 0]
     gross_profit = sum(wins)
