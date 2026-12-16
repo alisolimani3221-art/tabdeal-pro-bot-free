@@ -2988,6 +2988,15 @@ class FuturesAnalyzerApp(App):
             if os.path.isfile(state_path):
                 with open(state_path, "r", encoding="utf-8") as state_file:
                     engine = PaperTradingEngine.restore_state(json.load(state_file))
+                # v1.139 could persist an internal shared-stream failure as
+                # EMERGENCY_STOP. Reclassify only its exact diagnostic signature,
+                # only in paused monitor recovery, and only with no open position.
+                # This keeps the halt in place as DATA_GAP until 23 fresh contiguous
+                # candles and the daily-risk gate both pass; it never clears a
+                # genuine operator emergency stop.
+                if (entries_paused
+                        and engine.reclassify_internal_shared_stream_exit_as_data_gap()):
+                    self._persist_paper_engine_state(engine)
                 if engine.halted and engine.halt_reason != "DATA_GAP":
                     raise RuntimeError(
                         "موتور قبلاً متوقف شده است؛ علت: {}؛ جزئیات: {}. "
