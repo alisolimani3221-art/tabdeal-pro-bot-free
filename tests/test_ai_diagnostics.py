@@ -128,7 +128,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "received_messages": 212,
                 "message_callback_count": 212,
                 "last_frame_length": 146,
-                "last_frame_preview": "{\\"trade\\":{...}}",
+                "last_frame_preview": "frame-preview",
                 "last_frame_parse_result": "accepted",
                 "last_subscription_sent_at_ms": 1800000000000,
                 "last_subscription_symbols_sent": ["BTC_USDT", "ETH_USDT"],
@@ -189,7 +189,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(data["received_messages"], 212)
         self.assertEqual(data["message_callback_count"], 212)
         self.assertEqual(data["last_frame_length"], 146)
-        self.assertEqual(data["last_frame_preview"], "{\\"trade\\":{...}}")
+        self.assertEqual(data["last_frame_preview"], "frame-preview")
         self.assertEqual(data["last_frame_parse_result"], "accepted")
         self.assertEqual(data["last_subscription_sent_at_ms"], 1800000000000)
         self.assertEqual(data["last_subscription_symbols_sent"], ["BTC_USDT", "ETH_USDT"])
