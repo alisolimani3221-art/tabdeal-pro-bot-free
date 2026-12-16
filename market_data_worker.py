@@ -310,9 +310,9 @@ class ReadOnlyMarketDataWorker:
                 last_frame_length=frame_length,
                 last_frame_preview=preview,
             )
+            self._notify_stream_event("message", ws=ws, message=message)
             outcome = self.process_message(message, _count_received=False)
             self._publish(last_frame_parse_result=outcome.get("reason", "accepted"))
-            self._notify_stream_event("message", ws=ws, message=message)
             return outcome
 
     def _begin_stale_socket_close(self, socket_state):
