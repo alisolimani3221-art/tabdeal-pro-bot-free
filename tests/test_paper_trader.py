@@ -753,7 +753,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_schema_v7_checkpoint_timestamp_and_audit_are_validated_and_restored(self):
         engine = PaperTradingEngine(capital=8)
         saved = engine.export_state()
-        self.assertEqual(saved["schema_version"], 6)
+        self.assertEqual(saved["schema_version"], 7)
         self.assertIsNotNone(saved["state_saved_at_utc"])
         restored = PaperTradingEngine.restore_state(saved)
         self.assertIsNotNone(restored.persisted_state_age_seconds)
