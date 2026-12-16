@@ -1576,6 +1576,18 @@ class PaperTradeExitSourceAuditTests(unittest.TestCase):
 
 
 class PaperEvaluationAuditPersistenceTests(unittest.TestCase):
+
+    def test_schema_v6_snapshot_migrates_without_fabricating_old_audit_evidence(self):
+        current = PaperTradingEngine(capital=8).export_state()
+        legacy_v6 = dict(current)
+        legacy_v6["schema_version"] = 6
+        legacy_v6.pop("evaluation_audit")
+        restored = PaperTradingEngine.restore_state(legacy_v6)
+        self.assertEqual(restored.evaluation_audit["risk_checks_total"], 0)
+        self.assertEqual(restored.evaluation_audit["risk_checks_passed"], 0)
+        upgraded = restored.export_state()
+        self.assertEqual(upgraded["schema_version"], 7)
+        self.assertIn("evaluation_audit", upgraded)
     def test_new_entry_audit_is_persisted_and_restored_with_schema_v7(self):
         engine = PaperTradingEngine(capital=8.0)
         result = engine.process_scan([setup()])
