@@ -162,6 +162,8 @@ def evaluate_paper_performance(trades, initial_capital=8.0, audit=None):
         "max_drawdown_percent": max_dd,
         "observed_days": observed_days,
         "risk_compliance_percent": risk_compliance,
+        "risk_checks_total": risk_checked,
+        "risk_checks_passed": risk_passed,
         "duplicate_orders": duplicate_orders,
         "invalid_data_trades": invalid_data_trades,
         "checks": checks,
