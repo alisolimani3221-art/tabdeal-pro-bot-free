@@ -172,6 +172,7 @@ on:
       - 'risk_analysis.py'
       - 'requirements.txt'
       - 'paper_trader.py'
+      - 'paper_performance_evaluator.py'
       - 'paper_risk_diagnostics.py'
       - 'paper_engine_state_store.py'
       - 'tabdeal_trade.py'
