@@ -150,7 +150,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_terminal_paper_halts_keep_shared_readonly_collector_alive(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
-        worker_end = source.index("\\n    def update_live_price_chart", worker_start)
+        worker_end = source.index("\n    def update_live_price_chart", worker_start)
         worker = source[worker_start:worker_end]
         scan_start = worker.index("def periodic_paper_scan():")
         scan_end = worker.index("# Attach the paper engine to the already-running read-only worker.", scan_start)
