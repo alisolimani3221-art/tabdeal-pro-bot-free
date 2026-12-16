@@ -68,3 +68,10 @@ Serialize WebSocket trade, ping, and pong callbacks with stale-socket shutdown. 
 Reclassify only the exact internal shared-market-stream worker-exit condition as a paused `DATA_GAP` during startup recovery, and only when there is no open paper position. The engine remains halted until the existing fresh contiguous one-minute candle warmup and risk checks pass. Genuine manual emergency stops and other halt reasons remain unchanged. The shared read-only market collector is preserved during paper-engine safety halts. Full regression and read-only exchange API probes passed; Android APK packaging is run separately for this branch.
 
 - v1.142 diagnostics: tolerate older/shared-stream health snapshots that do not expose raw callback telemetry yet.
+
+
+## Version 1.143 – Paper performance evaluation
+
+- Adds a read-only evaluation of closed paper trades: net PnL after fees, win rate, profit factor, maximum drawdown, and observation period.
+- Manual-review readiness requires at least 100 closed trades, 30 days of observations, positive net PnL, profit factor >= 1.30, maximum drawdown <= 5%, complete risk-compliance evidence, and zero duplicate-order / invalid-data-trade audit counts.
+- Missing safety audit counters fail closed as unverified. Evaluation never grants live-trading permission; live orders remain disabled.
