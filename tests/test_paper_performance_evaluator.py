@@ -57,7 +57,7 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         self.assertFalse(result["ready_for_manual_review"])
 
     def test_only_all_passed_metrics_can_reach_manual_review(self):
-        rows = [trade(0.02, 1 + (i % 31)) for i in range(100)]
+        rows = [trade(0.02, 1 + (i % 31), seq=i) for i in range(100)]
         result = evaluate_paper_performance(rows, audit={
             "risk_checks_total": 100, "risk_checks_passed": 100,
             "duplicate_orders": 0, "invalid_data_trades": 0,
@@ -66,13 +66,13 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         self.assertTrue(result["ready_for_manual_review"])
         self.assertFalse(result["live_trading_authorized"])
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_legacy_trades_are_excluded_until_they_have_audit_evidence(self):
         rows = [{"net_pnl": 1.0, "closed_at_utc": "2026-01-01T00:00:00Z"}]
         result = evaluate_paper_performance(rows)
         self.assertEqual(result["closed_trades"], 0)
         self.assertEqual(result["legacy_unverified_trades"], 1)
         self.assertFalse(result["ready_for_manual_review"])
+
+
+if __name__ == "__main__":
+    unittest.main()
