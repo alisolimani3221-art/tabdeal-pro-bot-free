@@ -7,7 +7,9 @@ def trade(pnl, day, seq=None, **extra):
                  "symbol": "BTC_USDT", "entry_audit_version": 1,
                  "entry_data_validated": True,
                  "entry_candle_open_time": str(seq if seq is not None else day),
-                 "risk_budget": 0.01, "risk_limit": 0.02, "stop": 99.0}, **extra)
+                 "risk_budget": 0.01, "risk_limit": 0.02, "leverage": 1,
+                 "entry_time_utc": "2026-01-%02dT11:59:00Z" % day,
+                 "stop": 99.0}, **extra)
 
 
 class PaperPerformanceEvaluatorTests(unittest.TestCase):
@@ -18,7 +20,7 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         self.assertEqual(result["closed_trades"], 0)
 
     def test_requires_100_trades_and_30_days(self):
-        rows = [trade(0.02, 1 + (i % 31), seq=i) for i in range(99)]
+        rows = [trade(0.02, 1 + (i % 31), seq=i + 1) for i in range(99)]
         result = evaluate_paper_performance(rows, audit={
             "risk_checks_total": 99, "risk_checks_passed": 99,
             "duplicate_orders": 0, "invalid_data_trades": 0, "open_position": False,
@@ -27,7 +29,7 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         self.assertFalse(result["ready_for_manual_review"])
 
     def test_missing_audit_counters_fail_closed(self):
-        rows = [trade(0.02, 1 + (i % 31), seq=i) for i in range(100)]
+        rows = [trade(0.02, 1 + (i % 31), seq=i + 1) for i in range(100)]
         result = evaluate_paper_performance(rows)
         self.assertIsNone(result["risk_compliance_percent"])
         self.assertEqual(result["duplicate_orders"], 0)
@@ -57,7 +59,7 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         self.assertFalse(result["ready_for_manual_review"])
 
     def test_only_all_passed_metrics_can_reach_manual_review(self):
-        rows = [trade(0.02, 1 + (i % 31), seq=i) for i in range(100)]
+        rows = [trade(0.02, 1 + (i % 31), seq=i + 1) for i in range(100)]
         result = evaluate_paper_performance(rows, audit={
             "risk_checks_total": 100, "risk_checks_passed": 100,
             "duplicate_orders": 0, "invalid_data_trades": 0,
@@ -71,6 +73,29 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         result = evaluate_paper_performance(rows)
         self.assertEqual(result["closed_trades"], 0)
         self.assertEqual(result["legacy_unverified_trades"], 1)
+        self.assertFalse(result["ready_for_manual_review"])
+
+    def test_any_rejected_risk_gate_blocks_manual_review(self):
+        rows = [trade(0.02, 1 + (i % 31), seq=i + 1) for i in range(100)]
+        result = evaluate_paper_performance(rows, audit={
+            "risk_checks_total": 101, "risk_checks_passed": 100,
+            "duplicate_orders": 0, "invalid_data_trades": 0,
+            "open_position": False,
+        })
+        self.assertAlmostEqual(result["risk_compliance_percent"], 100 * 100 / 101)
+        self.assertFalse(result["checks"]["risk_compliance"])
+        self.assertFalse(result["ready_for_manual_review"])
+
+    def test_missing_trade_timestamps_are_not_qualified(self):
+        row = trade(0.1, 1, seq=1)
+        row.pop("entry_time_utc")
+        result = evaluate_paper_performance([row], audit={
+            "risk_checks_total": 1, "risk_checks_passed": 1,
+            "duplicate_orders": 0, "invalid_data_trades": 0,
+            "open_position": False,
+        })
+        self.assertEqual(result["malformed_trades"], 1)
+        self.assertEqual(result["closed_trades"], 0)
         self.assertFalse(result["ready_for_manual_review"])
 
 
