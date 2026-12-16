@@ -1,4 +1,4 @@
-# Android release: v1.137; paper trading only.
+# Android release: v1.139; paper trading only.
 import os
 import sys
 import traceback
@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.138"  # Preserve independent read-only market collection after paper-engine safety halt
+APP_VERSION = "1.139"  # Preserve independent read-only market collection after paper-engine safety halt
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -4310,10 +4310,21 @@ class FuturesAnalyzerApp(App):
                                     "و شبیه‌ساز متوقف شد.".format(market)
                                 ), 0
                             )
+                            # The shared worker owns the only market socket. A paper-engine
+                            # safety halt must stop this consumer, not the independent
+                            # read-only collector; keep it alive for diagnostics and fresh
+                            # candle warm-up. Manual stop uses mode="stopped" elsewhere.
                             try:
-                                _safe_close_websocket(app)
-                            except Exception:
-                                pass
+                                save_market_monitor_intent(
+                                    os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                    symbol, mode="paper_monitor",
+                                )
+                            except Exception as intent_error:
+                                self._update_engine_health(
+                                    monitor_intent_persist_error="{}: {}".format(
+                                        type(intent_error).__name__, str(intent_error)[:120]
+                                    )
+                                )
                             return
 
                     # Recover DATA_GAP only after the selected market has
@@ -4436,14 +4447,25 @@ class FuturesAnalyzerApp(App):
                             if paper_halt_requires_worker_stop(
                                 halted=True, halt_reason=scan_halt_reason
                             ):
-                                event_text += " توقف ایمنی فعال شد؛ موتور و جریان متوقف هستند: {}.".format(
+                                event_text += " توقف ایمنی فعال شد؛ موتور متوقف است و پایش مستقل داده ادامه دارد: {}.".format(
                                     scan_halt_reason or "نامشخص"
                                 )
                                 self.auto_stop_event.set()
+                                # Keep the read-only market collector alive after
+                                # a terminal paper-engine halt. The main consumer
+                                # loop exits, while its cleanup sees paper_monitor
+                                # intent and deliberately does not stop the socket.
                                 try:
-                                    _safe_close_websocket(app)
-                                except Exception:
-                                    pass
+                                    save_market_monitor_intent(
+                                        os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                        symbol, mode="paper_monitor",
+                                    )
+                                except Exception as intent_error:
+                                    self._update_engine_health(
+                                        monitor_intent_persist_error="{}: {}".format(
+                                            type(intent_error).__name__, str(intent_error)[:120]
+                                        )
+                                    )
                             else:
                                 # DATA_GAP is recoverable only after a fresh 23-candle
                                 # window. Keep the stream alive; never treat this halt
