@@ -15,7 +15,7 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         self.assertEqual(result["closed_trades"], 0)
 
     def test_requires_100_trades_and_30_days(self):
-        rows = [trade(0.02, 1 + (i % 30)) for i in range(99)]
+        rows = [trade(0.02, 1 + (i % 31)) for i in range(99)]
         result = evaluate_paper_performance(rows, audit={
             "risk_checks_total": 99, "risk_checks_passed": 99,
             "duplicate_orders": 0, "invalid_data_trades": 0,
