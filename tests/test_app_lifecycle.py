@@ -147,6 +147,20 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn('intent.get("mode") != "paper_monitor"', cleanup)
         self.assertIn('shared_market_worker.stop(reason="paper_engine_stopped")', cleanup)
 
+    def test_terminal_paper_halts_keep_shared_readonly_collector_alive(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
+        worker_end = source.index("\\n    def update_live_price_chart", worker_start)
+        worker = source[worker_start:worker_end]
+        scan_start = worker.index("def periodic_paper_scan():")
+        scan_end = worker.index("# Attach the paper engine to the already-running read-only worker.", scan_start)
+        scan = worker[scan_start:scan_end]
+        # The scan consumer may stop on a safety lock, but must never close
+        # app/shared_market_worker: that object owns the independent monitor socket.
+        self.assertNotIn("_safe_close_websocket(app)", scan)
+        self.assertGreaterEqual(scan.count('mode="paper_monitor"'), 2)
+        self.assertIn("self.auto_stop_event.set()", scan)
+
     def test_shared_queue_overflow_halts_consumer_without_stopping_monitor(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         self.assertIn('worker_phase="halted_shared_queue_overflow"', source)
