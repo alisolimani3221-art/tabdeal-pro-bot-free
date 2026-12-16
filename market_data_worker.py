@@ -210,7 +210,13 @@ class ReadOnlyMarketDataWorker:
             "subscribed_symbols": [self.symbol],
             "websocket_connected": False,
             "received_messages": 0,
+            "message_callback_count": 0,
             "last_message_received_at_ms": None,
+            "last_frame_length": 0,
+            "last_frame_preview": "",
+            "last_frame_parse_result": "",
+            "last_subscription_sent_at_ms": None,
+            "last_subscription_symbols_sent": [],
             "websocket_ping_received": 0,
             "websocket_pong_received": 0,
             "websocket_ping_interval_seconds": WS_PING_INTERVAL_SECONDS,
@@ -288,8 +294,26 @@ class ReadOnlyMarketDataWorker:
         with self._stream_state_lock:
             if socket_state.get("closing") or self.stop_event.is_set():
                 return {"accepted": False, "reason": "socket_closing"}
+            # Record callback delivery before notifying consumers. This makes
+            # "socket open but no messages" distinguishable from a consumer
+            # callback that blocks before the normal parser increments counters.
+            if isinstance(message, bytes):
+                preview = message[:180].decode("utf-8", errors="replace")
+                frame_length = len(message)
+            else:
+                preview = str(message)[:180]
+                frame_length = len(str(message))
+            self._publish(
+                received_messages=self.status()["received_messages"] + 1,
+                message_callback_count=self.status()["message_callback_count"] + 1,
+                last_message_received_at_ms=int(time.time() * 1000),
+                last_frame_length=frame_length,
+                last_frame_preview=preview,
+            )
+            outcome = self.process_message(message, _count_received=False)
+            self._publish(last_frame_parse_result=outcome.get("reason", "accepted"))
             self._notify_stream_event("message", ws=ws, message=message)
-            return self.process_message(message)
+            return outcome
 
     def _begin_stale_socket_close(self, socket_state):
         """Claim a stale close only if no validated trade arrived first."""
@@ -428,13 +452,14 @@ class ReadOnlyMarketDataWorker:
                 pass
         return True
 
-    def process_message(self, message, now_ms=None):
+    def process_message(self, message, now_ms=None, _count_received=True):
         """Validate broadcast liveness for every subscribed market; build only the primary symbol."""
         received_at_ms = int(time.time() * 1000)
-        self._publish(
-            received_messages=self.status()["received_messages"] + 1,
-            last_message_received_at_ms=received_at_ms,
-        )
+        if _count_received:
+            self._publish(
+                received_messages=self.status()["received_messages"] + 1,
+                last_message_received_at_ms=received_at_ms,
+            )
         parsed = parse_trade_message(message)
         if not parsed.get("ok"):
             return {"accepted": False, "reason": parsed.get("reason", "invalid_message")}
@@ -597,8 +622,11 @@ class ReadOnlyMarketDataWorker:
                         for subscribed_symbol in pending_symbols:
                             ws.send(subscribed_symbol)
                             sent_symbols.add(subscribed_symbol)
+                    sent_at_ms = int(time.time() * 1000)
                     self._publish(
                         subscribed_symbols=list(sent_symbols),
+                        last_subscription_sent_at_ms=sent_at_ms,
+                        last_subscription_symbols_sent=list(sent_symbols),
                         worker_phase="connected_waiting_for_trade",
                         websocket_connected=True, retry_attempt=attempt,
                         last_error="",
