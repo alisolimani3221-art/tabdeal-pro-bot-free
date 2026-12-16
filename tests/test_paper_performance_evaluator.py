@@ -24,7 +24,7 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         self.assertFalse(result["ready_for_manual_review"])
 
     def test_missing_audit_counters_fail_closed(self):
-        rows = [trade(0.02, 1 + (i % 30)) for i in range(100)]
+        rows = [trade(0.02, 1 + (i % 31)) for i in range(100)]
         result = evaluate_paper_performance(rows)
         self.assertIsNone(result["risk_compliance_percent"])
         self.assertIsNone(result["duplicate_orders"])
@@ -46,7 +46,7 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         self.assertFalse(result["ready_for_manual_review"])
 
     def test_only_all_passed_metrics_can_reach_manual_review(self):
-        rows = [trade(0.02, 1 + (i % 30)) for i in range(100)]
+        rows = [trade(0.02, 1 + (i % 31)) for i in range(100)]
         result = evaluate_paper_performance(rows, audit={
             "risk_checks_total": 100, "risk_checks_passed": 100,
             "duplicate_orders": 0, "invalid_data_trades": 0,
