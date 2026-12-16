@@ -4595,6 +4595,7 @@ class FuturesAnalyzerApp(App):
             )
             scan_thread.start()
             handled_open_sockets = set()
+            last_shared_worker_health_sync = 0.0
             try:
                 # The worker may have connected before this listener was attached.
                 # Replay its current open state once; later reconnects arrive as events.
@@ -4754,6 +4755,35 @@ class FuturesAnalyzerApp(App):
                             on_open(event_ws)
                     elif event == "message":
                         on_message(event_ws, event_message)
+                        # A busy shared stream may never leave the queue empty.
+                        # Refresh the worker's raw-frame telemetry on a bounded
+                        # cadence here as well, otherwise diagnostics remain at
+                        # zero even while the consumer is processing live trades.
+                        if time.monotonic() - last_shared_worker_health_sync >= 1.0:
+                            last_shared_worker_health_sync = time.monotonic()
+                            worker_status = shared_market_worker.status()
+                            self._update_engine_health(
+                                worker_received_messages=worker_status.get("received_messages", 0),
+                                message_callback_count=worker_status.get("message_callback_count", 0),
+                                last_frame_length=worker_status.get("last_frame_length", 0),
+                                last_frame_preview=worker_status.get("last_frame_preview", ""),
+                                last_frame_parse_result=worker_status.get("last_frame_parse_result", ""),
+                                last_message_received_at_ms=worker_status.get("last_message_received_at_ms"),
+                                last_subscription_sent_at_ms=worker_status.get("last_subscription_sent_at_ms"),
+                                last_subscription_symbols_sent=worker_status.get("last_subscription_symbols_sent", []),
+                                websocket_ping_received=worker_status.get("websocket_ping_received", 0),
+                                websocket_pong_received=worker_status.get("websocket_pong_received", 0),
+                                last_ping_received_at_ms=worker_status.get("last_ping_received_at_ms"),
+                                last_pong_received_at_ms=worker_status.get("last_pong_received_at_ms"),
+                                valid_broadcast_trades=worker_status.get("valid_broadcast_trades", 0),
+                                last_valid_broadcast_trade_at_ms=worker_status.get("last_valid_broadcast_trade_at_ms"),
+                                successful_connections=worker_status.get("successful_connections", 0),
+                                connection_attempts=worker_status.get("connection_attempts", 0),
+                                last_connected_at_ms=worker_status.get("last_connected_at_ms"),
+                                last_close_code=worker_status.get("last_close_code"),
+                                last_close_reason=worker_status.get("last_close_reason", ""),
+                                last_socket_error=worker_status.get("last_socket_error", ""),
+                            )
                     elif event == "close":
                         close_info = event_message if isinstance(event_message, dict) else {}
                         on_close(
