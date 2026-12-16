@@ -1,11 +1,13 @@
 """Fail-closed, read-only evaluation of audited paper-strategy trades."""
 import math
+import re
 from datetime import datetime, timezone
 
 MIN_CLOSED_TRADES = 100
 MIN_OBSERVATION_DAYS = 30
 MIN_PROFIT_FACTOR = 1.30
 MAX_DRAWDOWN_PERCENT = 5.0
+_SYMBOL_RE = re.compile(r"[A-Z0-9]+_?USDT\\Z")
 
 
 def _finite(value):
@@ -30,8 +32,13 @@ def _utc(value):
     return parsed.astimezone(timezone.utc)
 
 
+def _audit_count(audit, key):
+    value = audit.get(key)
+    return value if type(value) is int and value >= 0 else None
+
+
 def evaluate_paper_performance(trades, initial_capital=8.0, audit=None):
-    """Evaluate only trades created with the explicit v1 entry-audit marker."""
+    """Evaluate only fully timestamped, risk-audited trades from the new engine."""
     if not isinstance(trades, (list, tuple)):
         raise ValueError("trades must be a list or tuple")
     capital = _finite(initial_capital)
@@ -46,28 +53,42 @@ def evaluate_paper_performance(trades, initial_capital=8.0, audit=None):
         if not isinstance(item, dict):
             malformed += 1
             continue
-        if item.get("entry_audit_version") != 1:
+        marker = item.get("entry_audit_version")
+        if type(marker) is not int or marker != 1:
             legacy_unverified += 1
-            continue
-        if item.get("entry_data_validated") is not True:
-            invalid_data_trades += 1
             continue
         candle_key = item.get("entry_candle_open_time")
         symbol = item.get("symbol")
-        if not isinstance(candle_key, str) or not candle_key or not isinstance(symbol, str) or not symbol:
+        try:
+            candle_timestamp = int(candle_key)
+        except (TypeError, ValueError, OverflowError):
+            candle_timestamp = 0
+        if (item.get("entry_data_validated") is not True
+                or not isinstance(candle_key, str) or candle_timestamp <= 0
+                or not isinstance(symbol, str) or not _SYMBOL_RE.fullmatch(symbol)):
             invalid_data_trades += 1
             continue
         pnl = _finite(item.get("net_pnl"))
-        if pnl is None:
+        closed_at = _utc(item.get("closed_at_utc"))
+        entered_at = _utc(item.get("entry_time_utc"))
+        risk_budget = _finite(item.get("risk_budget"))
+        risk_limit = _finite(item.get("risk_limit"))
+        leverage = item.get("leverage")
+        if (pnl is None or closed_at is None or entered_at is None
+                or closed_at < entered_at
+                or risk_budget is None or risk_limit is None
+                or risk_budget <= 0 or risk_limit <= 0
+                or risk_budget > risk_limit + max(1e-12, risk_limit * 1e-8)
+                or type(leverage) is not int or not 1 <= leverage <= 3):
             malformed += 1
             continue
-        audited.append((item, pnl))
+        audited.append((item, pnl, closed_at))
 
-    wins = [p for _, p in audited if p > 0]
-    losses = [p for _, p in audited if p < 0]
+    wins = [p for _, p, _ in audited if p > 0]
+    losses = [p for _, p, _ in audited if p < 0]
     gross_profit = sum(wins)
     gross_loss = abs(sum(losses))
-    net = sum(p for _, p in audited)
+    net = sum(p for _, p, _ in audited)
     pf = gross_profit / gross_loss if gross_loss > 0 else (
         float("inf") if gross_profit > 0 else None
     )
@@ -75,49 +96,53 @@ def evaluate_paper_performance(trades, initial_capital=8.0, audit=None):
     equity = capital
     peak = capital
     max_dd = 0.0
-    for _, pnl in audited:
+    for _, pnl, _ in audited:
         equity += pnl
         peak = max(peak, equity)
         if peak > 0:
             max_dd = max(max_dd, (peak - equity) / peak * 100.0)
 
-    dates = [_utc(item.get("closed_at_utc")) for item, _ in audited]
-    dates = [value for value in dates if value is not None]
+    dates = [closed_at for _, _, closed_at in audited]
     observed_days = (
         (max(dates) - min(dates)).total_seconds() / 86400.0
         if len(dates) >= 2 else 0.0
     )
 
-    # Repeated (symbol, entry candle) keys are counted as duplicate paper entries.
-    keys = [(item["symbol"], item["entry_candle_open_time"]) for item, _ in audited]
+    keys = [(item["symbol"], item["entry_candle_open_time"])
+            for item, _, _ in audited]
+    duplicate_orders_count = _audit_count(audit, "duplicate_orders")
     duplicate_orders = max(
-        int(_finite(audit.get("duplicate_orders")) or 0),
+        duplicate_orders_count if duplicate_orders_count is not None else 0,
         len(keys) - len(set(keys)),
     )
-    risk_checked = _finite(audit.get("risk_checks_total"))
-    risk_passed = _finite(audit.get("risk_checks_passed"))
+    risk_checked = _audit_count(audit, "risk_checks_total")
+    risk_passed = _audit_count(audit, "risk_checks_passed")
     risk_compliance = (
         risk_passed / risk_checked * 100.0
         if risk_checked is not None and risk_passed is not None
-        and risk_checked > 0 and 0 <= risk_passed <= risk_checked
+        and risk_checked > 0 and risk_passed <= risk_checked
         else None
     )
-    invalid_data_trades = max(
-        invalid_data_trades,
-        int(_finite(audit.get("invalid_data_trades")) or 0),
-    )
+    invalid_count = _audit_count(audit, "invalid_data_trades")
+    if invalid_count is None:
+        invalid_data_trades = max(invalid_data_trades, 1)
+    else:
+        invalid_data_trades = max(invalid_data_trades, invalid_count)
+
     no_open_position = audit.get("open_position") is False
     risk_audit_covers_all_closed = (
-        risk_checked is not None and risk_checked == len(audited)
+        risk_checked is not None and risk_passed is not None
+        and risk_checked >= len(audited) and risk_passed >= len(audited)
     )
-
     checks = {
         "minimum_trades": len(audited) >= MIN_CLOSED_TRADES,
         "minimum_observation_period": observed_days >= MIN_OBSERVATION_DAYS,
         "positive_net_pnl": net > 0,
         "profit_factor": pf is not None and pf >= MIN_PROFIT_FACTOR,
         "maximum_drawdown": max_dd <= MAX_DRAWDOWN_PERCENT,
-        "risk_compliance": risk_compliance == 100.0 and risk_audit_covers_all_closed,
+        "risk_compliance": (
+            risk_compliance == 100.0 and risk_audit_covers_all_closed
+        ),
         "no_duplicate_orders": duplicate_orders == 0,
         "no_invalid_data_trades": invalid_data_trades == 0,
         "no_open_position": no_open_position,
@@ -129,7 +154,7 @@ def evaluate_paper_performance(trades, initial_capital=8.0, audit=None):
         "malformed_trades": malformed,
         "wins": len(wins),
         "losses": len(losses),
-        "win_rate_percent": (len(wins) / len(audited) * 100.0) if audited else 0.0,
+        "win_rate_percent": len(wins) / len(audited) * 100.0 if audited else 0.0,
         "net_pnl": net,
         "gross_profit": gross_profit,
         "gross_loss": gross_loss,
