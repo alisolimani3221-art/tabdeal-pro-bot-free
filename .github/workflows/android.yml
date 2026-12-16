@@ -195,7 +195,8 @@ on:
 concurrency:
   # Keep push APK packaging and pull_request validation in separate build slots.
   # The protected base branch (for example main) remains in its own group.
-  group: tabdeal-free-apk-build-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Isolate each commit so a stale queued run cannot hold newer validation hostage.
+  group: tabdeal-free-apk-build-${{ github.event_name }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
