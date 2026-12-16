@@ -599,6 +599,13 @@ class PaperTradingEngine:
                 required | audit_fields | excursion_fields,
                 required | trailing_fields | audit_fields | excursion_fields,
             )
+            evaluation_fields = {
+                "entry_audit_version", "entry_data_validated",
+                "entry_candle_open_time",
+            }
+            accepted_shapes = accepted_shapes + tuple(
+                shape | evaluation_fields for shape in accepted_shapes
+            )
             if not isinstance(position, dict) or set(position) not in accepted_shapes:
                 raise ValueError("paper-engine position is malformed")
             position = dict(position)
@@ -609,6 +616,12 @@ class PaperTradingEngine:
                     "best_price": position["last_price"],
                 })
             position.setdefault("entry_time_utc", None)
+            if evaluation_fields.issubset(position):
+                if (position["entry_audit_version"] != 1
+                        or type(position["entry_data_validated"]) is not bool
+                        or not isinstance(position["entry_candle_open_time"], str)
+                        or not position["entry_candle_open_time"]):
+                    raise ValueError("paper-engine position evaluation audit is invalid")
             # Older persisted positions have no excursion history; start their
             # diagnostic extrema at entry and preserve the original stop width.
             position.setdefault("max_favorable_price", position["entry"])
