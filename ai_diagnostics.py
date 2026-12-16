@@ -335,6 +335,7 @@ def _read_only_market_data_health(app):
             "websocket_connected": bool(engine_health.get("websocket_connected")),
             "worker_phase": _safe_status(engine_health.get("worker_phase", "unknown"), 80),
             "received_messages": engine_health.get("received_messages", 0),
+            "last_message_received_at_ms": engine_health.get("last_message_received_at_ms"),
             # Preserve the physical shared socket's raw-frame telemetry. These
             # values are copied from ReadOnlyMarketDataWorker.status() by the
             # paper consumer; omitting them here made an active shared stream
