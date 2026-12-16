@@ -14,7 +14,7 @@ class PaperPerformanceReportTests(unittest.TestCase):
         )
         report = "\n".join(build_engine_health_report_lines(app))
         self.assertIn("ارزیابی عملکرد راهبرد آزمایشی (فقط‌خواندنی): هنوز آماده نیست", report)
-        self.assertIn("معاملات بسته برای ارزیابی: 0/100 حداقل", report)
+        self.assertIn("معاملات بسته و ممیزی‌شده: 0/100 حداقل", report)
         self.assertIn("مجوز معامله واقعی: خاموش؛ این ارزیابی هیچ مجوزی صادر نمی‌کند", report)
 
 
