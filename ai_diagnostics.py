@@ -924,7 +924,8 @@ def build_engine_health_report_lines(app):
     engine = getattr(app, "auto_engine", None)
     if engine is not None:
         trades = getattr(engine, "closed_trades", [])
-        audit = getattr(app, "paper_evaluation_audit", None)
+        audit = dict(getattr(engine, "evaluation_audit", {}) or {})
+        audit["open_position"] = getattr(engine, "position", None) is not None
         try:
             evaluation = evaluate_paper_performance(
                 trades if isinstance(trades, (list, tuple)) else [],
@@ -944,8 +945,11 @@ def build_engine_health_report_lines(app):
                 "ارزیابی عملکرد راهبرد آزمایشی (فقط‌خواندنی): "
                 + ("آماده بررسی دستی" if evaluation["ready_for_manual_review"]
                    else "هنوز آماده نیست"),
-                "معاملات بسته برای ارزیابی: {}/{} حداقل".format(
+                "معاملات بسته و ممیزی‌شده: {}/{} حداقل".format(
                     evaluation["closed_trades"], 100
+                ),
+                "معاملات قدیمی بدون شواهد ممیزی: {}".format(
+                    evaluation["legacy_unverified_trades"]
                 ),
                 "مدت مشاهده بازار: {:.1f}/30 روز".format(evaluation["observed_days"]),
                 "سود خالص کل پس از کارمزد (USDT): {:+.8f}".format(evaluation["net_pnl"]),
@@ -959,6 +963,7 @@ def build_engine_health_report_lines(app):
                     "تأیید نشده" if evaluation["duplicate_orders"] is None
                     else str(int(evaluation["duplicate_orders"]))
                 ),
+                "موقعیت آزمایشی باز: " + ("بله" if audit["open_position"] else "خیر"),
                 "معامله با داده نامعتبر: " + (
                     "تأیید نشده" if evaluation["invalid_data_trades"] is None
                     else str(int(evaluation["invalid_data_trades"]))
