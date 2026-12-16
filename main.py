@@ -1,4 +1,4 @@
-# Android release: v1.136; paper trading only.
+# Android release: v1.137; paper trading only.
 import os
 import sys
 import traceback
@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.136"  # Safe candle continuity and timestamped paper restart recovery
+APP_VERSION = "1.138"  # Preserve independent read-only market collection after paper-engine safety halt
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -252,12 +252,10 @@ else:
     NUMERIC_FONT_NAME = "Roboto"
 
 
-# Android/Kivy can render the same screen with different fallback fonts when
-# Latin and Arabic labels use separate font faces. That inconsistency can
-# produce tofu/square glyphs in tickers, digits, Spinner rows and popup controls.
-# Use the verified bundled Arabic-capable Noto face for EVERY widget; these
-# Noto fonts include the ASCII letters, digits and punctuation used in BTC_USDT.
-NUMERIC_FONT_NAME = FONT_NAME
+# Keep Latin-only labels on the bundled Noto Sans Latin face. Forcing every
+# widget onto the Arabic face caused tofu/square glyphs in English diagnostics,
+# tickers and numeric controls on some Android/Kivy builds. Mixed Persian text
+# continues to use FONT_NAME through font_for_text().
 
 
 def font_for_text(text):
@@ -336,7 +334,7 @@ def fa(text):
             # font for each run instead of asking the Arabic font for Latin glyphs.
             value = re.sub(
                 r"[\x20-\x7e]+",
-                lambda match: "[font=Roboto]{}[/font]".format(
+                lambda match: "[font=LatinNoto]{}[/font]".format(
                     match.group(0).replace("&", "&amp;").replace("[", "&bl;").replace("]", "&br;")
                 ),
                 value,
@@ -4500,10 +4498,21 @@ class FuturesAnalyzerApp(App):
                         except Exception:
                             pass
                         self.auto_stop_event.set()
+                        # A paper-engine failure must not tear down the independent
+                        # read-only market collector. Persist monitor-only intent before
+                        # this consumer exits; the shared worker remains the sole socket
+                        # owner and continues collecting real market data.
                         try:
-                            _safe_close_websocket(app)
-                        except Exception:
-                            pass
+                            save_market_monitor_intent(
+                                os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                symbol, mode="paper_monitor",
+                            )
+                        except Exception as intent_error:
+                            self._update_engine_health(
+                                monitor_intent_persist_error="{}: {}".format(
+                                    type(intent_error).__name__, str(intent_error)[:120]
+                                )
+                            )
                         if preserved_reason == "MAX_LOSS":
                             stop_message = "قفل ایمنی قدیمی یا وضعیت نامعتبر فعال است؛ قفل حفظ شد و موتور متوقف ماند."
                         elif preserved_reason == "DAILY_MAX_LOSS":
@@ -4578,7 +4587,20 @@ class FuturesAnalyzerApp(App):
                             except Exception:
                                 pass
                         self.auto_stop_event.set()
-                        shared_market_worker.stop(reason="paper_shared_queue_overflow")
+                        # The engine consumer has lost continuity, not the
+                        # read-only collector. Keep collecting for diagnostics and
+                        # fresh candle warm-up after the paper engine is safely halted.
+                        try:
+                            save_market_monitor_intent(
+                                os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                symbol, mode="paper_monitor",
+                            )
+                        except Exception as intent_error:
+                            self._update_engine_health(
+                                monitor_intent_persist_error="{}: {}".format(
+                                    type(intent_error).__name__, str(intent_error)[:120]
+                                )
+                            )
                         self._update_engine_health(
                             worker_phase="halted_shared_queue_overflow",
                             websocket_connected=False,
@@ -4714,8 +4736,14 @@ class FuturesAnalyzerApp(App):
                 scan_stop.set()
                 scan_thread.join(timeout=2.0)
                 if self.auto_stop_event.is_set():
-                    # Stop the sole socket only after engine safety state has been persisted.
-                    shared_market_worker.stop(reason="paper_engine_stopped")
+                    # A manual stop persists mode=stopped and owns collector shutdown.
+                    # Safety halts persist mode=paper_monitor, so this consumer may
+                    # exit while the independent read-only collector remains alive.
+                    intent = load_market_monitor_intent(
+                        os.path.join(self.user_data_dir, "market-monitor-intent.json")
+                    )
+                    if not intent or intent.get("mode") != "paper_monitor":
+                        shared_market_worker.stop(reason="paper_engine_stopped")
                 self.auto_ws = None
                 self._update_engine_health(
                     websocket_connected=bool(

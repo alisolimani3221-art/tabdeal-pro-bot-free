@@ -131,6 +131,31 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn(').format(contiguous_count)', source)
         self.assertNotIn('retained_count = min(builder.status()["closed_candles"], 23)', source)
 
+    def test_paper_engine_safety_halt_preserves_read_only_market_collector(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
+        worker_end = source.index("\n    def update_live_price_chart", worker_start)
+        worker = source[worker_start:worker_end]
+        failure_start = worker.index("except Exception as scan_exc:")
+        failure_end = worker.index("if preserved_reason == \"MAX_LOSS\":", failure_start)
+        failure = worker[failure_start:failure_end]
+        self.assertIn('mode="paper_monitor"', failure)
+        self.assertNotIn("_safe_close_websocket(app)", failure)
+        cleanup_start = worker.index("finally:", worker.index("shared_event_queue"))
+        cleanup_end = worker.index("self.auto_ws = None", cleanup_start)
+        cleanup = worker[cleanup_start:cleanup_end]
+        self.assertIn('intent.get("mode") != "paper_monitor"', cleanup)
+        self.assertIn('shared_market_worker.stop(reason="paper_engine_stopped")', cleanup)
+
+    def test_shared_queue_overflow_halts_consumer_without_stopping_monitor(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        self.assertIn('worker_phase="halted_shared_queue_overflow"', source)
+        overflow_start = source.index('worker_phase="halted_shared_queue_overflow"')
+        overflow_end = source.index("shared_market_event_queue_full", overflow_start)
+        overflow = source[overflow_start:overflow_end]
+        self.assertNotIn('shared_market_worker.stop(reason="paper_shared_queue_overflow")', overflow)
+        self.assertIn('mode="paper_monitor"', source[max(0, overflow_start-2200):overflow_start+300])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
 
