@@ -1568,3 +1568,32 @@ class PaperTradeExitSourceAuditTests(unittest.TestCase):
             "LIVE_TICK_PROTECTION": 1,
             "POSITION_MARKET_STALE_WATCHDOG": 1,
         })
+
+
+class PaperEvaluationAuditPersistenceTests(unittest.TestCase):
+    def test_new_entry_audit_is_persisted_and_restored_with_schema_v7(self):
+        engine = PaperTradingEngine(capital=8.0)
+        result = engine.process_scan([setup()])
+        self.assertEqual(result["events"][0]["event"], "OPENED")
+        position = result["open_position"]
+        self.assertEqual(position["entry_audit_version"], 1)
+        self.assertIs(position["entry_data_validated"], True)
+        self.assertTrue(position["entry_candle_open_time"])
+        self.assertEqual(engine.evaluation_audit["risk_checks_total"], 1)
+        self.assertEqual(engine.evaluation_audit["risk_checks_passed"], 1)
+
+        snapshot = engine.export_state()
+        self.assertEqual(snapshot["schema_version"], 7)
+        restored = PaperTradingEngine.restore_state(snapshot)
+        self.assertEqual(restored.evaluation_audit, engine.evaluation_audit)
+        self.assertEqual(
+            restored.position["entry_candle_open_time"],
+            position["entry_candle_open_time"],
+        )
+
+    def test_corrupt_evaluation_audit_is_rejected(self):
+        engine = PaperTradingEngine(capital=8.0)
+        snapshot = engine.export_state()
+        snapshot["evaluation_audit"]["risk_checks_passed"] = 1
+        with self.assertRaises(ValueError):
+            PaperTradingEngine.restore_state(snapshot)
