@@ -445,7 +445,7 @@ class PaperTradingEngine:
                 expected.add("evaluation_audit")
         else:
             raise ValueError(
-                "unsupported paper-engine schema_version {}; supported versions: 1-6"
+                "unsupported paper-engine schema_version {}; supported versions: 1-7"
                 .format(version)
             )
         actual = set(state)
