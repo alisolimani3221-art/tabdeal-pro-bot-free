@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.140"  # Recover internal shared-stream failure as paused DATA_GAP; paper-only
+APP_VERSION = "1.141"  # Apply safe internal-stream DATA_GAP recovery in every paper restore mode
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2994,8 +2994,16 @@ class FuturesAnalyzerApp(App):
                 # This keeps the halt in place as DATA_GAP until 23 fresh contiguous
                 # candles and the daily-risk gate both pass; it never clears a
                 # genuine operator emergency stop.
-                if (entries_paused
-                        and engine.reclassify_internal_shared_stream_exit_as_data_gap()):
+                # Apply this narrowly-scoped migration in BOTH saved paper modes.
+                # A normal paper-mode restore must not bypass the paused recovery
+                # gate merely because it was originally launched with entries enabled.
+                internal_stream_recovered = (
+                    engine.reclassify_internal_shared_stream_exit_as_data_gap()
+                )
+                if internal_stream_recovered:
+                    # Keep the engine halted as DATA_GAP and force entries off.
+                    # The 23-fresh-candle and daily-risk gates remain authoritative.
+                    entries_paused = True
                     self._persist_paper_engine_state(engine)
                 if engine.halted and engine.halt_reason != "DATA_GAP":
                     raise RuntimeError(
