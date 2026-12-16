@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.136"  # Safe candle continuity and timestamped paper restart recovery
+APP_VERSION = "1.137"  # Restore separate Latin font rendering; paper trading only
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -252,12 +252,10 @@ else:
     NUMERIC_FONT_NAME = "Roboto"
 
 
-# Android/Kivy can render the same screen with different fallback fonts when
-# Latin and Arabic labels use separate font faces. That inconsistency can
-# produce tofu/square glyphs in tickers, digits, Spinner rows and popup controls.
-# Use the verified bundled Arabic-capable Noto face for EVERY widget; these
-# Noto fonts include the ASCII letters, digits and punctuation used in BTC_USDT.
-NUMERIC_FONT_NAME = FONT_NAME
+# Keep Latin-only labels on the bundled Noto Sans Latin face. Forcing every
+# widget onto the Arabic face caused tofu/square glyphs in English diagnostics,
+# tickers and numeric controls on some Android/Kivy builds. Mixed Persian text
+# continues to use FONT_NAME through font_for_text().
 
 
 def font_for_text(text):
