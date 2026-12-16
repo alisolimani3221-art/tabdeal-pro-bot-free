@@ -31,6 +31,7 @@ on:
       - fix/v1.132-exit-source-audit
       - fix/v1.133-multisymbol-history-probe
       - fix/v1.134-candle-restart-recovery
+      - fix/v1.140-recover-internal-stream-halt-as-data-gap
     paths:
       - '**.py'
       - 'tests/**'
