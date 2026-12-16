@@ -335,7 +335,27 @@ def _read_only_market_data_health(app):
             "websocket_connected": bool(engine_health.get("websocket_connected")),
             "worker_phase": _safe_status(engine_health.get("worker_phase", "unknown"), 80),
             "received_messages": engine_health.get("received_messages", 0),
-            "last_message_received_at_ms": engine_health.get("last_message_received_at_ms"),
+            # Preserve the physical shared socket's raw-frame telemetry. These
+            # values are copied from ReadOnlyMarketDataWorker.status() by the
+            # paper consumer; omitting them here made an active shared stream
+            # falsely report zero callbacks and no connection history.
+            "message_callback_count": engine_health.get("message_callback_count", 0),
+            "last_frame_length": engine_health.get("last_frame_length", 0),
+            "last_frame_preview": _safe_status(engine_health.get("last_frame_preview", ""), 180),
+            "last_frame_parse_result": _safe_status(engine_health.get("last_frame_parse_result", ""), 60),
+            "last_subscription_sent_at_ms": engine_health.get("last_subscription_sent_at_ms"),
+            "last_subscription_symbols_sent": [
+                _safe_status(value, 32)
+                for value in engine_health.get("last_subscription_symbols_sent", [])
+                if isinstance(value, str)
+            ],
+            "connection_attempts": engine_health.get("connection_attempts", 0),
+            "successful_connections": engine_health.get("successful_connections", 0),
+            "last_connected_at_ms": engine_health.get("last_connected_at_ms"),
+            "last_disconnect_at_ms": engine_health.get("last_disconnect_at_ms"),
+            "last_close_code": engine_health.get("last_close_code"),
+            "last_close_reason": _safe_status(engine_health.get("last_close_reason", ""), 160),
+            "last_reconnect_delay_seconds": engine_health.get("last_reconnect_delay_seconds"),
             "websocket_ping_received": engine_health.get("websocket_ping_received", 0),
             "websocket_pong_received": engine_health.get("websocket_pong_received", 0),
             "last_ping_received_at_ms": engine_health.get("last_ping_received_at_ms"),
