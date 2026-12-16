@@ -32,9 +32,9 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         rows = [trade(0.02, 1 + (i % 31), seq=i + 1) for i in range(100)]
         result = evaluate_paper_performance(rows)
         self.assertIsNone(result["risk_compliance_percent"])
-        self.assertEqual(result["duplicate_orders"], 0)
+        self.assertIsNone(result["duplicate_orders"])
         self.assertFalse(result["checks"]["risk_compliance"])
-        self.assertTrue(result["checks"]["no_duplicate_orders"])
+        self.assertFalse(result["checks"]["no_duplicate_orders"])
 
     def test_drawdown_and_profit_factor_are_computed_from_net_pnl(self):
         # Deliberately reverse storage order; drawdown must use closed timestamps.
