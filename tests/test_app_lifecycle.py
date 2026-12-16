@@ -131,6 +131,19 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn(').format(contiguous_count)', source)
         self.assertNotIn('retained_count = min(builder.status()["closed_candles"], 23)', source)
 
+    def test_internal_stream_migration_forces_paused_recovery_from_normal_paper_mode(self):
+        source = MAIN_SOURCE.read_text(encoding="utf-8")
+        start = source.index("    def start_auto_paper_trader(")
+        end = source.index("\n    def _stop_auto_worker", start)
+        method = source[start:end]
+        self.assertIn("internal_stream_recovered = (", method)
+        self.assertIn("engine.reclassify_internal_shared_stream_exit_as_data_gap()", method)
+        self.assertIn("if internal_stream_recovered:", method)
+        self.assertIn("entries_paused = True", method)
+        self.assertNotIn("entries_paused and", method)
+        # Reclassification preserves the halt; no emergency-stop clearing is allowed.
+        self.assertIn("23-fresh-candle and daily-risk gates remain authoritative", method)
+
     def test_paper_engine_safety_halt_preserves_read_only_market_collector(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
