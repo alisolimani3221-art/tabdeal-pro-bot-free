@@ -113,10 +113,12 @@ class UiFontAssignmentTests(unittest.TestCase):
             for call in thread_calls
         ))
 
-    def test_workflow_concurrency_is_scoped_per_branch(self):
+    def test_workflow_concurrency_isolated_per_commit_without_cancelling_active_builds(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
-        self.assertIn("tabdeal-free-apk-build-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}", workflow)
-        self.assertIn("cancel-in-progress: true", workflow)
+        # A queued run for an older commit must not block a newer validation,
+        # and a running build must not be cancelled by a subsequent push.
+        self.assertIn("tabdeal-free-apk-build-${{ github.event_name }}-${{ github.sha }}", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
 
     def test_font_license_is_bundled_in_validation_workspace(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
