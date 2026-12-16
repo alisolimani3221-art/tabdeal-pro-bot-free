@@ -723,7 +723,7 @@ class PaperTraderTests(unittest.TestCase):
 
     def test_internal_stream_migration_never_clears_manual_or_other_halts(self):
         for detail in ("operator requested emergency stop", "periodic scan failure: RuntimeError",
-                       "shared market WebSocket worker exited; position data unavailable "):
+                       "shared market WebSocket worker exited; position data unavailable (timeout)"):
             engine = PaperTradingEngine(capital=8)
             engine.emergency_close(detail)
             self.assertFalse(engine.reclassify_internal_shared_stream_exit_as_data_gap())
