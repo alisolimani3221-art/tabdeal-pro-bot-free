@@ -126,6 +126,7 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "websocket_connected": True,
                 "worker_phase": "collecting_selected_symbol_candles",
                 "received_messages": 212,
+                "last_message_received_at_ms": 1800000000000,
                 "message_callback_count": 212,
                 "last_frame_length": 146,
                 "last_frame_preview": "frame-preview",
