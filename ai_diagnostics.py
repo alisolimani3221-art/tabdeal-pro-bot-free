@@ -4,6 +4,7 @@
 import time
 
 from paper_trader import summarize_closed_trades
+from paper_performance_evaluator import evaluate_paper_performance
 from multi_timeframe import (
     MIN_CLOSED_CANDLES_BY_TIMEFRAME,
     TRADE_TIMEFRAMES_MINUTES,
@@ -918,6 +919,60 @@ def build_engine_health_report_lines(app):
                 summary.get("fees_total", 0.0)
             ),
         ])
+    # Strategy qualification is separate from the AI chat assistant and is
+    # strictly read-only. Missing safety telemetry is an automatic NOT READY.
+    engine = getattr(app, "auto_engine", None)
+    if engine is not None:
+        trades = getattr(engine, "closed_trades", [])
+        audit = getattr(app, "paper_evaluation_audit", None)
+        try:
+            evaluation = evaluate_paper_performance(
+                trades if isinstance(trades, (list, tuple)) else [],
+                initial_capital=getattr(engine, "initial_capital", 8.0),
+                audit=audit,
+            )
+            factor = evaluation.get("profit_factor")
+            factor_text = (
+                "∞" if factor == float("inf")
+                else ("ثبت نشده" if factor is None else "{:.2f}".format(factor))
+            )
+            risk_text = (
+                "تأیید نشده" if evaluation.get("risk_compliance_percent") is None
+                else "{:.1f}%".format(evaluation["risk_compliance_percent"])
+            )
+            lines.extend([
+                "ارزیابی عملکرد راهبرد آزمایشی (فقط‌خواندنی): "
+                + ("آماده بررسی دستی" if evaluation["ready_for_manual_review"]
+                   else "هنوز آماده نیست"),
+                "معاملات بسته برای ارزیابی: {}/{} حداقل".format(
+                    evaluation["closed_trades"], 100
+                ),
+                "مدت مشاهده بازار: {:.1f}/30 روز".format(evaluation["observed_days"]),
+                "سود خالص کل پس از کارمزد (USDT): {:+.8f}".format(evaluation["net_pnl"]),
+                "درصد برد: {:.1f}%".format(evaluation["win_rate_percent"]),
+                "Profit Factor: " + factor_text,
+                "حداکثر افت سرمایه: {:.2f}% (حد مجاز 5%)".format(
+                    evaluation["max_drawdown_percent"]
+                ),
+                "رعایت کنترل ریسک: " + risk_text,
+                "سفارش تکراری ثبت‌شده: " + (
+                    "تأیید نشده" if evaluation["duplicate_orders"] is None
+                    else str(int(evaluation["duplicate_orders"]))
+                ),
+                "معامله با داده نامعتبر: " + (
+                    "تأیید نشده" if evaluation["invalid_data_trades"] is None
+                    else str(int(evaluation["invalid_data_trades"]))
+                ),
+                "مجوز معامله واقعی: خاموش؛ این ارزیابی هیچ مجوزی صادر نمی‌کند",
+            ])
+        except Exception as exc:
+            lines.extend([
+                "ارزیابی عملکرد راهبرد آزمایشی: خطا؛ ارزیابی رد شد",
+                "جزئیات خطای ارزیابی: {}: {}".format(
+                    type(exc).__name__, str(exc)[:160]
+                ),
+                "مجوز معامله واقعی: خاموش",
+            ])
     return lines
 
 
