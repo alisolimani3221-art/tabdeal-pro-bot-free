@@ -806,6 +806,26 @@ class PaperTradingEngine:
         with self._lock:
             return self._process_scan(candidates, now=now)
 
+    def reclassify_internal_shared_stream_exit_as_data_gap(self):
+        """Convert only the exact internal shared-stream failure into recoverable DATA_GAP.
+
+        This does not clear the halt. The engine remains blocked until its existing
+        23-candle contiguous-history gate and daily-risk checks both pass. Manual
+        emergency stops and every other halt origin remain untouched.
+        """
+        with self._lock:
+            if (not self.halted or self.halt_reason != "EMERGENCY_STOP"
+                    or self.position is not None
+                    or self.halt_detail != "shared market WebSocket worker exited; position data unavailable"):
+                return False
+            self.halt_reason = "DATA_GAP"
+            self.halt_detail = (
+                "shared market WebSocket worker exited; waiting for fresh "
+                "contiguous one-minute history"
+            )
+            self.state_saved_at_utc = _utc_timestamp()
+            return True
+
     def rearm_after_operator_stop(self):
         """Re-arm only a manually stopped engine after its simulated position is closed."""
         with self._lock:
