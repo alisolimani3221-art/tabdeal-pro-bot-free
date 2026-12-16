@@ -666,7 +666,7 @@ jobs:
           python -m compileall -q .
 
       - name: Configure persistent Android signing (required)
-        if: ${{ github.ref == 'refs/heads/fix/v1.136-websocket-watchdog-race' || github.head_ref == 'fix/v1.136-websocket-watchdog-race' }}
+        if: ${{ github.ref == 'refs/heads/fix/v1.137-latin-font-rendering' || github.head_ref == 'fix/v1.137-latin-font-rendering' || github.ref == 'refs/heads/fix/v1.136-websocket-watchdog-race' || github.head_ref == 'fix/v1.136-websocket-watchdog-race' }}
         id: signing
         shell: bash
         env:
@@ -692,7 +692,7 @@ jobs:
           echo "Persistent release keystore validated."
 
       - name: Build signed release APK (paper-only)
-        if: ${{ (github.ref == 'refs/heads/fix/v1.136-websocket-watchdog-race' || github.head_ref == 'fix/v1.136-websocket-watchdog-race') && steps.signing.outcome == 'success' }}
+        if: ${{ (github.ref == 'refs/heads/fix/v1.137-latin-font-rendering' || github.head_ref == 'fix/v1.137-latin-font-rendering' || github.ref == 'refs/heads/fix/v1.136-websocket-watchdog-race' || github.head_ref == 'fix/v1.136-websocket-watchdog-race') && steps.signing.outcome == 'success' }}
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
         run: |
