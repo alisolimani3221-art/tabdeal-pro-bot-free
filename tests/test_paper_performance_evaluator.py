@@ -37,9 +37,10 @@ class PaperPerformanceEvaluatorTests(unittest.TestCase):
         self.assertTrue(result["checks"]["no_duplicate_orders"])
 
     def test_drawdown_and_profit_factor_are_computed_from_net_pnl(self):
+        # Deliberately reverse storage order; drawdown must use closed timestamps.
         rows = [
-            trade(1.0, 1, seq=1),
             trade(-0.5, 31, seq=2),
+            trade(1.0, 1, seq=1),
         ]
         result = evaluate_paper_performance(rows, initial_capital=10, audit={
             "risk_checks_total": 2, "risk_checks_passed": 2,
