@@ -45,11 +45,16 @@ class UiFontAssignmentTests(unittest.TestCase):
                 violations.append("{}:{}".format(node.lineno, ast.unparse(text_expr)))
         self.assertEqual(violations, [], "Persian text assigned to Latin-only font")
 
-    def test_runtime_default_font_is_arabic_capable_for_all_widgets(self):
+    def test_runtime_keeps_arabic_default_and_separate_latin_font(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn('name="PersianNoto"', source)
+        # Kivy's default face is registered to the Arabic-capable font so
+        # implicit widget defaults (including Popup titles) render Persian.
         self.assertIn('name="Roboto"', source)
-        self.assertIn("NUMERIC_FONT_NAME = FONT_NAME", source)
+        # Explicit Latin-only content and mixed-script Latin runs use Noto Sans.
+        self.assertIn('name="LatinNoto"', source)
+        self.assertIn('NUMERIC_FONT_NAME = "LatinNoto"', source)
+        self.assertIn('[font=LatinNoto]{}[/font]', source)
         self.assertIn("def font_for_text(text):", source)
 
     def test_persian_bidi_direction_is_explicitly_right_to_left(self):
