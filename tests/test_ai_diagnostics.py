@@ -126,6 +126,19 @@ class AIDiagnosticContextTests(unittest.TestCase):
                 "websocket_connected": True,
                 "worker_phase": "collecting_selected_symbol_candles",
                 "received_messages": 212,
+                "message_callback_count": 212,
+                "last_frame_length": 146,
+                "last_frame_preview": "{\\"trade\\":{...}}",
+                "last_frame_parse_result": "accepted",
+                "last_subscription_sent_at_ms": 1800000000000,
+                "last_subscription_symbols_sent": ["BTC_USDT", "ETH_USDT"],
+                "connection_attempts": 2,
+                "successful_connections": 2,
+                "last_connected_at_ms": 1799999999000,
+                "last_disconnect_at_ms": 1799999998000,
+                "last_close_code": 1006,
+                "last_close_reason": "network reset",
+                "last_reconnect_delay_seconds": 1.5,
                 "valid_market_trades": 204,
                 "retained_closed_candle_count": 27,
                 "per_symbol_health": {
@@ -174,6 +187,19 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertTrue(data["thread_alive"])
         self.assertTrue(data["websocket_connected"])
         self.assertEqual(data["received_messages"], 212)
+        self.assertEqual(data["message_callback_count"], 212)
+        self.assertEqual(data["last_frame_length"], 146)
+        self.assertEqual(data["last_frame_preview"], "{\\"trade\\":{...}}")
+        self.assertEqual(data["last_frame_parse_result"], "accepted")
+        self.assertEqual(data["last_subscription_sent_at_ms"], 1800000000000)
+        self.assertEqual(data["last_subscription_symbols_sent"], ["BTC_USDT", "ETH_USDT"])
+        self.assertEqual(data["connection_attempts"], 2)
+        self.assertEqual(data["successful_connections"], 2)
+        self.assertEqual(data["last_connected_at_ms"], 1799999999000)
+        self.assertEqual(data["last_disconnect_at_ms"], 1799999998000)
+        self.assertEqual(data["last_close_code"], 1006)
+        self.assertEqual(data["last_close_reason"], "network reset")
+        self.assertEqual(data["last_reconnect_delay_seconds"], 1.5)
         self.assertEqual(data["websocket_ping_received"], 0)
         self.assertEqual(data["websocket_pong_received"], 0)
         self.assertEqual(data["valid_market_trades"], 204)
@@ -192,6 +218,10 @@ class AIDiagnosticContextTests(unittest.TestCase):
         report = "\\n".join(build_engine_health_report_lines(app))
         self.assertIn("وضعیت پایش فقط داده: SHARED_STREAM_ACTIVE", report)
         self.assertIn("معاملات معتبر کارگر فقط داده: 204", report)
+        self.assertIn("تعداد ورود به callback پیام خام: 212", report)
+        self.assertIn("طول آخرین فریم خام: 146", report)
+        self.assertIn("نتیجه پردازش آخرین فریم: accepted", report)
+        self.assertIn("نمادهای ارسال‌شده برای اشتراک: BTC_USDT,ETH_USDT", report)
 
     def test_delegated_worker_reports_coordinator_candle_builder_not_idle_local_builder(self):
         import time
