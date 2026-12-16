@@ -556,7 +556,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 4
         run: |
-          python - <<'PY'
+          timeout --signal=TERM --kill-after=10s 180s python - <<'PY'
           import json
           import urllib.request
           from pathlib import Path
