@@ -114,9 +114,9 @@ def evaluate_paper_performance(trades, initial_capital=8.0, audit=None):
     keys = [(item["symbol"], item["entry_candle_open_time"])
             for item, _, _ in audited]
     duplicate_orders_count = _audit_count(audit, "duplicate_orders")
-    duplicate_orders = max(
-        duplicate_orders_count if duplicate_orders_count is not None else 0,
-        len(keys) - len(set(keys)),
+    duplicate_orders = (
+        max(duplicate_orders_count, len(keys) - len(set(keys)))
+        if duplicate_orders_count is not None else None
     )
     risk_checked = _audit_count(audit, "risk_checks_total")
     risk_passed = _audit_count(audit, "risk_checks_passed")
@@ -146,7 +146,7 @@ def evaluate_paper_performance(trades, initial_capital=8.0, audit=None):
         "risk_compliance": (
             risk_compliance == 100.0 and risk_audit_covers_all_closed
         ),
-        "no_duplicate_orders": duplicate_orders == 0,
+        "no_duplicate_orders": duplicate_orders is not None and duplicate_orders == 0,
         "no_invalid_data_trades": invalid_data_trades == 0,
         "no_open_position": no_open_position,
     }
