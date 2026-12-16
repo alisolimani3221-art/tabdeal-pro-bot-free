@@ -708,6 +708,34 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(engine.emergency_close(), {"event": "STOPPED", "trade": None})
         self.assertEqual(engine.emergency_close(), {"event": "STOPPED", "trade": None})
 
+    def test_exact_internal_shared_stream_exit_migrates_to_data_gap(self):
+        engine = PaperTradingEngine(capital=8)
+        engine.emergency_close("shared market WebSocket worker exited; position data unavailable")
+        restored = PaperTradingEngine.restore_state(engine.export_state())
+        self.assertTrue(restored.reclassify_internal_shared_stream_exit_as_data_gap())
+        self.assertTrue(restored.halted)
+        self.assertEqual(restored.halt_reason, "DATA_GAP")
+        self.assertIsNone(restored.position)
+        self.assertIn("fresh contiguous", restored.halt_detail)
+        # Reclassification is not re-arming; history and risk gates still apply.
+        with self.assertRaises(RuntimeError):
+            restored.rearm_after_operator_stop()
+
+    def test_internal_stream_migration_never_clears_manual_or_other_halts(self):
+        for detail in ("operator requested emergency stop", "periodic scan failure: RuntimeError",
+                       "shared market WebSocket worker exited; position data unavailable "):
+            engine = PaperTradingEngine(capital=8)
+            engine.emergency_close(detail)
+            self.assertFalse(engine.reclassify_internal_shared_stream_exit_as_data_gap())
+            self.assertEqual(engine.halt_reason, "EMERGENCY_STOP")
+        engine = PaperTradingEngine(capital=8)
+        engine.halted = True
+        engine.halt_reason = "EMERGENCY_STOP"
+        engine.halt_detail = "shared market WebSocket worker exited; position data unavailable"
+        engine.position = {"symbol": "BTC_USDT"}
+        self.assertFalse(engine.reclassify_internal_shared_stream_exit_as_data_gap())
+        self.assertEqual(engine.halt_reason, "EMERGENCY_STOP")
+
     def test_emergency_stop_detail_survives_restart_and_clears_on_rearm(self):
         engine = PaperTradingEngine(capital=8)
         engine.emergency_close("periodic scan failure: RuntimeError")
