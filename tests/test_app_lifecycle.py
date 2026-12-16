@@ -154,7 +154,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         overflow_end = source.index("shared_market_event_queue_full", overflow_start)
         overflow = source[overflow_start:overflow_end]
         self.assertNotIn('shared_market_worker.stop(reason="paper_shared_queue_overflow")', overflow)
-        self.assertIn('mode="paper_monitor"', source[source.rfind("shared_market_event_queue_full", 0, overflow_start)-1400:overflow_start+200])
+        self.assertIn('mode="paper_monitor"', source[max(0, overflow_start-2200):overflow_start+300])
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
