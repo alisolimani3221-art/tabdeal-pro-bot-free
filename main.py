@@ -1,4 +1,4 @@
-# Android release: v1.145; paper trading only.
+# Android release: v1.146; manual read-only history diagnostics; paper trading only.
 import os
 import sys
 import traceback
@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.145"  # Out-of-order trades now invalidate candle warm-up safely
+APP_VERSION = "1.146"  # Manual bounded read-only futures-history probe in diagnostics
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -1972,6 +1972,7 @@ class FuturesAnalyzerApp(App):
             "زمان آخرین وضعیت موتور: " + str(getattr(self, "auto_worker_status_time", "نامشخص")),
             "آخرین بررسی اتصال: " + str(getattr(self, "last_diagnostic_time", "نامشخص")),
             "وضعیت کلید امن API: " + credential_status,
+            "آزمایش مسیر بازیابی کندل: " + str(getattr(self, "history_probe_status", "هنوز اجرا نشده؛ فقط با درخواست دستی اجرا می‌شود"))[:240],
         ]
         lines.extend(paper_risk_lines)
         lines.extend(build_engine_health_report_lines(self))
@@ -2025,9 +2026,16 @@ class FuturesAnalyzerApp(App):
                     line_label.bind(texture_size=lambda widget, size: setattr(widget, "height", size[1] + dp(8)))
                     report.add_widget(line_label)
 
+        report_text_state = {"value": "\\n".join(lines)}
         render_report()
         report_scroll.add_widget(report)
         body.add_widget(report_scroll)
+
+        history_probe_button = Button(
+            markup=True, text=fa("آزمایش مسیر بازیابی کندل (فقط خواندنی)"),
+            font_name=FONT_NAME, size_hint_y=None, height=dp(44),
+        )
+        body.add_widget(history_probe_button)
 
         actions = BoxLayout(orientation="horizontal", spacing=dp(8),
                             size_hint_y=None, height=dp(46))
@@ -2040,9 +2048,65 @@ class FuturesAnalyzerApp(App):
         body.add_widget(actions)
         popup = Popup(title=fa_plain("مرکز عیب‌یابی"), title_font=FONT_NAME,
                       content=body, size_hint=(0.96, 0.82))
+        def refresh_history_probe_line(value):
+            prefix = "آزمایش مسیر بازیابی کندل: "
+            replacement = prefix + str(value)[:240]
+            for index, line in enumerate(lines):
+                if line.startswith(prefix):
+                    lines[index] = replacement
+                    break
+            else:
+                lines.append(replacement)
+            report_text_state["value"] = "\\n".join(lines)
+            render_report()
+
+        def finish_history_probe(value):
+            self.history_probe_status = value
+            refresh_history_probe_line(value)
+            history_probe_button.disabled = False
+            history_probe_button.text = fa("آزمایش دوباره مسیر بازیابی کندل")
+
+        def start_history_probe(_button):
+            running = getattr(self, "history_probe_thread", None)
+            if running is not None and running.is_alive():
+                refresh_history_probe_line("آزمایش قبلی هنوز در حال اجراست.")
+                return
+            history_probe_button.disabled = True
+            history_probe_button.text = fa("در حال آزمایش مسیرهای عمومی...")
+            refresh_history_probe_line("در حال بررسی دستی؛ فقط درخواست GET عمومی، بدون کلید و بدون سفارش.")
+
+            def worker():
+                try:
+                    from tabdeal_candle_endpoint_probe import probe
+                    result = probe(timeout=3)
+                    rows = result.get("results", []) if isinstance(result, dict) else []
+                    valid_candles = sum(1 for item in rows if item.get("valid") and item.get("kind") == "candle")
+                    valid_trades = sum(1 for item in rows if item.get("valid") and item.get("kind") == "trades")
+                    counts = {}
+                    for item in rows:
+                        code = str(item.get("http_status") or item.get("detail") or "unknown")
+                        counts[code] = counts.get(code, 0) + 1
+                    if valid_candles:
+                        outcome = "کندل تاریخی معتبر پیدا شد: {} مورد؛ نیازمند ممیزی جداگانه پیش از استفاده.".format(valid_candles)
+                    elif valid_trades:
+                        outcome = "ردیف معامله عمومی معتبر پیدا شد: {} مورد؛ هنوز منبع کندل آماده نیست.".format(valid_trades)
+                    else:
+                        outcome = "هیچ مسیر تاریخچه معتبری تأیید نشد."
+                    outcome += " تعداد بررسی: {}؛ کدهای پاسخ: {}؛ سفارش واقعی: غیرفعال.".format(
+                        len(rows), ", ".join("{}×{}".format(key, value) for key, value in sorted(counts.items()))[:100]
+                    )
+                except Exception as exc:
+                    outcome = "آزمایش ناموفق: {}: {}".format(type(exc).__name__, str(exc)[:120])
+                Clock.schedule_once(lambda _dt, value=outcome: finish_history_probe(value), 0)
+
+            self.history_probe_thread = threading.Thread(
+                target=worker, name="tabdeal-history-probe", daemon=True
+            )
+            self.history_probe_thread.start()
+
         def copy_report(_button):
             try:
-                Clipboard.copy(report_text)
+                Clipboard.copy(report_text_state["value"])
                 render_report("گزارش کپی شد؛ آن را در گفتگو جای‌گذاری کنید.")
             except Exception as exc:
                 render_report("کپی گزارش انجام نشد: " + str(exc)[:100])
@@ -2050,6 +2114,7 @@ class FuturesAnalyzerApp(App):
             popup.dismiss()
             self.show_status(self.check_button)
         copy_button.bind(on_press=copy_report)
+        history_probe_button.bind(on_press=start_history_probe)
         check_button.bind(on_press=rerun)
         close_button.bind(on_press=popup.dismiss)
         popup.open()
