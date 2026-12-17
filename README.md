@@ -2,8 +2,9 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current development status (1.114)
-- Active validation branch: `fix/v1.114-lifecycle-state-machine-20261211`. App/build/diagnostics version is 1.114 (Android versionCode 1114).
+## Current development status (1.145)
+- Active validation branch: `fix/v1.140-recover-internal-stream-halt-as-data-gap`. App/build/diagnostics version is 1.145 (Android versionCode 1145).
+- v1.145 invalidates the active candle-analysis window when a late/out-of-order trade is rejected, while retaining verified closed history for diagnostics and requiring a fresh contiguous warm-up.
 - The current policy is manual: data-only monitoring and the paper engine start only after their respective explicit button actions. Relaunch restores the saved symbol and intent but never starts either worker automatically.
 - v1.114 targets stale-worker reuse after stop/crash, distinguishes independent read-only monitoring from shared paper-stream monitoring, and imports a valid legacy JSON candle cache into the durable SQLite archive before starting the independent monitor.
 - Archived candle count is historical storage only; it is never substituted for the contiguous analysis window required for indicators or the 23-candle entry gate. A confirmed data gap requires fresh contiguous warm-up because no validated public historical kline endpoint is available.
