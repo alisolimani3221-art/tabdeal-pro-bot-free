@@ -4890,6 +4890,10 @@ class FuturesAnalyzerApp(App):
                 )
             finally:
                 shared_market_worker.remove_event_listener(forward_shared_event)
+                # The paper consumer no longer owns candle ingestion once its
+                # listener is detached. Restore the worker's independent
+                # read-only builder/persistence path so monitoring continues.
+                shared_market_worker.set_external_candle_consumer(False)
                 scan_stop.set()
                 scan_thread.join(timeout=2.0)
                 if self.auto_stop_event.is_set():

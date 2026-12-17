@@ -205,5 +205,18 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("restored_label, durable, session_started", callback)
 
 
+    def test_detaching_paper_consumer_restores_read_only_candle_ingestion(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("            finally:\n                shared_market_worker.remove_event_listener(forward_shared_event)")
+        end = source.index("                scan_stop.set()", start)
+        cleanup = source[start:end]
+
+        # A safety halt may leave the shared read-only worker alive after the
+        # paper consumer exits. It must regain ownership of candle building and
+        # durable persistence rather than silently collecting no candles.
+        self.assertIn("remove_event_listener(forward_shared_event)", cleanup)
+        self.assertIn("set_external_candle_consumer(False)", cleanup)
+
+
 if __name__ == "__main__":
     unittest.main()
