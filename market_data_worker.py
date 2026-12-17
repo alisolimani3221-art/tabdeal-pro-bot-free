@@ -906,7 +906,7 @@ class ReadOnlyMarketDataWorker:
                 break
             self._publish(worker_phase="reconnecting",
                           last_error=socket_state["error"] or "socket_closed")
-            delay = reconnect_backoff_seconds(attempt)
+            delay = reconnect_backoff_after_session(attempt)
             self._publish(
                 last_reconnect_delay_seconds=delay,
                 last_socket_error=socket_state["error"] or self.status().get("last_socket_error", ""),
