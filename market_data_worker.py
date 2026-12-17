@@ -23,7 +23,7 @@ from trade_stream_probe import (
 )
 from trade_stream_watchdog import (
     TradeStreamWatchdog, reconnect_attempt_after_session,
-    reconnect_backoff_seconds,
+    reconnect_backoff_after_session,
 )
 
 
