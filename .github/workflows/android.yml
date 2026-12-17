@@ -397,7 +397,7 @@ jobs:
           from pathlib import Path
           from tabdeal_candle_endpoint_probe import probe
 
-          report = probe(timeout=12)
+          report = probe(timeout=3)
           Path("tabdeal-candle-endpoint-probe.json").write_text(
               json.dumps(report, sort_keys=True, indent=2), encoding="utf-8"
           )
