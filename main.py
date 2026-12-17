@@ -2026,7 +2026,7 @@ class FuturesAnalyzerApp(App):
                     line_label.bind(texture_size=lambda widget, size: setattr(widget, "height", size[1] + dp(8)))
                     report.add_widget(line_label)
 
-        report_text_state = {"value": "\\n".join(lines)}
+        report_text_state = {"value": "\n".join(lines)}
         render_report()
         report_scroll.add_widget(report)
         body.add_widget(report_scroll)
@@ -2057,7 +2057,7 @@ class FuturesAnalyzerApp(App):
                     break
             else:
                 lines.append(replacement)
-            report_text_state["value"] = "\\n".join(lines)
+            report_text_state["value"] = "\n".join(lines)
             render_report()
 
         def finish_history_probe(value):
