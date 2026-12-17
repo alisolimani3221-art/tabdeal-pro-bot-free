@@ -1,4 +1,4 @@
-# Android release: v1.146; manual read-only history diagnostics; paper trading only.
+# Android release: v1.147; manual read-only history diagnostics; paper trading only.
 import os
 import sys
 import traceback
@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.146"  # Manual bounded read-only futures-history probe in diagnostics
+APP_VERSION = "1.147"  # Manual bounded read-only futures-history probe in diagnostics
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
