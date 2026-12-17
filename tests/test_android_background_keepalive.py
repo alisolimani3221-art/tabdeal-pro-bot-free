@@ -156,15 +156,30 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("data_worker.is_alive()", start)
         self.assertIn("self._stop_background_market_service()", start)
 
-    def test_startup_checks_connection_but_keeps_both_workers_manual(self):
+    def test_startup_restores_saved_mode_and_keeps_live_trading_disabled(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         start = source[source.index("    def _on_start_unprotected(self):"):]
-        self.assertIn("self._safe_start_mode = False", start)
+        helper_start = source.index("    def _resume_paper_monitor_if_requested")
+        helper_end = source.index("    def _schedule_startup_connection_check", helper_start)
+        resume = source[helper_start:helper_end]
+
+        # Startup must restore the saved mode instead of silently requiring
+        # the user to tap both monitoring and the paper engine after each launch.
+        self.assertIn("self._resume_paper_monitor_if_requested()", start)
+        self.assertIn('mode = intent.get("mode") if intent else "paper"', resume)
+        self.assertIn('if intent and intent.get("mode") == "stopped"', resume)
+        self.assertIn('if mode == "read_only":', resume)
+        self.assertIn('if mode == "paper_monitor":', resume)
+        self.assertIn('if mode == "paper":', resume)
+        self.assertIn("self.start_read_only_market_data()", resume)
+        self.assertIn("self.start_auto_paper_trader(entries_paused=False)", resume)
         self.assertIn("self._schedule_startup_connection_check(1.5)", start)
-        self.assertNotIn("self._schedule_paper_monitor_resume", start)
-        self.assertNotIn("self.start_auto_paper_trader()", start)
-        self.assertNotIn("self.start_read_only_market_data()", start)
-        self.assertNotIn("auto_check(delay=1.2, force=True)", start)
+
+        # The restore path may start paper simulation only; it must not submit
+        # exchange orders or alter account/leverage state.
+        for forbidden in ("create_order(", "place_order(", "cancel_order(", "set_leverage("):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, resume)
 
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
