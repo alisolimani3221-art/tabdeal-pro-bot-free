@@ -22,7 +22,8 @@ class FuturesHistoryProbeTests(unittest.TestCase):
 
     def test_rejects_gapped_or_duplicate_candle_history(self):
         rows = self.contiguous_klines()
-        rows[10][0] += 60000
+        for index in range(10, len(rows)):
+            rows[index][0] += 60000
         valid, reason, _ = probe._valid_klines(rows)
         self.assertFalse(valid)
         self.assertIn("gap", reason)
