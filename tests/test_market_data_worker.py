@@ -789,7 +789,7 @@ class SafeWebSocketCloseTests(unittest.TestCase):
                 stop_event=stop_event,
                 websocket_app_factory=ProxyFallbackWebSocketApp,
             )
-            with patch("market_data_worker.reconnect_backoff_seconds", return_value=0):
+            with patch("market_data_worker.reconnect_backoff_after_session", return_value=0):
                 thread = threading.Thread(target=worker.run, daemon=True)
                 with patch.dict("sys.modules", {
                     "websocket": SimpleNamespace(WebSocketApp=ProxyFallbackWebSocketApp)
