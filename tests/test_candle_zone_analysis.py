@@ -11,7 +11,7 @@ def candles_for(side):
         opened = (low + high) / 2.0
         close = opened + 0.1
         if index == len(lows) - 1:
-            opened, close = 96.0, 96.5
+            opened, close = 95.6, 96.0
         rows.append([index * 60_000, opened, high, low, close, 10.0])
 
     if side == "BEARISH":
@@ -19,7 +19,7 @@ def candles_for(side):
                  200.0 - row[2], 200.0 - row[4], row[5]] for row in rows]
         # The final candle must reject the supply zone with an upper wick.
         rows[-1][1], rows[-1][2], rows[-1][3], rows[-1][4] = (
-            104.0, 105.0, 103.0, 103.5
+            104.4, 105.0, 103.0, 104.0
         )
     return rows
 
