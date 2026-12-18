@@ -4463,12 +4463,17 @@ class FuturesAnalyzerApp(App):
                         # The market data and 23-candle gate may still be warming;
                         # publish this completed evaluation for accurate diagnostics.
                         last_scan = now
+                        builder_status = builder.status()
+                        builder_is_ready = bool(builder_status.get("ready", False))
                         self._update_engine_health(
-                            worker_phase="analysis_ready_no_candidates",
+                            worker_phase=(
+                                "analysis_ready_no_candidates" if builder_is_ready
+                                else "collecting_one_minute_history"
+                            ),
                             last_scan_at=last_scan,
-                            builder_ready=True,
-                            candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
-                            retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                            builder_ready=builder_is_ready,
+                            candle_count=int(builder_status.get("contiguous_closed_candles", 0)),
+                            retained_closed_candle_count=int(builder_status.get("closed_candles", 0)),
                             candidate_count=0,
                             candidate_symbols=[],
                             per_symbol_health=market_status,
