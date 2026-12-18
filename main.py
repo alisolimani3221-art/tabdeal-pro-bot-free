@@ -4454,10 +4454,14 @@ class FuturesAnalyzerApp(App):
                         )
                     candidates = coordinator.candidate_snapshots(now=now)
                     if not candidates:
-                        # The market data and 23-candle gate are ready, but no
-                        # symbol currently qualifies as an entry candidate.
-                        # Publish this completed evaluation so diagnostics do
-                        # not misleadingly remain at "waiting_for_scan".
+                        # With no open position, an empty scan is a safe way to
+                        # roll the UTC daily-risk baseline during candle warm-up.
+                        # Never refresh from a stale mark while a position is open.
+                        if engine.position is None and not engine.halted:
+                            engine.process_scan([])
+                            self._persist_paper_engine_state(engine)
+                        # The market data and 23-candle gate may still be warming;
+                        # publish this completed evaluation for accurate diagnostics.
                         last_scan = now
                         self._update_engine_health(
                             worker_phase="analysis_ready_no_candidates",
