@@ -15,6 +15,10 @@ def setup(symbol="AAA_USDT", price=100.0, signal="BULLISH"):
         return {"symbol": symbol, "price": price, "sma10": 99, "sma20": 98,
                 "rsi14": 56, "atr14": 0.8, "signal": signal,
                 "closed_candles": 23, "candle_open_time": 60_000,
+                "zone_confirmed": True, "zone_type": "DEMAND",
+                "zone_low": 98.0, "zone_high": 99.0,
+                "zone_distance_atr": 0.5, "zone_pivot_open_time": 58_000,
+                "zone_rejection": True,
                 "timeframe_analysis": {"ready": True, "agreement": True,
                     "direction": "BULLISH", "entry_trigger": True, "15m_confirmation_ready": True,
                     "entry_trigger_direction": "BULLISH", "required_minutes": [1, 5, 15],
@@ -24,6 +28,10 @@ def setup(symbol="AAA_USDT", price=100.0, signal="BULLISH"):
     return {"symbol": symbol, "price": price, "sma10": 101, "sma20": 102,
             "rsi14": 44, "atr14": 0.8, "signal": signal,
             "closed_candles": 23, "candle_open_time": 60_000,
+            "zone_confirmed": True, "zone_type": "SUPPLY",
+            "zone_low": 101.0, "zone_high": 102.0,
+            "zone_distance_atr": 0.5, "zone_pivot_open_time": 58_000,
+            "zone_rejection": True,
             "timeframe_analysis": {"ready": True, "agreement": True,
                 "direction": "BEARISH", "entry_trigger": True, "15m_confirmation_ready": True,
                 "entry_trigger_direction": "BEARISH", "required_minutes": [1, 5, 15],
@@ -340,6 +348,33 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNone(rank_signal(bullish_countertrend))
         self.assertIsNone(rank_signal(bearish_countertrend))
         self.assertIn("SMA10", diagnose_signal(bullish_countertrend))
+
+    def test_paper_entry_requires_directional_zone_retest(self):
+        valid = setup()
+        self.assertIsNotNone(rank_signal(valid))
+        for changes in (
+            {"zone_confirmed": False},
+            {"zone_rejection": False},
+            {"zone_type": "SUPPLY"},
+            {"zone_low": 100.0, "zone_high": 99.0},
+            {"zone_distance_atr": 1.01},
+            {"zone_pivot_open_time": None},
+        ):
+            candidate = dict(valid)
+            candidate.update(changes)
+            with self.subTest(changes=changes):
+                self.assertIsNone(rank_signal(candidate))
+
+        bearish = setup(signal="BEARISH")
+        self.assertIsNotNone(rank_signal(bearish))
+        self.assertIsNone(rank_signal(dict(bearish, zone_type="DEMAND")))
+
+    def test_zone_rejection_is_explained_in_entry_diagnostics(self):
+        candidate = dict(setup(), zone_confirmed=False)
+        self.assertIn("ناحیه تقاضا", diagnose_signal(candidate))
+        self.assertIn("ناحیه عرضه", diagnose_signal(
+            dict(setup(signal="BEARISH"), zone_confirmed=False)
+        ))
 
     def test_entry_is_skipped_when_fee_adjusted_target_is_only_cents(self):
         candidate = setup()
