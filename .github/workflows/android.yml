@@ -9,9 +9,6 @@ name: Tabdeal Futures CI and signed APK build (v1.148)
 # v1.66: keep the market stream alive after a recoverable DATA_GAP so fresh 23-candle warm-up can complete.
 
 on:
-  push:
-    branches:
-      - fix/v1.140-recover-internal-stream-halt-as-data-gap
   workflow_dispatch:
     inputs:
       build_apk:
