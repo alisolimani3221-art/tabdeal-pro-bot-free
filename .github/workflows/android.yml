@@ -2,7 +2,7 @@
 # v1.103: combine Android platform trust roots with the bundled CA set for verified WebSocket TLS.
 # v1.99: preserve manual monitor control and recover the correct saved worker mode; paper-only.
 # v1.76: one-minute-only paper entry on the v1.75 single-stream baseline.
-name: Tabdeal Futures CI and signed APK build (v1.148)
+name: Tabdeal Futures CI and signed APK build (v1.149)
 # v1.57: validate Android same-process foreground keepalive and preserve the existing paper-only market worker. Live orders remain disabled.
 # v1.60: regression coverage includes deterministic read-only WebSocket handshake timeout handling.
 # v1.65: persist verified candles immediately on normal minute rollover.
@@ -71,6 +71,7 @@ on:
       - fix/v1.137-latin-font-rendering
       - fix/v1.139-preserve-shared-monitor-on-safety-halt
       - fix/v1.140-recover-internal-stream-halt-as-data-gap
+      - fix/v1.149-fee-aware-profit-target-20261218
       - fix/v1.124-preserve-candle-history-after-timestamp-gap
       - fix/v1.122-preserve-warmup-after-short-resume
       - feature/v1.121-shared-market-websocket

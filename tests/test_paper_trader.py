@@ -330,7 +330,26 @@ class PaperTraderTests(unittest.TestCase):
         position = result["open_position"]
         self.assertAlmostEqual(position["atr"], 2.0)
         self.assertAlmostEqual(position["entry"] - position["stop"], 6.0)
-        self.assertAlmostEqual(position["target"] - position["entry"], 12.0)
+        self.assertAlmostEqual(position["target"] - position["entry"], 16.0)
+
+    def test_one_minute_signal_requires_sma_trend_alignment(self):
+        bullish_countertrend = dict(setup(), sma10=99.0, sma20=100.0)
+        bearish_countertrend = setup(signal="BEARISH")
+        bearish_countertrend["sma10"] = 102.0
+        bearish_countertrend["sma20"] = 101.0
+        self.assertIsNone(rank_signal(bullish_countertrend))
+        self.assertIsNone(rank_signal(bearish_countertrend))
+        self.assertIn("SMA10", diagnose_signal(bullish_countertrend))
+
+    def test_entry_is_skipped_when_fee_adjusted_target_is_only_cents(self):
+        candidate = setup()
+        candidate.pop("timeframe_analysis", None)
+        candidate["atr14"] = 0.2
+        engine = PaperTradingEngine()
+        result = engine.process_scan([candidate])
+        self.assertEqual(result["events"], [])
+        self.assertIsNone(result["open_position"])
+        self.assertEqual(engine.cash, engine.initial_capital)
 
     def test_early_five_minute_bias_does_not_block_one_minute_entry(self):
         candidate = setup()

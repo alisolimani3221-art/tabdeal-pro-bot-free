@@ -11,7 +11,9 @@ PAPER_SCAN_INTERVAL_SECONDS = 5.0
 # Wider one-minute ATR brackets reduce noise-driven exits while preserving
 # the configured cash-risk budget through position sizing.
 PAPER_STOP_ATR_MULTIPLIER = 3.0
-PAPER_TARGET_ATR_MULTIPLIER = 6.0
+PAPER_TARGET_ATR_MULTIPLIER = 8.0
+PAPER_MIN_NET_TARGET_USDT = 0.10
+PAPER_MIN_NET_REWARD_R_MULTIPLE = 2.0
 
 
 def paper_scan_due(now, last_scan):
@@ -237,6 +239,12 @@ def rank_signal(technical):
         return None
     if not math.isfinite(rsi) or not 0 <= rsi <= 100:
         return None
+    # Require the one-minute moving averages to agree with the entry direction.
+    # This filters counter-trend RSI pops without making 5m/15m a gate.
+    if signal == "BULLISH" and sma10 <= sma20:
+        return None
+    if signal == "BEARISH" and sma10 >= sma20:
+        return None
     volatility_pct = atr / price * 100.0
     if not math.isfinite(volatility_pct) or volatility_pct > 2.0:
         return None
@@ -280,13 +288,17 @@ def diagnose_signal(technical):
         price = _positive(technical.get("signal_price", technical["price"]),
                           "closed one-minute signal price")
         sma10 = _positive(technical["sma10"], "sma10")
-        _positive(technical["sma20"], "sma20")
+        sma20 = _positive(technical["sma20"], "sma20")
         rsi = float(technical["rsi14"])
         atr = _positive(technical["atr14"], "one-minute atr14")
     except (KeyError, TypeError, ValueError, OverflowError):
         return "یکی از شاخص‌های قیمت، میانگین، RSI یا ATR یک‌دقیقه‌ای نامعتبر است"
     if not math.isfinite(rsi) or not 0 <= rsi <= 100:
         return "مقدار RSI نامعتبر است"
+    if signal == "BULLISH" and sma10 <= sma20:
+        return "ورود خرید رد شد: SMA10 یک‌دقیقه‌ای باید بالاتر از SMA20 باشد"
+    if signal == "BEARISH" and sma10 >= sma20:
+        return "ورود فروش رد شد: SMA10 یک‌دقیقه‌ای باید پایین‌تر از SMA20 باشد"
     volatility = atr / price * 100.0
     if not math.isfinite(volatility) or volatility > 2.0:
         return "نوسان یک‌دقیقه‌ای بیش از حد مجاز ۲٪ است"
@@ -1268,6 +1280,27 @@ class PaperTradingEngine:
                 return {"events": events, "candidates": valid,
                         "equity": self.equity, "cash": self.cash,
                         "open_position": None, "closed_trades": len(self.closed_trades)}
+            target_distance = PAPER_TARGET_ATR_MULTIPLIER * choice["risk_range"]
+            target = (entry + target_distance if choice["side"] == "BULLISH"
+                      else entry - target_distance)
+            target_fill = target * (
+                1 - self.slippage_rate if choice["side"] == "BULLISH"
+                else 1 + self.slippage_rate
+            )
+            target_gross_per_unit = (
+                target_fill - entry if choice["side"] == "BULLISH"
+                else entry - target_fill
+            )
+            target_fees_per_unit = (entry + target_fill) * self.fee_rate
+            net_reward_per_unit = target_gross_per_unit - target_fees_per_unit
+            # A setup must offer a genuinely positive, fee-adjusted payoff
+            # with at least 2:1 net reward/risk before it can consume risk.
+            if (not math.isfinite(net_reward_per_unit)
+                    or net_reward_per_unit < PAPER_MIN_NET_REWARD_R_MULTIPLE * risk_per_unit):
+                return {"events": events, "candidates": valid,
+                        "equity": self.equity, "cash": self.cash,
+                        "open_position": None, "closed_trades": len(self.closed_trades),
+                        "halted": self.halted, "halt_reason": self.halt_reason}
             quantity = risk_cash / risk_per_unit
             leverage = 1
             if choice["volatility_pct"] <= 1.0:
@@ -1279,10 +1312,10 @@ class PaperTradingEngine:
             if notional / leverage > max_margin:
                 quantity = max_margin * leverage / entry
                 notional = quantity * entry
-            if quantity > 0 and notional > 0 and notional / leverage <= self.cash:
+            estimated_net_target = net_reward_per_unit * quantity
+            if (quantity > 0 and notional > 0 and notional / leverage <= self.cash
+                    and estimated_net_target >= PAPER_MIN_NET_TARGET_USDT):
                 stop = entry - stop_distance if choice["side"] == "BULLISH" else entry + stop_distance
-                target_distance = PAPER_TARGET_ATR_MULTIPLIER * choice["risk_range"]
-                target = entry + target_distance if choice["side"] == "BULLISH" else entry - target_distance
                 fee = notional * self.fee_rate
                 if fee < self.cash and notional / leverage <= self.cash - fee:
                     risk_budget = quantity * risk_per_unit
