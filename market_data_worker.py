@@ -836,18 +836,27 @@ class ReadOnlyMarketDataWorker:
                             pass
 
                 while socket_thread.is_alive():
-                    silence_seconds = self._begin_stale_socket_close(socket_state)
-                    if silence_seconds is not None:
-                        socket_state["error"] = "websocket_trade_silence_timeout"
+                    # Trade silence is not proof of a dead WebSocket transport.
+                    # A quiet selected market (or a temporary broadcast lull) can
+                    # exceed the market-data watchdog while ping/pong is still
+                    # healthy. websocket-client already enforces transport liveness
+                    # with ping_interval/ping_timeout; only its transport callbacks
+                    # should cause reconnects. Keep the socket open, expose the
+                    # stale-trade age, and let candle/trading freshness gates remain
+                    # fail-closed until fresh, contiguous candles arrive.
+                    silence_seconds = self.trade_watchdog.seconds_since_valid_trade()
+                    if (
+                        silence_seconds is not None
+                        and silence_seconds >= self.trade_watchdog.silence_timeout
+                        and not socket_state.get("trade_silence_reported")
+                    ):
+                        socket_state["trade_silence_reported"] = True
                         self._publish(
-                            worker_phase="reconnecting",
-                            websocket_connected=False,
-                            last_error=socket_state["error"],
-                            last_socket_error=socket_state["error"],
+                            worker_phase="connected_waiting_for_trade",
+                            websocket_connected=True,
                             last_trade_silence_seconds=silence_seconds,
+                            market_data_silence_warning=True,
                         )
-                        _safe_close_websocket(app)
-                        break
                     if self.stop_event.is_set():
                         try:
                             _safe_close_websocket(app)
