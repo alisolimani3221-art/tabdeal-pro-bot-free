@@ -1307,6 +1307,11 @@ class PaperTraderTests(unittest.TestCase):
         # activate trailing protection until the round-trip cost is covered.
         engine.fee_rate = 0.05
         position = dict(engine.position)
+        # Model the corresponding high entry fee in the already-open position.
+        engine.position["fees_entry"] = (
+            engine.position["entry"] * engine.position["quantity"] * engine.fee_rate
+        )
+        position = dict(engine.position)
         event = engine.process_tick("AAA_USDT", position["target"] + 0.1)
         self.assertIsNone(event)
         self.assertFalse(engine.position["trailing_active"])
