@@ -259,16 +259,22 @@ def rank_signal(technical):
         zone_pivot_open_time = technical["zone_pivot_open_time"]
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
-    if (zone_low > zone_high or not math.isfinite(zone_distance_atr)
+    if (zone_low >= zone_high or not math.isfinite(zone_distance_atr)
             or not 0 <= zone_distance_atr <= 1.0
             or isinstance(zone_pivot_open_time, bool)
             or not isinstance(zone_pivot_open_time, int)
-            or zone_pivot_open_time <= 0):
+            or not 0 < zone_pivot_open_time < candle_open_time):
         return None
-    if signal == "BULLISH" and not signal_price > zone_high:
+    zone_boundary = zone_high if signal == "BULLISH" else zone_low
+    if ((signal == "BULLISH" and not signal_price > zone_high)
+            or (signal == "BEARISH" and not signal_price < zone_low)):
         return None
-    if signal == "BEARISH" and not signal_price < zone_low:
+    measured_zone_distance = abs(signal_price - zone_boundary) / atr
+    if (not math.isfinite(measured_zone_distance)
+            or measured_zone_distance > 1.0
+            or abs(measured_zone_distance - zone_distance_atr) > 0.15):
         return None
+    zone_distance_atr = measured_zone_distance
     volatility_pct = atr / price * 100.0
     if not math.isfinite(volatility_pct) or volatility_pct > 2.0:
         return None
@@ -340,16 +346,22 @@ def diagnose_signal(technical):
         zone_pivot_open_time = technical["zone_pivot_open_time"]
     except (KeyError, TypeError, ValueError, OverflowError):
         return "اطلاعات ناحیه کندلی ناقص است؛ ورود مسدود شد"
-    if (zone_low > zone_high or not math.isfinite(zone_distance_atr)
+    if (zone_low >= zone_high or not math.isfinite(zone_distance_atr)
             or not 0 <= zone_distance_atr <= 1.0
             or isinstance(zone_pivot_open_time, bool)
             or not isinstance(zone_pivot_open_time, int)
-            or zone_pivot_open_time <= 0):
+            or not 0 < zone_pivot_open_time < candle_open_time):
         return "اعتبار ناحیه کندلی تأیید نشد؛ ورود مسدود شد"
+    zone_boundary = zone_high if signal == "BULLISH" else zone_low
     if signal == "BULLISH" and not price > zone_high:
         return "ورود خرید رد شد: بسته‌شدن کندل بالای ناحیه تقاضا نیست"
     if signal == "BEARISH" and not price < zone_low:
         return "ورود فروش رد شد: بسته‌شدن کندل زیر ناحیه عرضه نیست"
+    measured_zone_distance = abs(price - zone_boundary) / atr
+    if (not math.isfinite(measured_zone_distance)
+            or measured_zone_distance > 1.0
+            or abs(measured_zone_distance - zone_distance_atr) > 0.15):
+        return "فاصله بسته‌شدن کندل از ناحیه معتبر نیست؛ ورود مسدود شد"
     volatility = atr / price * 100.0
     if not math.isfinite(volatility) or volatility > 2.0:
         return "نوسان یک‌دقیقه‌ای بیش از حد مجاز ۲٪ است"
