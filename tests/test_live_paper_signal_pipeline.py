@@ -59,6 +59,10 @@ class LivePaperSignalPipelineTests(unittest.TestCase):
                 "sma10": 99.0, "sma20": 98.0,
                 "rsi14": 56.0, "atr14": 0.8,
                 "closed_candles": len(candles) - 1,
+                "zone_confirmed": True, "zone_type": "DEMAND",
+                "zone_low": 99.4, "zone_high": 99.6,
+                "zone_distance_atr": 0.5, "zone_pivot_open_time": 60_000,
+                "zone_rejection": True,
             }
 
         technical = analyze_multi_timeframe(
