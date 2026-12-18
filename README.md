@@ -2,8 +2,9 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current development status (1.114)
-- Active validation branch: `fix/v1.114-lifecycle-state-machine-20261211`. App/build/diagnostics version is 1.114 (Android versionCode 1114).
+## Current development status (1.145)
+- Active validation branch: `fix/v1.140-recover-internal-stream-halt-as-data-gap`. App/build/diagnostics version is 1.145 (Android versionCode 1145).
+- v1.145 invalidates the active candle-analysis window when a late/out-of-order trade is rejected, while retaining verified closed history for diagnostics and requiring a fresh contiguous warm-up.
 - The current policy is manual: data-only monitoring and the paper engine start only after their respective explicit button actions. Relaunch restores the saved symbol and intent but never starts either worker automatically.
 - v1.114 targets stale-worker reuse after stop/crash, distinguishes independent read-only monitoring from shared paper-stream monitoring, and imports a valid legacy JSON candle cache into the durable SQLite archive before starting the independent monitor.
 - Archived candle count is historical storage only; it is never substituted for the contiguous analysis window required for indicators or the 23-candle entry gate. A confirmed data gap requires fresh contiguous warm-up because no validated public historical kline endpoint is available.
@@ -61,3 +62,17 @@ Worker-thread error messages are marshalled to Kivy's main thread with `Clock.sc
 ## Version 1.136 – WebSocket late-frame watchdog race
 
 Serialize WebSocket trade, ping, and pong callbacks with stale-socket shutdown. Frames arriving after a socket is marked closing are ignored, preventing stale callbacks from refreshing connection-health timestamps after disconnect. Adds deterministic regression coverage for both watchdog/message race orderings and on-close late-frame rejection. Market data remains read-only; paper-only trading safeguards and candle-gap fail-closed behavior are unchanged. Android APK signing and device validation are performed by the v1.136 release workflow.
+
+
+## Version 1.142 – Raw WebSocket callback diagnostics
+
+Reclassify only the exact internal shared-market-stream worker-exit condition as a paused `DATA_GAP` during startup recovery, and only when there is no open paper position. The engine remains halted until the existing fresh contiguous one-minute candle warmup and risk checks pass. Genuine manual emergency stops and other halt reasons remain unchanged. The shared read-only market collector is preserved during paper-engine safety halts. Full regression and read-only exchange API probes passed; Android APK packaging is run separately for this branch.
+
+- v1.142 diagnostics: tolerate older/shared-stream health snapshots that do not expose raw callback telemetry yet.
+
+
+## Version 1.143 – Paper performance evaluation
+
+- Adds a read-only evaluation of closed paper trades: net PnL after fees, win rate, profit factor, maximum drawdown, and observation period.
+- Manual-review readiness requires at least 100 closed trades, 30 days of observations, positive net PnL, profit factor >= 1.30, maximum drawdown <= 5%, complete risk-compliance evidence, and zero duplicate-order / invalid-data-trade audit counts.
+- Missing safety audit counters fail closed as unverified. Evaluation never grants live-trading permission; live orders remain disabled.

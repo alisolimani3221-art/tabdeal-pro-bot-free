@@ -70,6 +70,53 @@ class TradeCandleBuilder:
         self.rejection_reasons[reason] = self.rejection_reasons.get(reason, 0) + 1
         return {"accepted": False, "reason": reason}
 
+    def _invalidate_after_out_of_order(self):
+        """Exclude a candle window after a late trade was rejected.
+
+        During an already-pending reconnect check, older replay frames are
+        expected and must not restart that check. Otherwise, a late event can
+        make the current or most recently finalized OHLCV incomplete. Retain
+        verified history for diagnostics, but require a new contiguous tail.
+        """
+        if self._resume_bucket is not None:
+            return False
+
+        self.gaps += 1
+        self.last_gap_missing_minutes = 0
+        self.last_reset_reason = "out_of_order_trade_invalidated_warmup"
+
+        if self.current is not None:
+            interrupted_bucket = self.current["open_time"]
+            self._resume_bucket = interrupted_bucket
+            self._resume_last_timestamp_ms = self.last_timestamp_ms
+            self._fresh_contiguous_start_open_time = interrupted_bucket + self.interval_ms
+            self._fresh_contiguous_required = bool(self.closed)
+            self._reconnect_warmup_pending = bool(self.closed)
+            self._restored_partial_bucket = bool(self.closed)
+            self._preserve_history_after_partial = bool(self.closed)
+            self.discard_next_close = not bool(self.closed)
+            self.current = None
+        elif self.closed:
+            last_closed_bucket = self.closed[-1][0]
+            self._resume_bucket = last_closed_bucket
+            self._resume_last_timestamp_ms = last_closed_bucket + self.interval_ms - 1
+            self._fresh_contiguous_start_open_time = last_closed_bucket + 2 * self.interval_ms
+            self._fresh_contiguous_required = True
+            self._reconnect_warmup_pending = True
+            self._restored_partial_bucket = True
+            self._preserve_history_after_partial = True
+            self.discard_next_close = False
+        else:
+            self._resume_bucket = None
+            self._resume_last_timestamp_ms = None
+            self._fresh_contiguous_start_open_time = None
+            self._fresh_contiguous_required = False
+            self._reconnect_warmup_pending = False
+            self._restored_partial_bucket = False
+            self._preserve_history_after_partial = False
+            self.discard_next_close = True
+        return True
+
     def add_trade(self, trade):
         """Add one normalized trade; return a compact acceptance diagnostic."""
         if not isinstance(trade, dict) or trade.get("ok") is False:
@@ -92,7 +139,17 @@ class TradeCandleBuilder:
             return self._reject("invalid_fields")
 
         if self.last_timestamp_ms is not None and timestamp < self.last_timestamp_ms:
-            return self._reject("out_of_order")
+            invalidated = self._invalidate_after_out_of_order()
+            result = self._reject("out_of_order")
+            if invalidated:
+                result.update({
+                    "gap_detected": True,
+                    "risk_gap_detected": False,
+                    "missing_minutes": 0,
+                    "closed_candles": len(self.closed),
+                    "ready": self.is_ready,
+                })
+            return result
         if sequence is not None and self.last_sequence is not None:
             if sequence == self.last_sequence:
                 return self._reject("duplicate_sequence")

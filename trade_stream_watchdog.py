@@ -64,3 +64,15 @@ class TradeStreamWatchdog:
         """Unconnected sockets are handled by the bounded handshake timeout."""
         elapsed = self.seconds_since_valid_trade()
         return elapsed is not None and elapsed >= self.silence_timeout
+
+
+def reconnect_backoff_after_session(attempt):
+    """Return the next delay; zero means a healthy session reset the counter.
+
+    A healthy connection resets consecutive failures to zero. The first retry
+    after that reset must still use the initial bounded delay rather than
+    passing zero to reconnect_backoff_seconds (which correctly rejects it).
+    """
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
+        raise ValueError("attempt must be a non-negative integer")
+    return reconnect_backoff_seconds(max(1, attempt))

@@ -13,6 +13,34 @@ from candle_archive import count_closed_candles
 
 
 class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
+    def test_raw_websocket_callback_is_recorded_before_consumer_fanout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            observed = []
+            worker.add_event_listener(
+                lambda event, ws, message: observed.append(
+                    (event, worker.status()["message_callback_count"],
+                     worker.status()["received_messages"])
+                )
+            )
+            frame = json.dumps({"trade": {
+                "symbol": "BTC_USDT", "price": "68000",
+                "quantity": "0.01", "timestamp": int(time.time() * 1000),
+            }})
+            result = worker._process_socket_message(
+                {"closing": False}, object(), frame
+            )
+            status = worker.status()
+            self.assertTrue(result["accepted"])
+            self.assertEqual(status["message_callback_count"], 1)
+            self.assertEqual(status["received_messages"], 1)
+            self.assertEqual(status["last_frame_length"], len(frame))
+            self.assertEqual(status["last_frame_preview"], frame[:180])
+            self.assertEqual(status["last_frame_parse_result"], "accepted")
+            self.assertEqual(observed, [("message", 1, 1)])
+
     def test_watchdog_close_and_late_socket_frame_are_serialized(self):
         with tempfile.TemporaryDirectory() as directory:
             now = [1000.0]
@@ -761,7 +789,7 @@ class SafeWebSocketCloseTests(unittest.TestCase):
                 stop_event=stop_event,
                 websocket_app_factory=ProxyFallbackWebSocketApp,
             )
-            with patch("market_data_worker.reconnect_backoff_seconds", return_value=0):
+            with patch("market_data_worker.reconnect_backoff_after_session", return_value=0):
                 thread = threading.Thread(target=worker.run, daemon=True)
                 with patch.dict("sys.modules", {
                     "websocket": SimpleNamespace(WebSocketApp=ProxyFallbackWebSocketApp)

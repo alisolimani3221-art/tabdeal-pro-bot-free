@@ -107,7 +107,12 @@ def _request(url, timeout):
         return None, None, "{}: {}".format(type(exc).__name__, str(exc)[:160])
 
 
-def probe(timeout=12):
+def probe(timeout=3):
+    if isinstance(timeout, bool):
+        raise ValueError("timeout must be between 0 and 5 seconds")
+    timeout = float(timeout)
+    if not math.isfinite(timeout) or timeout <= 0 or timeout > 5:
+        raise ValueError("timeout must be between 0 and 5 seconds")
     reports = []
     now_ms = int(time.time() * 1000)
     # Try both documented read-only routing prefixes and the direct futures

@@ -4,12 +4,13 @@
 import time
 
 from paper_trader import summarize_closed_trades
+from paper_performance_evaluator import evaluate_paper_performance
 from multi_timeframe import (
     MIN_CLOSED_CANDLES_BY_TIMEFRAME,
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.136"
+APP_VERSION = "1.149"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -34,7 +35,9 @@ HEALTH_KEYS = (
     "tls_certificate_verification", "tls_hostname_verification",
     "tls_ca_bundle_sha256", "tls_ca_cert_count", "tls_ca_crl_count",
     "tls_openssl_version", "tls_verify_code", "tls_verify_message",
-    "received_messages", "last_message_received_at_ms",
+    "received_messages", "message_callback_count", "last_message_received_at_ms",
+    "last_frame_length", "last_frame_preview", "last_frame_parse_result",
+    "last_subscription_sent_at_ms", "last_subscription_symbols_sent",
     "websocket_ping_received", "websocket_pong_received",
     "last_ping_received_at_ms", "last_pong_received_at_ms",
     "valid_market_trades", "last_valid_trade_at_ms", "last_socket_error",
@@ -333,6 +336,27 @@ def _read_only_market_data_health(app):
             "worker_phase": _safe_status(engine_health.get("worker_phase", "unknown"), 80),
             "received_messages": engine_health.get("received_messages", 0),
             "last_message_received_at_ms": engine_health.get("last_message_received_at_ms"),
+            # Preserve the physical shared socket's raw-frame telemetry. These
+            # values are copied from ReadOnlyMarketDataWorker.status() by the
+            # paper consumer; omitting them here made an active shared stream
+            # falsely report zero callbacks and no connection history.
+            "message_callback_count": engine_health.get("message_callback_count", 0),
+            "last_frame_length": engine_health.get("last_frame_length", 0),
+            "last_frame_preview": _safe_status(engine_health.get("last_frame_preview", ""), 180),
+            "last_frame_parse_result": _safe_status(engine_health.get("last_frame_parse_result", ""), 60),
+            "last_subscription_sent_at_ms": engine_health.get("last_subscription_sent_at_ms"),
+            "last_subscription_symbols_sent": [
+                _safe_status(value, 32)
+                for value in engine_health.get("last_subscription_symbols_sent", [])
+                if isinstance(value, str)
+            ],
+            "connection_attempts": engine_health.get("connection_attempts", 0),
+            "successful_connections": engine_health.get("successful_connections", 0),
+            "last_connected_at_ms": engine_health.get("last_connected_at_ms"),
+            "last_disconnect_at_ms": engine_health.get("last_disconnect_at_ms"),
+            "last_close_code": engine_health.get("last_close_code"),
+            "last_close_reason": _safe_status(engine_health.get("last_close_reason", ""), 160),
+            "last_reconnect_delay_seconds": engine_health.get("last_reconnect_delay_seconds"),
             "websocket_ping_received": engine_health.get("websocket_ping_received", 0),
             "websocket_pong_received": engine_health.get("websocket_pong_received", 0),
             "last_ping_received_at_ms": engine_health.get("last_ping_received_at_ms"),
@@ -406,7 +430,13 @@ def _read_only_market_data_health(app):
             "tls_certificate_verification": "required",
             "tls_hostname_verification": True,
             "received_messages": 0,
+            "message_callback_count": 0,
             "last_message_received_at_ms": None,
+            "last_frame_length": 0,
+            "last_frame_preview": "",
+            "last_frame_parse_result": "",
+            "last_subscription_sent_at_ms": None,
+            "last_subscription_symbols_sent": [],
             "websocket_ping_received": 0,
             "websocket_pong_received": 0,
             "last_ping_received_at_ms": None,
@@ -472,7 +502,16 @@ def _read_only_market_data_health(app):
         "tls_verify_code": snapshot.get("tls_verify_code"),
         "tls_verify_message": _safe_status(snapshot.get("tls_verify_message", ""), 180),
         "received_messages": snapshot.get("received_messages", 0),
+        "message_callback_count": snapshot.get("message_callback_count", 0),
         "last_message_received_at_ms": snapshot.get("last_message_received_at_ms"),
+        "last_frame_length": snapshot.get("last_frame_length", 0),
+        "last_frame_preview": _safe_status(snapshot.get("last_frame_preview", ""), 180),
+        "last_frame_parse_result": _safe_status(snapshot.get("last_frame_parse_result", ""), 60),
+        "last_subscription_sent_at_ms": snapshot.get("last_subscription_sent_at_ms"),
+        "last_subscription_symbols_sent": [
+            _safe_status(value, 32) for value in snapshot.get("last_subscription_symbols_sent", [])
+            if isinstance(value, str)
+        ],
         "websocket_ping_received": snapshot.get("websocket_ping_received", 0),
         "websocket_pong_received": snapshot.get("websocket_pong_received", 0),
         "last_ping_received_at_ms": snapshot.get("last_ping_received_at_ms"),
@@ -780,6 +819,12 @@ def build_engine_health_report_lines(app):
         "رشته کارگر فقط داده زنده: " + str(data["thread_alive"]),
         "اتصال WebSocket فقط داده: " + str(data["websocket_connected"]),
         "پیام‌های دریافتی کارگر فقط داده: " + str(data["received_messages"]),
+        "تعداد ورود به callback پیام خام: " + str(data.get("message_callback_count", 0)),
+        "طول آخرین فریم خام: " + str(data.get("last_frame_length", 0)),
+        "نمونه آخرین فریم خام: " + (data.get("last_frame_preview", "") or "هنوز پیامی دریافت نشده"),
+        "نتیجه پردازش آخرین فریم: " + (data.get("last_frame_parse_result", "") or "ثبت نشده"),
+        "زمان ارسال اشتراک نمادها: " + str(data.get("last_subscription_sent_at_ms") if data.get("last_subscription_sent_at_ms") is not None else "ثبت نشده"),
+        "نمادهای ارسال‌شده برای اشتراک: " + (",".join(data.get("last_subscription_symbols_sent", [])) or "ثبت نشده"),
         "Ping دریافتی از سرور: " + str(data["websocket_ping_received"]),
         "Pong دریافتی از سرور: " + str(data["websocket_pong_received"]),
         "زمان آخرین پیام دریافتی (میلی‌ثانیه): " + str(data["last_message_received_at_ms"] if data["last_message_received_at_ms"] is not None else "ثبت نشده"),
@@ -895,6 +940,71 @@ def build_engine_health_report_lines(app):
                 summary.get("fees_total", 0.0)
             ),
         ])
+    # Strategy qualification is separate from the AI chat assistant and is
+    # strictly read-only. Missing safety telemetry is an automatic NOT READY.
+    engine = getattr(app, "auto_engine", None)
+    if engine is not None:
+        trades = getattr(engine, "closed_trades", [])
+        audit = dict(getattr(engine, "evaluation_audit", {}) or {})
+        audit["open_position"] = getattr(engine, "position", None) is not None
+        try:
+            evaluation = evaluate_paper_performance(
+                trades if isinstance(trades, (list, tuple)) else [],
+                initial_capital=getattr(engine, "initial_capital", 8.0),
+                audit=audit,
+            )
+            factor = evaluation.get("profit_factor")
+            factor_text = (
+                "∞" if factor == float("inf")
+                else ("ثبت نشده" if factor is None else "{:.2f}".format(factor))
+            )
+            risk_text = (
+                "تأیید نشده" if evaluation.get("risk_compliance_percent") is None
+                else "{:.1f}%".format(evaluation["risk_compliance_percent"])
+            )
+            lines.extend([
+                "ارزیابی عملکرد راهبرد آزمایشی (فقط‌خواندنی): "
+                + ("آماده بررسی دستی" if evaluation["ready_for_manual_review"]
+                   else "هنوز آماده نیست"),
+                "معاملات بسته و ممیزی‌شده: {}/{} حداقل".format(
+                    evaluation["closed_trades"], 100
+                ),
+                "معاملات قدیمی بدون شواهد ممیزی: {}".format(
+                    evaluation["legacy_unverified_trades"]
+                ),
+                "مدت مشاهده بازار: {:.1f}/30 روز".format(evaluation["observed_days"]),
+                "سود خالص کل پس از کارمزد (USDT): {:+.8f}".format(evaluation["net_pnl"]),
+                "درصد برد: {:.1f}%".format(evaluation["win_rate_percent"]),
+                "Profit Factor: " + factor_text,
+                "حداکثر افت سرمایه: {:.2f}% (حد مجاز 5%)".format(
+                    evaluation["max_drawdown_percent"]
+                ),
+                "رعایت کنترل ریسک: " + risk_text,
+                "بررسی‌های ریسک موفق/کل: {}/{}".format(
+                    evaluation.get("risk_checks_passed")
+                    if evaluation.get("risk_checks_passed") is not None else "نامشخص",
+                    evaluation.get("risk_checks_total")
+                    if evaluation.get("risk_checks_total") is not None else "نامشخص",
+                ),
+                "سفارش تکراری ثبت‌شده: " + (
+                    "تأیید نشده" if evaluation["duplicate_orders"] is None
+                    else str(int(evaluation["duplicate_orders"]))
+                ),
+                "موقعیت آزمایشی باز: " + ("بله" if audit["open_position"] else "خیر"),
+                "معامله با داده نامعتبر: " + (
+                    "تأیید نشده" if evaluation["invalid_data_trades"] is None
+                    else str(int(evaluation["invalid_data_trades"]))
+                ),
+                "مجوز معامله واقعی: خاموش؛ این ارزیابی هیچ مجوزی صادر نمی‌کند",
+            ])
+        except Exception as exc:
+            lines.extend([
+                "ارزیابی عملکرد راهبرد آزمایشی: خطا؛ ارزیابی رد شد",
+                "جزئیات خطای ارزیابی: {}: {}".format(
+                    type(exc).__name__, str(exc)[:160]
+                ),
+                "مجوز معامله واقعی: خاموش",
+            ])
     return lines
 
 

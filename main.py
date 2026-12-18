@@ -1,4 +1,4 @@
-# Android release: v1.136; paper trading only.
+# Android release: v1.147; manual read-only history diagnostics; paper trading only.
 import os
 import sys
 import traceback
@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.136"  # Safe candle continuity and timestamped paper restart recovery
+APP_VERSION = "1.149"  # Fee-aware paper profit target and trend-aligned entry
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -252,12 +252,10 @@ else:
     NUMERIC_FONT_NAME = "Roboto"
 
 
-# Android/Kivy can render the same screen with different fallback fonts when
-# Latin and Arabic labels use separate font faces. That inconsistency can
-# produce tofu/square glyphs in tickers, digits, Spinner rows and popup controls.
-# Use the verified bundled Arabic-capable Noto face for EVERY widget; these
-# Noto fonts include the ASCII letters, digits and punctuation used in BTC_USDT.
-NUMERIC_FONT_NAME = FONT_NAME
+# Keep Latin-only labels on the bundled Noto Sans Latin face. Forcing every
+# widget onto the Arabic face caused tofu/square glyphs in English diagnostics,
+# tickers and numeric controls on some Android/Kivy builds. Mixed Persian text
+# continues to use FONT_NAME through font_for_text().
 
 
 def font_for_text(text):
@@ -336,7 +334,7 @@ def fa(text):
             # font for each run instead of asking the Arabic font for Latin glyphs.
             value = re.sub(
                 r"[\x20-\x7e]+",
-                lambda match: "[font=Roboto]{}[/font]".format(
+                lambda match: "[font=LatinNoto]{}[/font]".format(
                     match.group(0).replace("&", "&amp;").replace("[", "&bl;").replace("]", "&br;")
                 ),
                 value,
@@ -1974,6 +1972,7 @@ class FuturesAnalyzerApp(App):
             "زمان آخرین وضعیت موتور: " + str(getattr(self, "auto_worker_status_time", "نامشخص")),
             "آخرین بررسی اتصال: " + str(getattr(self, "last_diagnostic_time", "نامشخص")),
             "وضعیت کلید امن API: " + credential_status,
+            "آزمایش مسیر بازیابی کندل: " + str(getattr(self, "history_probe_status", "هنوز اجرا نشده؛ فقط با درخواست دستی اجرا می‌شود"))[:240],
         ]
         lines.extend(paper_risk_lines)
         lines.extend(build_engine_health_report_lines(self))
@@ -2027,9 +2026,16 @@ class FuturesAnalyzerApp(App):
                     line_label.bind(texture_size=lambda widget, size: setattr(widget, "height", size[1] + dp(8)))
                     report.add_widget(line_label)
 
+        report_text_state = {"value": "\n".join(lines)}
         render_report()
         report_scroll.add_widget(report)
         body.add_widget(report_scroll)
+
+        history_probe_button = Button(
+            markup=True, text=fa("آزمایش مسیر بازیابی کندل (فقط خواندنی)"),
+            font_name=FONT_NAME, size_hint_y=None, height=dp(44),
+        )
+        body.add_widget(history_probe_button)
 
         actions = BoxLayout(orientation="horizontal", spacing=dp(8),
                             size_hint_y=None, height=dp(46))
@@ -2042,9 +2048,65 @@ class FuturesAnalyzerApp(App):
         body.add_widget(actions)
         popup = Popup(title=fa_plain("مرکز عیب‌یابی"), title_font=FONT_NAME,
                       content=body, size_hint=(0.96, 0.82))
+        def refresh_history_probe_line(value):
+            prefix = "آزمایش مسیر بازیابی کندل: "
+            replacement = prefix + str(value)[:240]
+            for index, line in enumerate(lines):
+                if line.startswith(prefix):
+                    lines[index] = replacement
+                    break
+            else:
+                lines.append(replacement)
+            report_text_state["value"] = "\n".join(lines)
+            render_report()
+
+        def finish_history_probe(value):
+            self.history_probe_status = value
+            refresh_history_probe_line(value)
+            history_probe_button.disabled = False
+            history_probe_button.text = fa("آزمایش دوباره مسیر بازیابی کندل")
+
+        def start_history_probe(_button):
+            running = getattr(self, "history_probe_thread", None)
+            if running is not None and running.is_alive():
+                refresh_history_probe_line("آزمایش قبلی هنوز در حال اجراست.")
+                return
+            history_probe_button.disabled = True
+            history_probe_button.text = fa("در حال آزمایش مسیرهای عمومی...")
+            refresh_history_probe_line("در حال بررسی دستی؛ فقط درخواست GET عمومی، بدون کلید و بدون سفارش.")
+
+            def worker():
+                try:
+                    from tabdeal_candle_endpoint_probe import probe
+                    result = probe(timeout=3)
+                    rows = result.get("results", []) if isinstance(result, dict) else []
+                    valid_candles = sum(1 for item in rows if item.get("valid") and item.get("kind") == "candle")
+                    valid_trades = sum(1 for item in rows if item.get("valid") and item.get("kind") == "trades")
+                    counts = {}
+                    for item in rows:
+                        code = str(item.get("http_status") or item.get("detail") or "unknown")
+                        counts[code] = counts.get(code, 0) + 1
+                    if valid_candles:
+                        outcome = "کندل تاریخی معتبر پیدا شد: {} مورد؛ نیازمند ممیزی جداگانه پیش از استفاده.".format(valid_candles)
+                    elif valid_trades:
+                        outcome = "ردیف معامله عمومی معتبر پیدا شد: {} مورد؛ هنوز منبع کندل آماده نیست.".format(valid_trades)
+                    else:
+                        outcome = "هیچ مسیر تاریخچه معتبری تأیید نشد."
+                    outcome += " تعداد بررسی: {}؛ کدهای پاسخ: {}؛ سفارش واقعی: غیرفعال.".format(
+                        len(rows), ", ".join("{}×{}".format(key, value) for key, value in sorted(counts.items()))[:100]
+                    )
+                except Exception as exc:
+                    outcome = "آزمایش ناموفق: {}: {}".format(type(exc).__name__, str(exc)[:120])
+                Clock.schedule_once(lambda _dt, value=outcome: finish_history_probe(value), 0)
+
+            self.history_probe_thread = threading.Thread(
+                target=worker, name="tabdeal-history-probe", daemon=True
+            )
+            self.history_probe_thread.start()
+
         def copy_report(_button):
             try:
-                Clipboard.copy(report_text)
+                Clipboard.copy(report_text_state["value"])
                 render_report("گزارش کپی شد؛ آن را در گفتگو جای‌گذاری کنید.")
             except Exception as exc:
                 render_report("کپی گزارش انجام نشد: " + str(exc)[:100])
@@ -2052,6 +2114,7 @@ class FuturesAnalyzerApp(App):
             popup.dismiss()
             self.show_status(self.check_button)
         copy_button.bind(on_press=copy_report)
+        history_probe_button.bind(on_press=start_history_probe)
         check_button.bind(on_press=rerun)
         close_button.bind(on_press=popup.dismiss)
         popup.open()
@@ -2990,6 +3053,23 @@ class FuturesAnalyzerApp(App):
             if os.path.isfile(state_path):
                 with open(state_path, "r", encoding="utf-8") as state_file:
                     engine = PaperTradingEngine.restore_state(json.load(state_file))
+                # v1.139 could persist an internal shared-stream failure as
+                # EMERGENCY_STOP. Reclassify only its exact diagnostic signature,
+                # only in paused monitor recovery, and only with no open position.
+                # This keeps the halt in place as DATA_GAP until 23 fresh contiguous
+                # candles and the daily-risk gate both pass; it never clears a
+                # genuine operator emergency stop.
+                # Apply this narrowly-scoped migration in BOTH saved paper modes.
+                # A normal paper-mode restore must not bypass the paused recovery
+                # gate merely because it was originally launched with entries enabled.
+                internal_stream_recovered = (
+                    engine.reclassify_internal_shared_stream_exit_as_data_gap()
+                )
+                if internal_stream_recovered:
+                    # Keep the engine halted as DATA_GAP and force entries off.
+                    # The 23-fresh-candle and daily-risk gates remain authoritative.
+                    entries_paused = True
+                    self._persist_paper_engine_state(engine)
                 if engine.halted and engine.halt_reason != "DATA_GAP":
                     raise RuntimeError(
                         "موتور قبلاً متوقف شده است؛ علت: {}؛ جزئیات: {}. "
@@ -4312,10 +4392,21 @@ class FuturesAnalyzerApp(App):
                                     "و شبیه‌ساز متوقف شد.".format(market)
                                 ), 0
                             )
+                            # The shared worker owns the only market socket. A paper-engine
+                            # safety halt must stop this consumer, not the independent
+                            # read-only collector; keep it alive for diagnostics and fresh
+                            # candle warm-up. Manual stop uses mode="stopped" elsewhere.
                             try:
-                                _safe_close_websocket(app)
-                            except Exception:
-                                pass
+                                save_market_monitor_intent(
+                                    os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                    symbol, mode="paper_monitor",
+                                )
+                            except Exception as intent_error:
+                                self._update_engine_health(
+                                    monitor_intent_persist_error="{}: {}".format(
+                                        type(intent_error).__name__, str(intent_error)[:120]
+                                    )
+                                )
                             return
 
                     # Recover DATA_GAP only after the selected market has
@@ -4363,17 +4454,26 @@ class FuturesAnalyzerApp(App):
                         )
                     candidates = coordinator.candidate_snapshots(now=now)
                     if not candidates:
-                        # The market data and 23-candle gate are ready, but no
-                        # symbol currently qualifies as an entry candidate.
-                        # Publish this completed evaluation so diagnostics do
-                        # not misleadingly remain at "waiting_for_scan".
+                        # With no open position, an empty scan is a safe way to
+                        # roll the UTC daily-risk baseline during candle warm-up.
+                        # Never refresh from a stale mark while a position is open.
+                        if engine.position is None and not engine.halted:
+                            engine.process_scan([])
+                            self._persist_paper_engine_state(engine)
+                        # The market data and 23-candle gate may still be warming;
+                        # publish this completed evaluation for accurate diagnostics.
                         last_scan = now
+                        builder_status = builder.status()
+                        builder_is_ready = bool(builder_status.get("ready", False))
                         self._update_engine_health(
-                            worker_phase="analysis_ready_no_candidates",
+                            worker_phase=(
+                                "analysis_ready_no_candidates" if builder_is_ready
+                                else "collecting_one_minute_history"
+                            ),
                             last_scan_at=last_scan,
-                            builder_ready=True,
-                            candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
-                            retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
+                            builder_ready=builder_is_ready,
+                            candle_count=int(builder_status.get("contiguous_closed_candles", 0)),
+                            retained_closed_candle_count=int(builder_status.get("closed_candles", 0)),
                             candidate_count=0,
                             candidate_symbols=[],
                             per_symbol_health=market_status,
@@ -4438,14 +4538,25 @@ class FuturesAnalyzerApp(App):
                             if paper_halt_requires_worker_stop(
                                 halted=True, halt_reason=scan_halt_reason
                             ):
-                                event_text += " توقف ایمنی فعال شد؛ موتور و جریان متوقف هستند: {}.".format(
+                                event_text += " توقف ایمنی فعال شد؛ موتور متوقف است و پایش مستقل داده ادامه دارد: {}.".format(
                                     scan_halt_reason or "نامشخص"
                                 )
                                 self.auto_stop_event.set()
+                                # Keep the read-only market collector alive after
+                                # a terminal paper-engine halt. The main consumer
+                                # loop exits, while its cleanup sees paper_monitor
+                                # intent and deliberately does not stop the socket.
                                 try:
-                                    _safe_close_websocket(app)
-                                except Exception:
-                                    pass
+                                    save_market_monitor_intent(
+                                        os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                        symbol, mode="paper_monitor",
+                                    )
+                                except Exception as intent_error:
+                                    self._update_engine_health(
+                                        monitor_intent_persist_error="{}: {}".format(
+                                            type(intent_error).__name__, str(intent_error)[:120]
+                                        )
+                                    )
                             else:
                                 # DATA_GAP is recoverable only after a fresh 23-candle
                                 # window. Keep the stream alive; never treat this halt
@@ -4500,10 +4611,21 @@ class FuturesAnalyzerApp(App):
                         except Exception:
                             pass
                         self.auto_stop_event.set()
+                        # A paper-engine failure must not tear down the independent
+                        # read-only market collector. Persist monitor-only intent before
+                        # this consumer exits; the shared worker remains the sole socket
+                        # owner and continues collecting real market data.
                         try:
-                            _safe_close_websocket(app)
-                        except Exception:
-                            pass
+                            save_market_monitor_intent(
+                                os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                symbol, mode="paper_monitor",
+                            )
+                        except Exception as intent_error:
+                            self._update_engine_health(
+                                monitor_intent_persist_error="{}: {}".format(
+                                    type(intent_error).__name__, str(intent_error)[:120]
+                                )
+                            )
                         if preserved_reason == "MAX_LOSS":
                             stop_message = "قفل ایمنی قدیمی یا وضعیت نامعتبر فعال است؛ قفل حفظ شد و موتور متوقف ماند."
                         elif preserved_reason == "DAILY_MAX_LOSS":
@@ -4547,6 +4669,7 @@ class FuturesAnalyzerApp(App):
             )
             scan_thread.start()
             handled_open_sockets = set()
+            last_shared_worker_health_sync = 0.0
             try:
                 # The worker may have connected before this listener was attached.
                 # Replay its current open state once; later reconnects arrive as events.
@@ -4578,7 +4701,20 @@ class FuturesAnalyzerApp(App):
                             except Exception:
                                 pass
                         self.auto_stop_event.set()
-                        shared_market_worker.stop(reason="paper_shared_queue_overflow")
+                        # The engine consumer has lost continuity, not the
+                        # read-only collector. Keep collecting for diagnostics and
+                        # fresh candle warm-up after the paper engine is safely halted.
+                        try:
+                            save_market_monitor_intent(
+                                os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                symbol, mode="paper_monitor",
+                            )
+                        except Exception as intent_error:
+                            self._update_engine_health(
+                                monitor_intent_persist_error="{}: {}".format(
+                                    type(intent_error).__name__, str(intent_error)[:120]
+                                )
+                            )
                         self._update_engine_health(
                             worker_phase="halted_shared_queue_overflow",
                             websocket_connected=False,
@@ -4610,6 +4746,12 @@ class FuturesAnalyzerApp(App):
                             "transport_route": worker_status.get("transport_route"),
                             "websocket_connected": bool(worker_status.get("websocket_connected")),
                             "received_messages": worker_status.get("received_messages", 0),
+                            "message_callback_count": worker_status.get("message_callback_count", 0),
+                            "last_frame_length": worker_status.get("last_frame_length", 0),
+                            "last_frame_preview": worker_status.get("last_frame_preview", ""),
+                            "last_frame_parse_result": worker_status.get("last_frame_parse_result", ""),
+                            "last_subscription_sent_at_ms": worker_status.get("last_subscription_sent_at_ms"),
+                            "last_subscription_symbols_sent": worker_status.get("last_subscription_symbols_sent", []),
                             "last_message_received_at_ms": worker_status.get("last_message_received_at_ms"),
                             "websocket_ping_received": worker_status.get("websocket_ping_received", 0),
                             "websocket_pong_received": worker_status.get("websocket_pong_received", 0),
@@ -4665,6 +4807,23 @@ class FuturesAnalyzerApp(App):
                                 except Exception:
                                     pass
                             self.auto_stop_event.set()
+                            # The shared socket failed, but the independent
+                            # read-only monitor intent must survive this paper
+                            # consumer's exit. Otherwise the finally block sees
+                            # the old "paper" intent and stops the collector too,
+                            # preventing candle recovery after a transient worker
+                            # exit or process/activity restoration.
+                            try:
+                                save_market_monitor_intent(
+                                    os.path.join(self.user_data_dir, "market-monitor-intent.json"),
+                                    symbol, mode="paper_monitor",
+                                )
+                            except Exception as intent_error:
+                                self._update_engine_health(
+                                    monitor_intent_persist_error="{}: {}".format(
+                                        type(intent_error).__name__, str(intent_error)[:120]
+                                    )
+                                )
                             self._update_engine_health(
                                 worker_phase="shared_stream_unavailable",
                                 websocket_connected=False,
@@ -4687,6 +4846,35 @@ class FuturesAnalyzerApp(App):
                             on_open(event_ws)
                     elif event == "message":
                         on_message(event_ws, event_message)
+                        # A busy shared stream may never leave the queue empty.
+                        # Refresh the worker's raw-frame telemetry on a bounded
+                        # cadence here as well, otherwise diagnostics remain at
+                        # zero even while the consumer is processing live trades.
+                        if time.monotonic() - last_shared_worker_health_sync >= 1.0:
+                            last_shared_worker_health_sync = time.monotonic()
+                            worker_status = shared_market_worker.status()
+                            self._update_engine_health(
+                                worker_received_messages=worker_status.get("received_messages", 0),
+                                message_callback_count=worker_status.get("message_callback_count", 0),
+                                last_frame_length=worker_status.get("last_frame_length", 0),
+                                last_frame_preview=worker_status.get("last_frame_preview", ""),
+                                last_frame_parse_result=worker_status.get("last_frame_parse_result", ""),
+                                last_message_received_at_ms=worker_status.get("last_message_received_at_ms"),
+                                last_subscription_sent_at_ms=worker_status.get("last_subscription_sent_at_ms"),
+                                last_subscription_symbols_sent=worker_status.get("last_subscription_symbols_sent", []),
+                                websocket_ping_received=worker_status.get("websocket_ping_received", 0),
+                                websocket_pong_received=worker_status.get("websocket_pong_received", 0),
+                                last_ping_received_at_ms=worker_status.get("last_ping_received_at_ms"),
+                                last_pong_received_at_ms=worker_status.get("last_pong_received_at_ms"),
+                                valid_broadcast_trades=worker_status.get("valid_broadcast_trades", 0),
+                                last_valid_broadcast_trade_at_ms=worker_status.get("last_valid_broadcast_trade_at_ms"),
+                                successful_connections=worker_status.get("successful_connections", 0),
+                                connection_attempts=worker_status.get("connection_attempts", 0),
+                                last_connected_at_ms=worker_status.get("last_connected_at_ms"),
+                                last_close_code=worker_status.get("last_close_code"),
+                                last_close_reason=worker_status.get("last_close_reason", ""),
+                                last_socket_error=worker_status.get("last_socket_error", ""),
+                            )
                     elif event == "close":
                         close_info = event_message if isinstance(event_message, dict) else {}
                         on_close(
@@ -4711,11 +4899,21 @@ class FuturesAnalyzerApp(App):
                 )
             finally:
                 shared_market_worker.remove_event_listener(forward_shared_event)
+                # The paper consumer no longer owns candle ingestion once its
+                # listener is detached. Restore the worker's independent
+                # read-only builder/persistence path so monitoring continues.
+                shared_market_worker.set_external_candle_consumer(False)
                 scan_stop.set()
                 scan_thread.join(timeout=2.0)
                 if self.auto_stop_event.is_set():
-                    # Stop the sole socket only after engine safety state has been persisted.
-                    shared_market_worker.stop(reason="paper_engine_stopped")
+                    # A manual stop persists mode=stopped and owns collector shutdown.
+                    # Safety halts persist mode=paper_monitor, so this consumer may
+                    # exit while the independent read-only collector remains alive.
+                    intent = load_market_monitor_intent(
+                        os.path.join(self.user_data_dir, "market-monitor-intent.json")
+                    )
+                    if not intent or intent.get("mode") != "paper_monitor":
+                        shared_market_worker.stop(reason="paper_engine_stopped")
                 self.auto_ws = None
                 self._update_engine_health(
                     websocket_connected=bool(

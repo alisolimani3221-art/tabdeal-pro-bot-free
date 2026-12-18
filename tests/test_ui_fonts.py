@@ -45,11 +45,16 @@ class UiFontAssignmentTests(unittest.TestCase):
                 violations.append("{}:{}".format(node.lineno, ast.unparse(text_expr)))
         self.assertEqual(violations, [], "Persian text assigned to Latin-only font")
 
-    def test_runtime_default_font_is_arabic_capable_for_all_widgets(self):
+    def test_runtime_keeps_arabic_default_and_separate_latin_font(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn('name="PersianNoto"', source)
+        # Kivy's default face is registered to the Arabic-capable font so
+        # implicit widget defaults (including Popup titles) render Persian.
         self.assertIn('name="Roboto"', source)
-        self.assertIn("NUMERIC_FONT_NAME = FONT_NAME", source)
+        # Explicit Latin-only content and mixed-script Latin runs use Noto Sans.
+        self.assertIn('name="LatinNoto"', source)
+        self.assertIn('NUMERIC_FONT_NAME = "LatinNoto"', source)
+        self.assertIn('[font=LatinNoto]{}[/font]', source)
         self.assertIn("def font_for_text(text):", source)
 
     def test_persian_bidi_direction_is_explicitly_right_to_left(self):
@@ -108,10 +113,12 @@ class UiFontAssignmentTests(unittest.TestCase):
             for call in thread_calls
         ))
 
-    def test_workflow_concurrency_is_scoped_per_branch(self):
+    def test_workflow_concurrency_isolated_per_commit_without_cancelling_active_builds(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
-        self.assertIn("tabdeal-free-apk-build-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}", workflow)
-        self.assertIn("cancel-in-progress: true", workflow)
+        # A queued run for an older commit must not block a newer validation,
+        # and a running build must not be cancelled by a subsequent push.
+        self.assertIn("tabdeal-free-apk-build-${{ github.event_name }}-${{ github.sha }}", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
 
     def test_font_license_is_bundled_in_validation_workspace(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")

@@ -2,7 +2,7 @@ import unittest
 
 from trade_stream_watchdog import (
     TradeStreamWatchdog, reconnect_attempt_after_session,
-    reconnect_backoff_seconds,
+    reconnect_backoff_after_session, reconnect_backoff_seconds,
 )
 
 
@@ -35,6 +35,17 @@ class TradeStreamWatchdogTests(unittest.TestCase):
             with self.subTest(attempt=attempt, duration=duration, threshold=threshold):
                 with self.assertRaises(ValueError):
                     reconnect_attempt_after_session(attempt, duration, threshold)
+
+    def test_healthy_session_reset_uses_initial_delay_instead_of_crashing(self):
+        reset_attempt = reconnect_attempt_after_session(4, 60.0)
+        self.assertEqual(reset_attempt, 0)
+        self.assertEqual(reconnect_backoff_after_session(reset_attempt), 2)
+        self.assertEqual(reconnect_backoff_after_session(1), 2)
+        self.assertEqual(reconnect_backoff_after_session(3), 8)
+        for value in (True, -1, 1.5, "0"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    reconnect_backoff_after_session(value)
 
     def test_reconnect_backoff_rejects_invalid_attempts(self):
         for value in (True, 0, -1, 1.5, "2"):

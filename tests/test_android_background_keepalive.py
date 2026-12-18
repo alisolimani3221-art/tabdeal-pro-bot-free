@@ -156,15 +156,30 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("data_worker.is_alive()", start)
         self.assertIn("self._stop_background_market_service()", start)
 
-    def test_startup_checks_connection_but_keeps_both_workers_manual(self):
+    def test_startup_restores_saved_mode_and_keeps_live_trading_disabled(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         start = source[source.index("    def _on_start_unprotected(self):"):]
-        self.assertIn("self._safe_start_mode = False", start)
+        helper_start = source.index("    def _resume_paper_monitor_if_requested")
+        helper_end = source.index("    def _schedule_startup_connection_check", helper_start)
+        resume = source[helper_start:helper_end]
+
+        # Startup must restore the saved mode instead of silently requiring
+        # the user to tap both monitoring and the paper engine after each launch.
+        self.assertIn("self._resume_paper_monitor_if_requested()", start)
+        self.assertIn('mode = intent.get("mode") if intent else "paper"', resume)
+        self.assertIn('if intent and intent.get("mode") == "stopped"', resume)
+        self.assertIn('if mode == "read_only":', resume)
+        self.assertIn('if mode == "paper_monitor":', resume)
+        self.assertIn('if mode == "paper":', resume)
+        self.assertIn("self.start_read_only_market_data()", resume)
+        self.assertIn("self.start_auto_paper_trader(entries_paused=False)", resume)
         self.assertIn("self._schedule_startup_connection_check(1.5)", start)
-        self.assertNotIn("self._schedule_paper_monitor_resume", start)
-        self.assertNotIn("self.start_auto_paper_trader()", start)
-        self.assertNotIn("self.start_read_only_market_data()", start)
-        self.assertNotIn("auto_check(delay=1.2, force=True)", start)
+
+        # The restore path may start paper simulation only; it must not submit
+        # exchange orders or alter account/leverage state.
+        for forbidden in ("create_order(", "place_order(", "cancel_order(", "set_leverage("):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, resume)
 
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
@@ -190,5 +205,40 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("restored_label, durable, session_started", callback)
 
 
+    def test_detaching_paper_consumer_restores_read_only_candle_ingestion(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("            finally:\n                shared_market_worker.remove_event_listener(forward_shared_event)")
+        end = source.index("                scan_stop.set()", start)
+        cleanup = source[start:end]
+
+        # A safety halt may leave the shared read-only worker alive after the
+        # paper consumer exits. It must regain ownership of candle building and
+        # durable persistence rather than silently collecting no candles.
+        self.assertIn("remove_event_listener(forward_shared_event)", cleanup)
+        self.assertIn("set_external_candle_consumer(False)", cleanup)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+    def test_empty_warmup_scan_refreshes_daily_baseline_only_when_flat(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("                    if not candidates:")
+        end = source.index("                    preferred_symbol =", start)
+        branch = source[start:end]
+
+        # A no-candidate warm-up must roll and persist the UTC daily baseline
+        # while flat, without marking an open position from stale market data.
+        self.assertIn("if engine.position is None and not engine.halted:", branch)
+        self.assertIn("engine.process_scan([])", branch)
+        self.assertIn("self._persist_paper_engine_state(engine)", branch)
+
+    def test_warmup_health_reports_actual_builder_readiness(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("                    if not candidates:")
+        end = source.index("                    preferred_symbol =", start)
+        branch = source[start:end]
+        self.assertIn('builder_is_ready = bool(builder_status.get("ready", False))', branch)
+        self.assertIn("builder_ready=builder_is_ready", branch)
+        self.assertIn('"collecting_one_minute_history"', branch)
+        self.assertNotIn("builder_ready=True", branch)

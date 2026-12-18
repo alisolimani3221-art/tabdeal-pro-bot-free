@@ -32,10 +32,40 @@ class TradeCandleBuilderTests(unittest.TestCase):
     def test_rejects_out_of_order_and_duplicate_sequence(self):
         builder = TradeCandleBuilder("BTC_USDT")
         self.assertTrue(builder.add_trade(self.trade(100, 20, sequence=9))["accepted"])
-        self.assertEqual(builder.add_trade(self.trade(100, 10, sequence=10))["reason"],
-                         "out_of_order")
-        self.assertEqual(builder.add_trade(self.trade(100, 30, sequence=9))["reason"],
-                         "duplicate_sequence")
+        late = builder.add_trade(self.trade(100, 10, sequence=10))
+        self.assertEqual(late["reason"], "out_of_order")
+        self.assertTrue(late["gap_detected"])
+        self.assertFalse(late["risk_gap_detected"])
+        self.assertIsNone(builder.current)
+        self.assertEqual(builder.status()["last_reset_reason"],
+                         "out_of_order_trade_invalidated_warmup")
+        duplicate = builder.add_trade(self.trade(100, 30, sequence=9))
+        self.assertEqual(duplicate["reason"], "duplicate_sequence")
+
+    def test_out_of_order_trade_invalidates_analysis_but_retains_verified_history(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        for minute in range(100, 125):
+            builder.add_trade(self.trade(minute, second=30))
+        self.assertTrue(builder.is_ready)
+        retained_before = len(builder.closed)
+
+        late = builder.add_trade(self.trade(124, second=10))
+        self.assertFalse(late["accepted"])
+        self.assertEqual(late["reason"], "out_of_order")
+        self.assertTrue(late["gap_detected"])
+        self.assertFalse(late["risk_gap_detected"])
+        self.assertFalse(builder.is_ready)
+        self.assertIsNone(builder.current)
+        self.assertEqual(len(builder.closed), retained_before)
+        self.assertTrue(builder.status()["fresh_contiguous_required"])
+
+        resumed = builder.add_trade(self.trade(124, second=40))
+        self.assertTrue(resumed["accepted"])
+        self.assertFalse(resumed["gap_detected"])
+        self.assertFalse(builder.is_ready)
+        for minute in range(125, 149):
+            builder.add_trade(self.trade(minute, second=30))
+        self.assertTrue(builder.is_ready)
 
     def test_gap_clears_warmup_history(self):
         builder = TradeCandleBuilder("BTC_USDT")

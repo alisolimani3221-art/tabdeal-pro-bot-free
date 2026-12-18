@@ -11,7 +11,9 @@ PAPER_SCAN_INTERVAL_SECONDS = 5.0
 # Wider one-minute ATR brackets reduce noise-driven exits while preserving
 # the configured cash-risk budget through position sizing.
 PAPER_STOP_ATR_MULTIPLIER = 3.0
-PAPER_TARGET_ATR_MULTIPLIER = 6.0
+PAPER_TARGET_ATR_MULTIPLIER = 8.0
+PAPER_MIN_NET_TARGET_USDT = 0.10
+PAPER_MIN_NET_REWARD_R_MULTIPLE = 2.0
 
 
 def paper_scan_due(now, last_scan):
@@ -237,6 +239,12 @@ def rank_signal(technical):
         return None
     if not math.isfinite(rsi) or not 0 <= rsi <= 100:
         return None
+    # Require the one-minute moving averages to agree with the entry direction.
+    # This filters counter-trend RSI pops without making 5m/15m a gate.
+    if signal == "BULLISH" and sma10 <= sma20:
+        return None
+    if signal == "BEARISH" and sma10 >= sma20:
+        return None
     volatility_pct = atr / price * 100.0
     if not math.isfinite(volatility_pct) or volatility_pct > 2.0:
         return None
@@ -280,13 +288,17 @@ def diagnose_signal(technical):
         price = _positive(technical.get("signal_price", technical["price"]),
                           "closed one-minute signal price")
         sma10 = _positive(technical["sma10"], "sma10")
-        _positive(technical["sma20"], "sma20")
+        sma20 = _positive(technical["sma20"], "sma20")
         rsi = float(technical["rsi14"])
         atr = _positive(technical["atr14"], "one-minute atr14")
     except (KeyError, TypeError, ValueError, OverflowError):
         return "یکی از شاخص‌های قیمت، میانگین، RSI یا ATR یک‌دقیقه‌ای نامعتبر است"
     if not math.isfinite(rsi) or not 0 <= rsi <= 100:
         return "مقدار RSI نامعتبر است"
+    if signal == "BULLISH" and sma10 <= sma20:
+        return "ورود خرید رد شد: SMA10 یک‌دقیقه‌ای باید بالاتر از SMA20 باشد"
+    if signal == "BEARISH" and sma10 >= sma20:
+        return "ورود فروش رد شد: SMA10 یک‌دقیقه‌ای باید پایین‌تر از SMA20 باشد"
     volatility = atr / price * 100.0
     if not math.isfinite(volatility) or volatility > 2.0:
         return "نوسان یک‌دقیقه‌ای بیش از حد مجاز ۲٪ است"
@@ -343,6 +355,12 @@ class PaperTradingEngine:
         # 15-second scans must not reopen after a stop/target within that candle.
         self.last_entry_candle = None
         self.closed_trades = []
+        self.evaluation_audit = {
+            "risk_checks_total": 0,
+            "risk_checks_passed": 0,
+            "duplicate_orders": 0,
+            "invalid_data_trades": 0,
+        }
         self.scans = 0
         self._lock = threading.RLock()
         self.halted = False
@@ -362,8 +380,9 @@ class PaperTradingEngine:
         """Return a JSON-safe snapshot suitable for atomic local persistence."""
         with self._lock:
             return {
-                "schema_version": 6,
+                "schema_version": 7,
                 "state_saved_at_utc": self.state_saved_at_utc,
+                "evaluation_audit": dict(self.evaluation_audit),
                 "initial_capital": self.initial_capital,
                 "cash": self.cash,
                 "risk_percent": self.risk_percent,
@@ -426,17 +445,19 @@ class PaperTradingEngine:
                 "daily_loss_percent", "daily_loss_date", "daily_start_equity",
             }
             legacy_v4_daily = set(state) == expected - legacy_daily_fields
-        elif version in (5, 6):
+        elif version in (5, 6, 7):
             expected = common | {
                 "last_entry_candle", "halt_detail", "daily_loss_percent",
                 "daily_loss_date", "daily_start_equity",
                 "max_trade_loss_usdt", "daily_loss_limit_usdt",
             }
-            if version == 6:
+            if version >= 6:
                 expected.add("state_saved_at_utc")
+            if version >= 7:
+                expected.add("evaluation_audit")
         else:
             raise ValueError(
-                "unsupported paper-engine schema_version {}; supported versions: 1-6"
+                "unsupported paper-engine schema_version {}; supported versions: 1-7"
                 .format(version)
             )
         actual = set(state)
@@ -470,6 +491,27 @@ class PaperTradingEngine:
             daily_loss_limit_usdt=state.get("daily_loss_limit_usdt", 3.0),
         )
         engine.persisted_state_age_seconds = None
+        if version >= 7:
+            audit = state["evaluation_audit"]
+            audit_keys = {
+                "risk_checks_total", "risk_checks_passed",
+                "duplicate_orders", "invalid_data_trades",
+            }
+            if not isinstance(audit, dict) or set(audit) != audit_keys:
+                raise ValueError("paper-engine evaluation audit is malformed")
+            for key, value in audit.items():
+                if type(value) is not int or value < 0:
+                    raise ValueError("paper-engine evaluation audit counter is invalid")
+            if audit["risk_checks_passed"] > audit["risk_checks_total"]:
+                raise ValueError("paper-engine risk audit counters are inconsistent")
+            engine.evaluation_audit = dict(audit)
+        else:
+            engine.evaluation_audit = {
+                "risk_checks_total": 0,
+                "risk_checks_passed": 0,
+                "duplicate_orders": 0,
+                "invalid_data_trades": 0,
+            }
         if version >= 6:
             saved_at = _parse_utc_timestamp(
                 state["state_saved_at_utc"], "paper state saved timestamp"
@@ -569,6 +611,13 @@ class PaperTradingEngine:
                 required | audit_fields | excursion_fields,
                 required | trailing_fields | audit_fields | excursion_fields,
             )
+            evaluation_fields = {
+                "entry_audit_version", "entry_data_validated",
+                "entry_candle_open_time",
+            }
+            accepted_shapes = accepted_shapes + tuple(
+                shape | evaluation_fields for shape in accepted_shapes
+            )
             if not isinstance(position, dict) or set(position) not in accepted_shapes:
                 raise ValueError("paper-engine position is malformed")
             position = dict(position)
@@ -579,6 +628,12 @@ class PaperTradingEngine:
                     "best_price": position["last_price"],
                 })
             position.setdefault("entry_time_utc", None)
+            if evaluation_fields.issubset(position):
+                if (position["entry_audit_version"] != 1
+                        or type(position["entry_data_validated"]) is not bool
+                        or not isinstance(position["entry_candle_open_time"], str)
+                        or not position["entry_candle_open_time"]):
+                    raise ValueError("paper-engine position evaluation audit is invalid")
             # Older persisted positions have no excursion history; start their
             # diagnostic extrema at entry and preserve the original stop width.
             position.setdefault("max_favorable_price", position["entry"])
@@ -805,6 +860,26 @@ class PaperTradingEngine:
         """Thread-safe scan; serializes against the emergency stop."""
         with self._lock:
             return self._process_scan(candidates, now=now)
+
+    def reclassify_internal_shared_stream_exit_as_data_gap(self):
+        """Convert only the exact internal shared-stream failure into recoverable DATA_GAP.
+
+        This does not clear the halt. The engine remains blocked until its existing
+        23-candle contiguous-history gate and daily-risk checks both pass. Manual
+        emergency stops and every other halt origin remain untouched.
+        """
+        with self._lock:
+            if (not self.halted or self.halt_reason != "EMERGENCY_STOP"
+                    or self.position is not None
+                    or self.halt_detail != "shared market WebSocket worker exited; position data unavailable"):
+                return False
+            self.halt_reason = "DATA_GAP"
+            self.halt_detail = (
+                "shared market WebSocket worker exited; waiting for fresh "
+                "contiguous one-minute history"
+            )
+            self.state_saved_at_utc = _utc_timestamp()
+            return True
 
     def rearm_after_operator_stop(self):
         """Re-arm only a manually stopped engine after its simulated position is closed."""
@@ -1205,6 +1280,27 @@ class PaperTradingEngine:
                 return {"events": events, "candidates": valid,
                         "equity": self.equity, "cash": self.cash,
                         "open_position": None, "closed_trades": len(self.closed_trades)}
+            target_distance = PAPER_TARGET_ATR_MULTIPLIER * choice["risk_range"]
+            target = (entry + target_distance if choice["side"] == "BULLISH"
+                      else entry - target_distance)
+            target_fill = target * (
+                1 - self.slippage_rate if choice["side"] == "BULLISH"
+                else 1 + self.slippage_rate
+            )
+            target_gross_per_unit = (
+                target_fill - entry if choice["side"] == "BULLISH"
+                else entry - target_fill
+            )
+            target_fees_per_unit = (entry + target_fill) * self.fee_rate
+            net_reward_per_unit = target_gross_per_unit - target_fees_per_unit
+            # A setup must offer a genuinely positive, fee-adjusted payoff
+            # with at least 2:1 net reward/risk before it can consume risk.
+            if (not math.isfinite(net_reward_per_unit)
+                    or net_reward_per_unit < PAPER_MIN_NET_REWARD_R_MULTIPLE * risk_per_unit):
+                return {"events": events, "candidates": valid,
+                        "equity": self.equity, "cash": self.cash,
+                        "open_position": None, "closed_trades": len(self.closed_trades),
+                        "halted": self.halted, "halt_reason": self.halt_reason}
             quantity = risk_cash / risk_per_unit
             leverage = 1
             if choice["volatility_pct"] <= 1.0:
@@ -1216,20 +1312,38 @@ class PaperTradingEngine:
             if notional / leverage > max_margin:
                 quantity = max_margin * leverage / entry
                 notional = quantity * entry
-            if quantity > 0 and notional > 0 and notional / leverage <= self.cash:
+            estimated_net_target = net_reward_per_unit * quantity
+            if (quantity > 0 and notional > 0 and notional / leverage <= self.cash
+                    and estimated_net_target >= PAPER_MIN_NET_TARGET_USDT):
                 stop = entry - stop_distance if choice["side"] == "BULLISH" else entry + stop_distance
-                target_distance = PAPER_TARGET_ATR_MULTIPLIER * choice["risk_range"]
-                target = entry + target_distance if choice["side"] == "BULLISH" else entry - target_distance
                 fee = notional * self.fee_rate
                 if fee < self.cash and notional / leverage <= self.cash - fee:
-                    self.cash -= fee
-                    self.position = {
+                    risk_budget = quantity * risk_per_unit
+                    risk_ok = (
+                        math.isfinite(risk_budget)
+                        and risk_budget > 0
+                        and risk_budget <= risk_cash + max(1e-12, risk_cash * 1e-9)
+                        and leverage <= self.max_leverage
+                        and (
+                            (choice["side"] == "BULLISH" and stop < entry < target)
+                            or (choice["side"] == "BEARISH" and target < entry < stop)
+                        )
+                    )
+                    self.evaluation_audit["risk_checks_total"] += 1
+                    if risk_ok:
+                        self.evaluation_audit["risk_checks_passed"] += 1
+                    if risk_ok:
+                        self.cash -= fee
+                        self.position = {
                         "symbol": choice["symbol"], "side": choice["side"],
                         "entry": entry, "last_price": choice["price"],
                         "stop": stop, "target": target, "quantity": quantity,
                         "notional": notional, "leverage": leverage,
-                        "risk_budget": quantity * risk_per_unit,
-                        "risk_limit": risk_cash, "fees_entry": fee,
+                        "risk_budget": risk_budget,
+                        "risk_limit": risk_cash,
+                        "entry_audit_version": 1,
+                        "entry_data_validated": True,
+                        "entry_candle_open_time": str(choice["candle_open_time"]), "fees_entry": fee,
                         "score": choice["score"],
                         "atr": choice["risk_range"], "trailing_active": False,
                         "best_price": choice["price"],
@@ -1237,12 +1351,12 @@ class PaperTradingEngine:
                         "max_adverse_price": entry,
                         "initial_stop_distance": stop_distance,
                         "entry_time_utc": _utc_timestamp(),
-                    }
-                    self.last_entry_candle = {
-                        "symbol": choice["symbol"],
-                        "open_time": choice["candle_open_time"],
-                    }
-                    events.append({"event": "OPENED", "position": dict(self.position)})
+                        }
+                        self.last_entry_candle = {
+                            "symbol": choice["symbol"],
+                            "open_time": choice["candle_open_time"],
+                        }
+                        events.append({"event": "OPENED", "position": dict(self.position)})
         return {"events": events, "candidates": valid,
                 "equity": self.equity, "cash": self.cash,
                 "open_position": dict(self.position) if self.position else None,

@@ -99,6 +99,7 @@ class PaperProcessRestartRecoveryTests(unittest.TestCase):
         snapshot = engine.export_state()
         snapshot["schema_version"] = 5
         snapshot.pop("state_saved_at_utc")
+        snapshot.pop("evaluation_audit")
         restored = PaperTradingEngine.restore_state(snapshot)
         self.assertIsNone(restored.persisted_state_age_seconds)
         self.assertTrue(position_recovery_requires_flatten(
@@ -329,7 +330,26 @@ class PaperTraderTests(unittest.TestCase):
         position = result["open_position"]
         self.assertAlmostEqual(position["atr"], 2.0)
         self.assertAlmostEqual(position["entry"] - position["stop"], 6.0)
-        self.assertAlmostEqual(position["target"] - position["entry"], 12.0)
+        self.assertAlmostEqual(position["target"] - position["entry"], 16.0)
+
+    def test_one_minute_signal_requires_sma_trend_alignment(self):
+        bullish_countertrend = dict(setup(), sma10=99.0, sma20=100.0)
+        bearish_countertrend = setup(signal="BEARISH")
+        bearish_countertrend["sma10"] = 102.0
+        bearish_countertrend["sma20"] = 101.0
+        self.assertIsNone(rank_signal(bullish_countertrend))
+        self.assertIsNone(rank_signal(bearish_countertrend))
+        self.assertIn("SMA10", diagnose_signal(bullish_countertrend))
+
+    def test_entry_is_skipped_when_fee_adjusted_target_is_only_cents(self):
+        candidate = setup()
+        candidate.pop("timeframe_analysis", None)
+        candidate["atr14"] = 0.2
+        engine = PaperTradingEngine()
+        result = engine.process_scan([candidate])
+        self.assertEqual(result["events"], [])
+        self.assertIsNone(result["open_position"])
+        self.assertEqual(engine.cash, engine.initial_capital)
 
     def test_early_five_minute_bias_does_not_block_one_minute_entry(self):
         candidate = setup()
@@ -517,7 +537,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_target_activates_long_trailing_protection_instead_of_closing(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
-        result = engine.process_scan([dict(setup(price=106.0), signal="NEUTRAL")])
+        result = engine.process_scan([dict(setup(price=107.0), signal="NEUTRAL")])
         self.assertEqual(result["events"], [])
         self.assertIsNotNone(engine.position)
         self.assertTrue(engine.position["trailing_active"])
@@ -560,7 +580,7 @@ class PaperTraderTests(unittest.TestCase):
     def test_target_activates_short_trailing_protection_instead_of_closing(self):
         engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup(signal="BEARISH")])
-        result = engine.process_scan([dict(setup(price=94.0, signal="BEARISH"),
+        result = engine.process_scan([dict(setup(price=93.0, signal="BEARISH"),
                                            signal="NEUTRAL")])
         self.assertEqual(result["events"], [])
         self.assertIsNotNone(engine.position)
@@ -708,11 +728,39 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(engine.emergency_close(), {"event": "STOPPED", "trade": None})
         self.assertEqual(engine.emergency_close(), {"event": "STOPPED", "trade": None})
 
+    def test_exact_internal_shared_stream_exit_migrates_to_data_gap(self):
+        engine = PaperTradingEngine(capital=8)
+        engine.emergency_close("shared market WebSocket worker exited; position data unavailable")
+        restored = PaperTradingEngine.restore_state(engine.export_state())
+        self.assertTrue(restored.reclassify_internal_shared_stream_exit_as_data_gap())
+        self.assertTrue(restored.halted)
+        self.assertEqual(restored.halt_reason, "DATA_GAP")
+        self.assertIsNone(restored.position)
+        self.assertIn("fresh contiguous", restored.halt_detail)
+        # Reclassification is not re-arming; history and risk gates still apply.
+        with self.assertRaises(RuntimeError):
+            restored.rearm_after_operator_stop()
+
+    def test_internal_stream_migration_never_clears_manual_or_other_halts(self):
+        for detail in ("operator requested emergency stop", "periodic scan failure: RuntimeError",
+                       "shared market WebSocket worker exited; position data unavailable (timeout)"):
+            engine = PaperTradingEngine(capital=8)
+            engine.emergency_close(detail)
+            self.assertFalse(engine.reclassify_internal_shared_stream_exit_as_data_gap())
+            self.assertEqual(engine.halt_reason, "EMERGENCY_STOP")
+        engine = PaperTradingEngine(capital=8)
+        engine.halted = True
+        engine.halt_reason = "EMERGENCY_STOP"
+        engine.halt_detail = "shared market WebSocket worker exited; position data unavailable"
+        engine.position = {"symbol": "BTC_USDT"}
+        self.assertFalse(engine.reclassify_internal_shared_stream_exit_as_data_gap())
+        self.assertEqual(engine.halt_reason, "EMERGENCY_STOP")
+
     def test_emergency_stop_detail_survives_restart_and_clears_on_rearm(self):
         engine = PaperTradingEngine(capital=8)
         engine.emergency_close("periodic scan failure: RuntimeError")
         saved = engine.export_state()
-        self.assertEqual(saved["schema_version"], 6)
+        self.assertEqual(saved["schema_version"], 7)
         restored = PaperTradingEngine.restore_state(saved)
         self.assertEqual(
             restored.halt_detail, "periodic scan failure: RuntimeError"
@@ -721,10 +769,10 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIsNone(restored.halt_detail)
         self.assertFalse(restored.halted)
 
-    def test_schema_v6_checkpoint_timestamp_is_validated_and_restored(self):
+    def test_schema_v7_checkpoint_timestamp_and_audit_are_validated_and_restored(self):
         engine = PaperTradingEngine(capital=8)
         saved = engine.export_state()
-        self.assertEqual(saved["schema_version"], 6)
+        self.assertEqual(saved["schema_version"], 7)
         self.assertIsNotNone(saved["state_saved_at_utc"])
         restored = PaperTradingEngine.restore_state(saved)
         self.assertIsNotNone(restored.persisted_state_age_seconds)
@@ -752,6 +800,7 @@ class PaperTraderTests(unittest.TestCase):
         legacy = dict(current)
         legacy["schema_version"] = 5
         legacy.pop("state_saved_at_utc")
+        legacy.pop("evaluation_audit")
         restored = PaperTradingEngine.restore_state(legacy)
         self.assertIsNone(restored.persisted_state_age_seconds)
         # Re-exporting the upgraded legacy state must not invent a fresh market
@@ -761,7 +810,7 @@ class PaperTraderTests(unittest.TestCase):
         restored_again = PaperTradingEngine.restore_state(migrated)
         self.assertIsNone(restored_again.persisted_state_age_seconds)
 
-    def test_schema_v6_rejects_missing_or_invalid_checkpoint_timestamp(self):
+    def test_schema_v7_rejects_missing_or_invalid_checkpoint_timestamp(self):
         current = PaperTradingEngine(capital=8).export_state()
         missing = dict(current)
         missing.pop("state_saved_at_utc")
@@ -780,6 +829,7 @@ class PaperTraderTests(unittest.TestCase):
         version_two = dict(current)
         version_two["schema_version"] = 2
         version_two.pop("state_saved_at_utc")
+        version_two.pop("evaluation_audit")
         version_two.pop("halt_detail")
         version_two.pop("daily_loss_percent")
         version_two.pop("daily_loss_date")
@@ -798,6 +848,7 @@ class PaperTraderTests(unittest.TestCase):
         version_three = dict(current)
         version_three["schema_version"] = 3
         version_three.pop("state_saved_at_utc")
+        version_three.pop("evaluation_audit")
         version_three.pop("daily_loss_percent")
         version_three.pop("daily_loss_date")
         version_three.pop("daily_start_equity")
@@ -817,7 +868,7 @@ class PaperTraderTests(unittest.TestCase):
             migrated = PaperTradingEngine.restore_state(legacy_halted)
             self.assertIn("EMERGENCY_STOP", migrated.halt_detail)
             upgraded_snapshot = migrated.export_state()
-            self.assertEqual(upgraded_snapshot["schema_version"], 6)
+            self.assertEqual(upgraded_snapshot["schema_version"], 7)
             restored_again = PaperTradingEngine.restore_state(upgraded_snapshot)
             self.assertEqual(restored_again.halt_reason, "EMERGENCY_STOP")
             self.assertIn("EMERGENCY_STOP", restored_again.halt_detail)
@@ -1250,8 +1301,16 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(closed["trade"]["reason"], "TRAILING_STOP_TICK")
 
     def test_target_does_not_claim_profit_before_fees_are_covered(self):
-        engine = PaperTradingEngine(capital=8, fee_rate=0.05, slippage_rate=0)
+        engine = PaperTradingEngine(capital=8, fee_rate=0.0005, slippage_rate=0)
         engine.process_scan([setup()])
+        # Simulate a sudden fee-rate change after entry; the target must not
+        # activate trailing protection until the round-trip cost is covered.
+        engine.fee_rate = 0.05
+        position = dict(engine.position)
+        # Model the corresponding high entry fee in the already-open position.
+        engine.position["fees_entry"] = (
+            engine.position["entry"] * engine.position["quantity"] * engine.fee_rate
+        )
         position = dict(engine.position)
         event = engine.process_tick("AAA_USDT", position["target"] + 0.1)
         self.assertIsNone(event)
@@ -1353,6 +1412,7 @@ class PaperTraderTests(unittest.TestCase):
         legacy = engine.export_state()
         legacy["schema_version"] = 4
         legacy.pop("state_saved_at_utc")
+        legacy.pop("evaluation_audit")
         for field in (
             "daily_loss_percent", "daily_loss_date", "daily_start_equity",
             "max_trade_loss_usdt", "daily_loss_limit_usdt",
@@ -1370,7 +1430,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertFalse(restored.halted)
         # The one-time migration is durable and does not repeat on next launch.
         upgraded = restored.export_state()
-        self.assertEqual(upgraded["schema_version"], 6)
+        self.assertEqual(upgraded["schema_version"], 7)
         self.assertTrue({
             "daily_loss_percent", "daily_loss_date", "daily_start_equity"
         }.issubset(upgraded))
@@ -1412,7 +1472,7 @@ class PaperTraderTests(unittest.TestCase):
 
         unsupported = dict(valid, schema_version=99)
         with self.assertRaisesRegex(
-                ValueError, r"schema_version 99.*supported versions: 1-6"):
+                ValueError, r"schema_version 99.*supported versions: 1-7"):
             PaperTradingEngine.restore_state(unsupported)
 
         missing = dict(valid)
@@ -1463,7 +1523,7 @@ if __name__ == "__main__":
 class PaperTraderRemainingRiskHeadroomTests(unittest.TestCase):
     def test_new_entry_is_clamped_to_remaining_daily_loss_headroom(self):
         engine = PaperTradingEngine(capital=8.0, daily_loss_limit_usdt=3.0)
-        engine.cash = 5.005
+        engine.cash = 5.5
         engine.daily_start_equity = 8.0
         remaining_headroom = engine.equity - engine.daily_loss_floor
 
@@ -1540,3 +1600,44 @@ class PaperTradeExitSourceAuditTests(unittest.TestCase):
             "LIVE_TICK_PROTECTION": 1,
             "POSITION_MARKET_STALE_WATCHDOG": 1,
         })
+
+
+class PaperEvaluationAuditPersistenceTests(unittest.TestCase):
+
+    def test_schema_v6_snapshot_migrates_without_fabricating_old_audit_evidence(self):
+        current = PaperTradingEngine(capital=8).export_state()
+        legacy_v6 = dict(current)
+        legacy_v6["schema_version"] = 6
+        legacy_v6.pop("evaluation_audit")
+        restored = PaperTradingEngine.restore_state(legacy_v6)
+        self.assertEqual(restored.evaluation_audit["risk_checks_total"], 0)
+        self.assertEqual(restored.evaluation_audit["risk_checks_passed"], 0)
+        upgraded = restored.export_state()
+        self.assertEqual(upgraded["schema_version"], 7)
+        self.assertIn("evaluation_audit", upgraded)
+    def test_new_entry_audit_is_persisted_and_restored_with_schema_v7(self):
+        engine = PaperTradingEngine(capital=8.0)
+        result = engine.process_scan([setup()])
+        self.assertEqual(result["events"][0]["event"], "OPENED")
+        position = result["open_position"]
+        self.assertEqual(position["entry_audit_version"], 1)
+        self.assertIs(position["entry_data_validated"], True)
+        self.assertTrue(position["entry_candle_open_time"])
+        self.assertEqual(engine.evaluation_audit["risk_checks_total"], 1)
+        self.assertEqual(engine.evaluation_audit["risk_checks_passed"], 1)
+
+        snapshot = engine.export_state()
+        self.assertEqual(snapshot["schema_version"], 7)
+        restored = PaperTradingEngine.restore_state(snapshot)
+        self.assertEqual(restored.evaluation_audit, engine.evaluation_audit)
+        self.assertEqual(
+            restored.position["entry_candle_open_time"],
+            position["entry_candle_open_time"],
+        )
+
+    def test_corrupt_evaluation_audit_is_rejected(self):
+        engine = PaperTradingEngine(capital=8.0)
+        snapshot = engine.export_state()
+        snapshot["evaluation_audit"]["risk_checks_passed"] = 1
+        with self.assertRaises(ValueError):
+            PaperTradingEngine.restore_state(snapshot)
