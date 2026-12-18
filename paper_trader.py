@@ -681,6 +681,13 @@ class PaperTradingEngine:
             accepted_shapes = accepted_shapes + tuple(
                 shape | evaluation_fields for shape in accepted_shapes
             )
+            zone_fields = {
+                "entry_zone_type", "entry_zone_low", "entry_zone_high",
+                "entry_zone_distance_atr", "entry_zone_pivot_open_time",
+            }
+            accepted_shapes = accepted_shapes + tuple(
+                shape | zone_fields for shape in accepted_shapes
+            )
             if not isinstance(position, dict) or set(position) not in accepted_shapes:
                 raise ValueError("paper-engine position is malformed")
             position = dict(position)
@@ -697,6 +704,18 @@ class PaperTradingEngine:
                         or not isinstance(position["entry_candle_open_time"], str)
                         or not position["entry_candle_open_time"]):
                     raise ValueError("paper-engine position evaluation audit is invalid")
+            if zone_fields.issubset(position):
+                zone_low = _positive(position["entry_zone_low"], "entry zone low")
+                zone_high = _positive(position["entry_zone_high"], "entry zone high")
+                zone_distance = float(position["entry_zone_distance_atr"])
+                pivot_time = position["entry_zone_pivot_open_time"]
+                if (position["entry_zone_type"] not in ("DEMAND", "SUPPLY")
+                        or zone_low >= zone_high
+                        or not math.isfinite(zone_distance)
+                        or not 0 <= zone_distance <= 1.0
+                        or isinstance(pivot_time, bool)
+                        or not isinstance(pivot_time, int) or pivot_time <= 0):
+                    raise ValueError("paper-engine position candle-zone audit is invalid")
             # Older persisted positions have no excursion history; start their
             # diagnostic extrema at entry and preserve the original stop width.
             position.setdefault("max_favorable_price", position["entry"])
