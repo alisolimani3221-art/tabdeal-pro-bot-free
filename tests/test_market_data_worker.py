@@ -584,7 +584,7 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
         for token in forbidden:
             self.assertNotIn(token, source)
 
-    def test_quiet_but_open_transport_is_closed_by_trade_silence_watchdog(self):
+    def test_quiet_but_open_transport_stays_connected_and_reports_stale_market(self):
         with tempfile.TemporaryDirectory() as directory:
             closed = threading.Event()
             opened = threading.Event()
@@ -601,7 +601,6 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                     opened.set()
                     while getattr(self, "keep_running", True) and not closed.wait(0.01):
                         pass
-                    closed.set()
 
                 def send(self, message):
                     self.subscription = message
@@ -623,19 +622,19 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
                 self.assertTrue(opened.wait(1.5), "WebSocket did not open")
                 clock_value[0] += 90.0
                 time.sleep(0.35)
+                self.assertFalse(
+                    closed.is_set(),
+                    "market-data silence must not close a transport that remains open",
+                )
                 self.assertTrue(
-                    closed.wait(1.5),
-                    "quiet but open WebSocket was not closed by the trade-silence watchdog",
+                    worker.status().get("market_data_silence_warning"),
+                    "stale market data was not exposed as a warning",
                 )
                 self.assertEqual(captured["ping_interval"], 30)
                 self.assertEqual(captured["ping_timeout"], 20)
-                self.assertEqual(
-                    worker.status()["last_error"],
-                    "websocket_trade_silence_timeout",
-                )
                 worker.stop()
                 thread.join(timeout=2.5)
-            self.assertFalse(thread.is_alive(), "worker did not stop after watchdog reconnect")
+            self.assertFalse(thread.is_alive(), "worker did not stop after explicit stop")
 
 
 class SafeWebSocketCloseTests(unittest.TestCase):
