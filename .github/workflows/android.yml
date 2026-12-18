@@ -50,7 +50,6 @@ on:
       - fix/v1.89-persist-readonly-monitor-resume-20261208
       - fix/v1.90-manual-monitor-start-20261208
       - fix/v1.99-engine-handshake-timeout-20261209
-      - feature/v1.150-candle-zone-entry-20261218
       - fix/v1.109-android-tls-chain-diagnostics-20261211
       - fix/v1.114-lifecycle-state-machine-20261211
       - fix/v1.115-ws-proxy-fallback-20261211
