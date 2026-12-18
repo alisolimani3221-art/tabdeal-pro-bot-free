@@ -21,6 +21,87 @@ def _finite(value, name):
     return number
 
 
+def _candle_zone_confirmation(closed, atr, signal):
+    """Confirm a one-minute demand/supply retest using closed OHLC candles only.
+
+    A zone is a confirmed two-left/two-right swing pivot. Entry confirmation
+    requires the latest closed candle to retest and reject that zone; the
+    forming candle and live ticks never create or confirm a zone.
+    """
+    empty = {
+        "zone_confirmed": False, "zone_type": None,
+        "zone_low": None, "zone_high": None,
+        "zone_distance_atr": None, "zone_pivot_open_time": None,
+        "zone_rejection": False,
+    }
+    if signal not in ("BULLISH", "BEARISH") or len(closed) < 7:
+        return empty
+    try:
+        rows = []
+        for candle in closed:
+            if not isinstance(candle, (list, tuple)) or len(candle) < 6:
+                return empty
+            opened, high, low, close = (
+                _finite(candle[i], "zone OHLC") for i in (1, 2, 3, 4)
+            )
+            timestamp = _finite(candle[0], "zone timestamp")
+            if (min(opened, high, low, close) <= 0 or high < low
+                    or not low <= opened <= high or not low <= close <= high):
+                return empty
+            rows.append((timestamp, opened, high, low, close))
+        atr_value = _finite(atr, "zone ATR")
+        if atr_value <= 0:
+            return empty
+    except (TypeError, ValueError, OverflowError):
+        return empty
+
+    latest = rows[-1]
+    _, opened, high, low, close = latest
+    body = abs(close - opened)
+    lower_wick = min(opened, close) - low
+    upper_wick = high - max(opened, close)
+    # A narrow, ATR-scaled band avoids treating an entire swing range as a zone.
+    candidates = []
+    first = max(2, len(rows) - 20)
+    last_pivot = len(rows) - 3
+    for index in range(first, last_pivot):
+        pivot = rows[index]
+        width = max(atr_value * 0.20, (pivot[2] - pivot[3]) * 0.15)
+        if signal == "BULLISH":
+            level = pivot[3]
+            is_pivot = all(level <= rows[j][3] for j in
+                           (index - 2, index - 1, index + 1, index + 2))
+            zone_low, zone_high = level, level + width
+            retested = low <= zone_high and close > zone_high
+            rejected = close > opened and lower_wick >= max(body * 0.25, atr_value * 0.03)
+            zone_type = "DEMAND"
+        else:
+            level = pivot[2]
+            is_pivot = all(level >= rows[j][2] for j in
+                           (index - 2, index - 1, index + 1, index + 2))
+            zone_low, zone_high = level - width, level
+            retested = high >= zone_low and close < zone_low
+            rejected = close < opened and upper_wick >= max(body * 0.25, atr_value * 0.03)
+            zone_type = "SUPPLY"
+        if is_pivot and retested and rejected:
+            distance = abs(close - (zone_high if signal == "BULLISH" else zone_low)) / atr_value
+            if math.isfinite(distance) and distance <= 1.0:
+                candidates.append((distance, pivot[0], zone_low, zone_high, zone_type))
+
+    if not candidates:
+        return empty
+    distance, pivot_time, zone_low, zone_high, zone_type = min(
+        candidates, key=lambda item: (item[0], -item[1])
+    )
+    return {
+        "zone_confirmed": True, "zone_type": zone_type,
+        "zone_low": zone_low, "zone_high": zone_high,
+        "zone_distance_atr": distance,
+        "zone_pivot_open_time": int(pivot_time),
+        "zone_rejection": True,
+    }
+
+
 def analyze_klines(candles, interval_ms=CANDLE_INTERVAL_MS, max_missing_intervals=0):
     """Calculate SMA10/SMA20, Wilder RSI14 and Wilder ATR14.
 
@@ -124,6 +205,7 @@ def analyze_klines(candles, interval_ms=CANDLE_INTERVAL_MS, max_missing_interval
     else:
         signal = "NEUTRAL"
 
+    zone = _candle_zone_confirmation(closed, atr14, signal)
     return {
         "price": price,
         "candle_open": opens[-1],
@@ -137,6 +219,7 @@ def analyze_klines(candles, interval_ms=CANDLE_INTERVAL_MS, max_missing_interval
         "closed_candles": len(closed),
         "missing_intervals": missing_intervals,
         "gap_count": gap_count,
+        **zone,
     }
 
 
