@@ -352,6 +352,9 @@ def diagnose_signal(technical):
             or not isinstance(zone_pivot_open_time, int)
             or not 0 < zone_pivot_open_time < candle_open_time):
         return "اعتبار ناحیه کندلی تأیید نشد؛ ورود مسدود شد"
+    volatility = atr / price * 100.0
+    if not math.isfinite(volatility) or volatility > 2.0:
+        return "نوسان یک‌دقیقه‌ای بیش از حد مجاز ۲٪ است"
     zone_boundary = zone_high if signal == "BULLISH" else zone_low
     if signal == "BULLISH" and not price > zone_high:
         return "ورود خرید رد شد: بسته‌شدن کندل بالای ناحیه تقاضا نیست"
@@ -362,9 +365,6 @@ def diagnose_signal(technical):
             or measured_zone_distance > 1.0
             or abs(measured_zone_distance - zone_distance_atr) > 0.15):
         return "فاصله بسته‌شدن کندل از ناحیه معتبر نیست؛ ورود مسدود شد"
-    volatility = atr / price * 100.0
-    if not math.isfinite(volatility) or volatility > 2.0:
-        return "نوسان یک‌دقیقه‌ای بیش از حد مجاز ۲٪ است"
     if signal == "BULLISH":
         if not price > sma10:
             return "ورود خرید رد شد: بسته‌شدن کندل یک‌دقیقه‌ای باید بالاتر از SMA10 باشد"
