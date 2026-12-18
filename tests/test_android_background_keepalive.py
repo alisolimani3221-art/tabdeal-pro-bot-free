@@ -220,3 +220,15 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_empty_warmup_scan_refreshes_daily_baseline_only_when_flat(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("                    if not candidates:")
+        end = source.index("                    preferred_symbol =", start)
+        branch = source[start:end]
+
+        # A no-candidate warm-up must roll and persist the UTC daily baseline
+        # while flat, without marking an open position from stale market data.
+        self.assertIn("if engine.position is None and not engine.halted:", branch)
+        self.assertIn("engine.process_scan([])", branch)
+        self.assertIn("self._persist_paper_engine_state(engine)", branch)
