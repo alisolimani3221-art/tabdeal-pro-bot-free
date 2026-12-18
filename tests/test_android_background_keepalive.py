@@ -232,3 +232,13 @@ if __name__ == "__main__":
         self.assertIn("if engine.position is None and not engine.halted:", branch)
         self.assertIn("engine.process_scan([])", branch)
         self.assertIn("self._persist_paper_engine_state(engine)", branch)
+
+    def test_warmup_health_reports_actual_builder_readiness(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("                    if not candidates:")
+        end = source.index("                    preferred_symbol =", start)
+        branch = source[start:end]
+        self.assertIn('builder_is_ready = bool(builder_status.get("ready", False))', branch)
+        self.assertIn("builder_ready=builder_is_ready", branch)
+        self.assertIn('"collecting_one_minute_history"', branch)
+        self.assertNotIn("builder_ready=True", branch)
