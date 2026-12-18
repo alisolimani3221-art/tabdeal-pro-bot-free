@@ -245,6 +245,30 @@ def rank_signal(technical):
         return None
     if signal == "BEARISH" and sma10 >= sma20:
         return None
+    # Entry must occur on a confirmed retest/rejection of a one-minute
+    # demand zone (long) or supply zone (short), not in open space.
+    zone_type = "DEMAND" if signal == "BULLISH" else "SUPPLY"
+    if (technical.get("zone_confirmed") is not True
+            or technical.get("zone_rejection") is not True
+            or technical.get("zone_type") != zone_type):
+        return None
+    try:
+        zone_low = _positive(technical["zone_low"], "zone low")
+        zone_high = _positive(technical["zone_high"], "zone high")
+        zone_distance_atr = float(technical["zone_distance_atr"])
+        zone_pivot_open_time = technical["zone_pivot_open_time"]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if (zone_low > zone_high or not math.isfinite(zone_distance_atr)
+            or not 0 <= zone_distance_atr <= 1.0
+            or isinstance(zone_pivot_open_time, bool)
+            or not isinstance(zone_pivot_open_time, int)
+            or zone_pivot_open_time <= 0):
+        return None
+    if signal == "BULLISH" and not signal_price > zone_high:
+        return None
+    if signal == "BEARISH" and not signal_price < zone_low:
+        return None
     volatility_pct = atr / price * 100.0
     if not math.isfinite(volatility_pct) or volatility_pct > 2.0:
         return None
@@ -261,6 +285,9 @@ def rank_signal(technical):
         "symbol": symbol, "side": signal, "price": price,
         "risk_range": atr, "signal_atr": atr, "rsi": rsi,
         "candle_open_time": candle_open_time,
+        "zone_type": zone_type, "zone_low": zone_low, "zone_high": zone_high,
+        "zone_distance_atr": zone_distance_atr,
+        "zone_pivot_open_time": zone_pivot_open_time,
         "volatility_pct": volatility_pct, "score": score,
     }
 
@@ -299,6 +326,30 @@ def diagnose_signal(technical):
         return "ورود خرید رد شد: SMA10 یک‌دقیقه‌ای باید بالاتر از SMA20 باشد"
     if signal == "BEARISH" and sma10 >= sma20:
         return "ورود فروش رد شد: SMA10 یک‌دقیقه‌ای باید پایین‌تر از SMA20 باشد"
+    expected_zone = "DEMAND" if signal == "BULLISH" else "SUPPLY"
+    if (technical.get("zone_confirmed") is not True
+            or technical.get("zone_rejection") is not True
+            or technical.get("zone_type") != expected_zone):
+        return ("ورود خرید رد شد: بازآزمایی و برگشت معتبر از ناحیه تقاضا تأیید نشده"
+                if signal == "BULLISH" else
+                "ورود فروش رد شد: بازآزمایی و برگشت معتبر از ناحیه عرضه تأیید نشده")
+    try:
+        zone_low = _positive(technical["zone_low"], "zone low")
+        zone_high = _positive(technical["zone_high"], "zone high")
+        zone_distance_atr = float(technical["zone_distance_atr"])
+        zone_pivot_open_time = technical["zone_pivot_open_time"]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return "اطلاعات ناحیه کندلی ناقص است؛ ورود مسدود شد"
+    if (zone_low > zone_high or not math.isfinite(zone_distance_atr)
+            or not 0 <= zone_distance_atr <= 1.0
+            or isinstance(zone_pivot_open_time, bool)
+            or not isinstance(zone_pivot_open_time, int)
+            or zone_pivot_open_time <= 0):
+        return "اعتبار ناحیه کندلی تأیید نشد؛ ورود مسدود شد"
+    if signal == "BULLISH" and not price > zone_high:
+        return "ورود خرید رد شد: بسته‌شدن کندل بالای ناحیه تقاضا نیست"
+    if signal == "BEARISH" and not price < zone_low:
+        return "ورود فروش رد شد: بسته‌شدن کندل زیر ناحیه عرضه نیست"
     volatility = atr / price * 100.0
     if not math.isfinite(volatility) or volatility > 2.0:
         return "نوسان یک‌دقیقه‌ای بیش از حد مجاز ۲٪ است"
@@ -312,7 +363,7 @@ def diagnose_signal(technical):
             return "ورود فروش رد شد: بسته‌شدن کندل یک‌دقیقه‌ای باید پایین‌تر از SMA10 باشد"
         if not 30 < rsi < 50:
             return "ورود فروش رد شد: RSI یک‌دقیقه‌ای باید بیشتر از ۳۰ و کمتر از ۵۰ باشد"
-    return "شرایط سیگنال یک‌دقیقه‌ای تأیید شده؛ ورود آزمایشی مجاز است"
+    return "روند، کندل بسته‌شده و بازآزمایی ناحیه {} تأیید شده؛ ورود آزمایشی مجاز است".format(expected_zone)
 
 
 class PaperTradingEngine:
