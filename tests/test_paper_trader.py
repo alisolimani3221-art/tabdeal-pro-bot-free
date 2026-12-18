@@ -312,7 +312,8 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(original["candle_high"], 110.0)
 
     def test_live_snapshot_preserves_closed_candle_price_for_signal_validation(self):
-        original = dict(setup(), price=100.5)
+        original = dict(setup(), price=100.5, zone_low=99.9,
+                         zone_high=100.1, zone_distance_atr=0.5)
         snapshot = prepare_live_market_snapshot(original, 98.5)
         self.assertEqual(snapshot["signal_price"], 100.5)
         self.assertEqual(snapshot["price"], 98.5)
@@ -332,6 +333,8 @@ class PaperTraderTests(unittest.TestCase):
         candidate = setup()
         candidate.pop("timeframe_analysis", None)
         candidate["atr14"] = 2.0
+        candidate.update(zone_low=98.8, zone_high=99.0,
+                         zone_distance_atr=0.5)
         engine = PaperTradingEngine()
         result = engine.process_scan([candidate])
         self.assertEqual(result["events"][0]["event"], "OPENED")
@@ -427,7 +430,8 @@ class PaperTraderTests(unittest.TestCase):
     def test_entry_diagnostics_explain_neutral_and_invalid_setups(self):
         self.assertIn("جهت روشن ندارد", diagnose_signal(dict(setup(), signal="NEUTRAL")) )
         self.assertIn("RSI", diagnose_signal(dict(setup(), rsi14=75)))
-        self.assertIn("نوسان", diagnose_signal(dict(setup(), atr14=3.0)))
+        high_atr = dict(setup(), atr14=3.0, zone_distance_atr=0.1333333333333)
+        self.assertIn("نوسان", diagnose_signal(high_atr))
         self.assertIn("تأیید شده", diagnose_signal(setup()))
 
     def test_rejects_signal_without_minimum_closed_candle_provenance(self):
