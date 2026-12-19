@@ -72,10 +72,21 @@ class MarketStreamLease:
 def run_worker_with_market_stream_lease(worker, lock_path, acquire_timeout=None):
     """Run a ReadOnlyMarketDataWorker only while this process owns the sole stream lease."""
     lease = MarketStreamLease(lock_path)
-    acquired = lease.acquire(
-        stop_event=getattr(worker, "stop_event", None),
-        timeout=acquire_timeout,
-    )
+    try:
+        acquired = lease.acquire(
+            stop_event=getattr(worker, "stop_event", None),
+            timeout=acquire_timeout,
+        )
+    except Exception as exc:
+        try:
+            worker._publish(
+                worker_phase="unavailable",
+                last_error="market_stream_lease_error: {}".format(type(exc).__name__),
+                worker_exit_reason="market_stream_lease_error",
+            )
+        except Exception:
+            pass
+        return False
     if not acquired:
         try:
             worker._publish(
