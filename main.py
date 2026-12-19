@@ -5421,9 +5421,9 @@ class FuturesAnalyzerApp(App):
             return False
 
     def on_pause(self):
-        # Keep the existing market worker in this process. The native Android
-        # foreground service raises process priority and holds a partial wake
-        # lock; it does not start a second Python interpreter or WebSocket.
+        # Keep the app's worker as the primary stream. The separate sticky
+        # service watches the app heartbeat and takes over only after this
+        # process disappears; the shared OS file lease prevents duplicate sockets.
         try:
             self._flush_candle_archive()
         except Exception as exc:
@@ -5678,9 +5678,8 @@ class FuturesAnalyzerApp(App):
 
     def on_stop(self):
         # on_stop can run when the Activity closes even though the user only
-        # wants the UI gone. If paper monitoring is still active, keep the
-        # existing Python worker and native foreground service alive. The
-        # explicit Stop button remains responsible for halting both.
+        # wants the UI gone. Keep the primary worker and sticky standby service
+        # alive; the explicit Stop button remains responsible for halting both.
         poll_stop = getattr(self, "orderbook_poll_stop", None)
         if poll_stop is not None:
             poll_stop.set()
