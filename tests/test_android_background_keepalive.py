@@ -198,7 +198,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("ServiceMarketdata", source)
         self.assertIn("run_worker_with_market_stream_lease", source)
         self.assertIn("MarketStreamLease", service)
-        self.assertIn("load_latest_contiguous_candles", service)
+        self.assertIn("from candle_archive import load_latest_contiguous_candles", service)
         self.assertIn("HEARTBEAT_STALE_SECONDS", service)
         self.assertIn('worker.stop(reason="app_process_returned")', service)
         self.assertIn("fcntl.flock", lease)
