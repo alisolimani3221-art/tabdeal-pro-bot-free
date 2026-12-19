@@ -8,20 +8,33 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        // Keep this applicationId unchanged for in-place upgrades.
         applicationId = "ir.tabdeal.voiceassistant.v2"
         minSdk = 26
         targetSdk = 33
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
     }
 
-    // Keep the debug APK installable on Android 8–13 by including
-    // both legacy v1 and modern v2 APK signatures.
-    signingConfigs.getByName("debug").apply {
+    // Every distributed build must use the same owner-managed keystore.
+    // CI supplies these values from GitHub Actions Secrets; never generate a
+    // fresh debug keystore on each runner, because Android rejects upgrades
+    // signed by a different certificate.
+    signingConfigs.create("stable") {
+        storeFile = file(
+            System.getenv("ANDROID_KEYSTORE_PATH")
+                ?: error("ANDROID_KEYSTORE_PATH is required for a stable installable APK")
+        )
+        storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            ?: error("ANDROID_KEYSTORE_PASSWORD is required")
+        keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+            ?: error("ANDROID_KEY_ALIAS is required")
+        keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            ?: error("ANDROID_KEY_PASSWORD is required")
         enableV1Signing = true
         enableV2Signing = true
     }
-    buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("debug")
+    buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("stable")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
