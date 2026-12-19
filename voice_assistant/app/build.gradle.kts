@@ -11,8 +11,8 @@ android {
         applicationId = "ir.tabdeal.voiceassistant.v2"
         minSdk = 26
         targetSdk = 33
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
     }
 
     // Keep the debug APK installable on Android 8–13 by including
