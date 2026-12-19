@@ -11,9 +11,17 @@ android {
         applicationId = "ir.tabdeal.voiceassistant.v2"
         minSdk = 26
         targetSdk = 33
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
     }
+
+    // Keep the debug APK installable on Android 8–13 by including
+    // both legacy v1 and modern v2 APK signatures.
+    signingConfigs.getByName("debug").apply {
+        enableV1Signing = true
+        enableV2Signing = true
+    }
+    buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("debug")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
