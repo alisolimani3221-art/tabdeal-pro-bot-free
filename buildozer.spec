@@ -30,7 +30,7 @@ android.release_artifact = apk
 p4a.branch = develop
 p4a.commit = 32994bea648eddf6808477ac91cd74632287a7fe
 android.add_src = android_src
-p4a.extra_args = --extra-manifest-application-xml "<service android:name=\"org.tabdeal.futuresanalyzer.MarketKeepService\" android:exported=\"false\" android:foregroundServiceType=\"specialUse\"><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Continuous user-requested read-only futures market monitoring while the app is backgrounded\" /></service><service android:name=\"org.tabdeal.futuresanalyzer.ServiceMarketdata\"><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Standby read-only market data collector using the shared app-private candle archive\" /></service>"
+p4a.extra_args = --extra-manifest-application-xml "<service android:name=\"org.tabdeal.futuresanalyzer.MarketKeepService\" android:exported=\"false\" android:foregroundServiceType=\"specialUse\"><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Continuous user-requested read-only futures market monitoring while the app is backgrounded\" /></service><service android:name=\"org.tabdeal.futuresanalyzer.ServiceMarketdata\" android:exported=\"false\"><property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"Standby read-only market data collector using the shared app-private candle archive\" /></service>"
 android.accept_sdk_license = True
 
 [buildozer]
