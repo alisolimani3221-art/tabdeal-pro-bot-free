@@ -5381,9 +5381,8 @@ class FuturesAnalyzerApp(App):
             self._stop_market_service_heartbeat(heartbeat_path)
             from jnius import autoclass
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
-            intent_class = autoclass("android.content.Intent")
             service_class = autoclass("org.tabdeal.futuresanalyzer.ServiceMarketdata")
-            activity.stopService(intent_class(activity, service_class))
+            service_class.stop(activity)
             try:
                 _, legacy_intent = self._market_keep_service_intent()
                 activity.stopService(legacy_intent)
