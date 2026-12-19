@@ -5401,15 +5401,18 @@ class FuturesAnalyzerApp(App):
 
     def _start_background_market_service(self):
         """Start a sticky separate-process standby collector with one shared WS lease."""
-        if getattr(self, "_background_service_active", False):
-            return True
         try:
             config = self._market_service_config()
             try:
                 os.remove(config["stop_path"])
             except OSError:
                 pass
+            # Refresh the heartbeat even when the Android service is already
+            # running; this tells a service-side collector to hand ownership
+            # back after the UI process and its primary worker have recovered.
             self._start_market_service_heartbeat(config["heartbeat_path"])
+            if getattr(self, "_background_service_active", False):
+                return True
             from jnius import autoclass
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
             service_class = autoclass("org.tabdeal.futuresanalyzer.ServiceMarketdata")
