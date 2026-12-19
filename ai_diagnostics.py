@@ -626,6 +626,8 @@ def _read_only_market_data_health(app):
         result["builder_reconnect_warmup_pending"] = selected_builder.get("reconnect_warmup_pending", False)
         result["builder_has_forming_candle"] = selected_builder.get("has_forming_candle", False)
         result["builder_forming_open_time_ms"] = selected_builder.get("forming_open_time_ms")
+        result["builder_last_closed_open_time_ms"] = selected_builder.get("last_closed_open_time_ms")
+        result["builder_fresh_contiguous_start_open_time_ms"] = selected_builder.get("fresh_contiguous_start_open_time_ms")
         result["builder_last_trade_timestamp_ms"] = selected_builder.get("last_trade_timestamp_ms")
     else:
         result["candle_source"] = "read_only_worker_builder"
