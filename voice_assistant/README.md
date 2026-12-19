@@ -22,3 +22,6 @@
 
 ## ساخت
 Workflow مستقل در مسیر `.github/workflows/voice-assistant-android.yml` با گزینه **Build Voice Assistant APK** در شاخه `feature/voice-assistant-android-mvp` اجرا می‌شود. خروجی فعلی debug APK است و برای انتشار نهایی امضا نشده است.
+
+
+CI note: Android SDK setup uses the preinstalled runner SDK and installs API 35/build-tools 35.0.0 explicitly.
