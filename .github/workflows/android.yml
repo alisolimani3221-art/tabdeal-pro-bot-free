@@ -160,6 +160,8 @@ on:
       - 'orderbook_multisymbol_ws_probe.py'
       - 'market_candles.py'
       - 'market_data_worker.py'
+      - 'market_stream_lease.py'
+      - 'services/**'
       - 'candle_history.py'
       - 'candle_archive.py'
       - 'multi_symbol_paper_coordinator.py'
