@@ -1,7 +1,10 @@
 package ir.tabdeal.voiceassistant
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -18,6 +21,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private lateinit var status: TextView
     private lateinit var commandInput: EditText
+    private var pendingStart = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,7 +39,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER
         }
         status = TextView(this).apply {
-            text = "آماده‌ام. فرمان را تایپ کن یا با دکمه میکروفون بگو."
+            text = "برای فعال‌کردن شنود پس‌زمینه، دکمه شروع را بزن."
             textSize = 17f
             setPadding(0, 24, 0, 20)
         }
@@ -45,12 +49,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             singleLine = true
         }
         val run = Button(this).apply {
-            text = "اجرای فرمان"
+            text = "اجرای فرمان تایپی"
             setOnClickListener { handleCommand(commandInput.text.toString()) }
         }
         val speak = Button(this).apply {
             text = "گفتن فرمان با میکروفون"
             setOnClickListener { startSpeechInput() }
+        }
+        val start = Button(this).apply {
+            text = "شروع شنود پس‌زمینه"
+            setOnClickListener { requestMicAndStart() }
+        }
+        val stop = Button(this).apply {
+            text = "توقف شنود"
+            setOnClickListener { stopBackgroundListening() }
         }
         val chatgpt = Button(this).apply {
             text = "باز کردن ChatGPT"
@@ -61,9 +73,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(commandInput, matchWrap())
         root.addView(run, matchWrap())
         root.addView(speak, matchWrap())
+        root.addView(start, matchWrap())
+        root.addView(stop, matchWrap())
         root.addView(chatgpt, matchWrap())
-        val scroll = ScrollView(this).apply { addView(root) }
-        setContentView(scroll)
+        setContentView(ScrollView(this).apply { addView(root) })
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(
@@ -77,6 +90,41 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
                 status.text = "موتور گفتار فارسی روی گوشی نصب نیست؛ متن فرمان‌ها همچنان کار می‌کند."
             }
+        }
+    }
+
+    private fun requestMicAndStart() {
+        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = needed.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) {
+            pendingStart = true
+            requestPermissions(missing.toTypedArray(), REQUEST_PERMISSIONS)
+        } else startBackgroundListening()
+    }
+
+    private fun startBackgroundListening() {
+        val intent = Intent(this, VoiceListeningService::class.java).setAction(VoiceListeningService.ACTION_START)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+            show("شنود پس‌زمینه درخواست شد. اعلان دستیار باید بالای گوشی دیده شود.")
+        } catch (_: Exception) {
+            show("شروع شنود ممکن نشد؛ مجوز میکروفون و اعلان را بررسی کن.")
+        }
+    }
+
+    private fun stopBackgroundListening() {
+        startService(Intent(this, VoiceListeningService::class.java).setAction(VoiceListeningService.ACTION_STOP))
+        show("درخواست توقف شنود ارسال شد.")
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_PERMISSIONS) {
+            val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (pendingStart && micGranted) startBackgroundListening()
+            else show("برای شنود پس‌زمینه، مجوز میکروفون لازم است.")
+            pendingStart = false
         }
     }
 
@@ -108,13 +156,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val command = raw.trim().lowercase(Locale.ROOT)
         when {
             command.isBlank() -> show("اول یک فرمان وارد کن.")
-            listOf("چت جی پی تی", "chatgpt", "چت‌جی‌پی‌تی").any { command.contains(it) } ->
-                openChatGPT()
+            listOf("چت جی پی تی", "chatgpt", "چت‌جی‌پی‌تی").any { command.contains(it) } -> openChatGPT()
             listOf("فیوچرز", "فیوچر", "تحلیلگر", "تبدیل").any { command.contains(it) } ->
                 openInstalledApp(listOf("tabdeal", "تبدیل", "futures", "فیوچرز"))
-            command.contains("توقف") || command.contains("خاموش") ->
-                show("در این نسخه فقط ورودی فرمان در زمان باز بودن برنامه فعال است.")
-            else -> show("این فرمان هنوز تعریف نشده است. فعلاً «فیوچرز رو باز کن» یا «ChatGPT رو باز کن» را امتحان کن.")
+            command.contains("توقف") || command.contains("خاموش") -> stopBackgroundListening()
+            else -> show("این فرمان هنوز تعریف نشده است.")
         }
     }
 
@@ -123,9 +169,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (launch != null) {
             startActivity(launch)
             show("ChatGPT باز شد.")
-        } else {
-            show("برنامه ChatGPT پیدا نشد. ابتدا نسخه رسمی آن را نصب کن.")
-        }
+        } else show("برنامه ChatGPT پیدا نشد. ابتدا نسخه رسمی آن را نصب کن.")
     }
 
     private fun openInstalledApp(keywords: List<String>) {
@@ -158,5 +202,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onDestroy()
     }
 
-    companion object { private const val REQUEST_SPEECH = 4102 }
+    companion object {
+        private const val REQUEST_SPEECH = 4102
+        private const val REQUEST_PERMISSIONS = 4103
+    }
 }
