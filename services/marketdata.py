@@ -12,7 +12,7 @@ import traceback
 
 from jnius import autoclass
 
-from candle_history import load_latest_contiguous_candles
+from candle_archive import load_latest_contiguous_candles
 from market_candles import TradeCandleBuilder
 from market_data_worker import ReadOnlyMarketDataWorker
 from market_stream_lease import MarketStreamLease
