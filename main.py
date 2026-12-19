@@ -5318,7 +5318,7 @@ class FuturesAnalyzerApp(App):
         return config
 
     def _start_market_service_heartbeat(self, heartbeat_path):
-        """Keep a timestamp fresh while this process owns the primary market stream."""
+        """Heartbeat only while the app's primary market worker is alive."""
         thread = getattr(self, "_market_service_heartbeat_thread", None)
         if thread is not None and thread.is_alive():
             return
@@ -5328,6 +5328,16 @@ class FuturesAnalyzerApp(App):
         def heartbeat():
             temp_path = heartbeat_path + ".tmp"
             while not stop_event.is_set():
+                owners = (
+                    getattr(self, "read_only_market_data_thread", None),
+                    getattr(self, "auto_trader_thread", None),
+                )
+                if not any(owner is not None and owner.is_alive() for owner in owners):
+                    try:
+                        os.remove(heartbeat_path)
+                    except OSError:
+                        pass
+                    return
                 try:
                     directory = os.path.dirname(heartbeat_path)
                     os.makedirs(directory, exist_ok=True)
