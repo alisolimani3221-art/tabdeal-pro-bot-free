@@ -36,8 +36,10 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("FOREGROUND_SERVICE_TYPE_SPECIAL_USE", java)
         self.assertIn("PARTIAL_WAKE_LOCK", java)
         self.assertIn("wakeLock.release()", java)
-        self.assertIn('autoclass("android.os.Build$VERSION")', source)
-        self.assertNotIn('autoclass("android.os.Build")', source[source.index("    def _start_background_market_service"):source.index("    def on_pause")])
+        self.assertIn('autoclass("org.tabdeal.futuresanalyzer.ServiceMarketdata")', source)
+        self.assertIn("run_worker_with_market_stream_lease", source)
+        self.assertIn('"market-stream.lock"', source)
+        self.assertIn('"market-app-heartbeat"', source)
 
     def test_manifest_hook_patches_build_script_and_injects_after_render(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -180,6 +182,35 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         for forbidden in ("create_order(", "place_order(", "cancel_order(", "set_leverage("):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, resume)
+
+
+    def test_separate_sticky_market_service_has_one_stream_owner(self):
+        spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
+        service = (ROOT / "services/marketdata.py").read_text(encoding="utf-8")
+        lease = (ROOT / "market_stream_lease.py").read_text(encoding="utf-8")
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+
+        self.assertIn(
+            "services = Marketdata:services/marketdata.py:foreground:sticky:foregroundServiceType=specialUse",
+            spec,
+        )
+        self.assertIn("FOREGROUND_SERVICE_SPECIAL_USE", spec)
+        self.assertIn("ServiceMarketdata", source)
+        self.assertIn("run_worker_with_market_stream_lease", source)
+        self.assertIn("MarketStreamLease", service)
+        self.assertIn("load_latest_contiguous_candles", service)
+        self.assertIn("HEARTBEAT_STALE_SECONDS", service)
+        self.assertIn('worker.stop(reason="app_process_returned")', service)
+        self.assertIn("fcntl.flock", lease)
+        self.assertIn("LOCK_EX", lease)
+
+    def test_market_service_config_is_private_and_manual_stop_is_explicit(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("market-service-config.json", source)
+        self.assertIn("market-service-stop", source)
+        self.assertIn("market-app-heartbeat", source)
+        self.assertIn("service_class.start(activity, self.user_data_dir)", source)
+        self.assertIn("activity.stopService(intent_class(activity, service_class))", source)
 
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
