@@ -26,3 +26,8 @@
 
 ## ساخت APK
 در GitHub Actions، workflow با نام **Build Voice Assistant APK** در شاخه `feature/voice-assistant-android-mvp` اجرا می‌شود. خروجی debug APK امضانشده است و تا پایان build و تست دستگاه نسخه نهایی محسوب نمی‌شود.
+
+
+## Clean-install test build 0.1.6-test
+
+This temporary Android 13 test build uses the isolated application ID `ir.tabdeal.voiceassistant.test` and the standard CI debug signing key. It is intended only to test whether the APK installs and launches on a clean device. It is not a production release; debug signatures can change between CI runs, so uninstall this test package before installing a later test build.
