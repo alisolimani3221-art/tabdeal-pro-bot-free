@@ -210,7 +210,7 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("market-service-stop", source)
         self.assertIn("market-app-heartbeat", source)
         self.assertIn("service_class.start(activity, self.user_data_dir)", source)
-        self.assertIn("activity.stopService(intent_class(activity, service_class))", source)
+        self.assertIn("service_class.stop(activity)", source)
 
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
