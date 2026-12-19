@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -30,7 +31,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 36, 28, 28)
-            layoutDirection = LinearLayout.LayoutDirection.RTL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
             gravity = Gravity.TOP
         }
         val title = TextView(this).apply {
@@ -46,7 +47,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         commandInput = EditText(this).apply {
             hint = "مثلاً: فیوچرز رو باز کن"
             textSize = 18f
-            singleLine = true
+            setSingleLine(true)
         }
         val run = Button(this).apply {
             text = "اجرای فرمان تایپی"
