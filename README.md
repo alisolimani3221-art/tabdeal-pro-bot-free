@@ -2,15 +2,25 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current release status (1.19)
-- Android app version and Buildozer package version are 1.19 (versionCode 119).
-- The repository defines an experimental **debug** APK workflow that supports manual runs and automatic builds after relevant app/build changes on `main`. A persistent release-signing keystore and a verified signed release artifact have not been established; do not treat the experimental APK as a production release or assume it can update an APK signed with a different key.
-- The app reads active futures symbols and a current REST order-book snapshot from Tabdeal.
-- Order-book parsing rejects empty, malformed, crossed, non-finite and unverified-market responses.
-- Persian UI font bundling and RTL support are verified during the Android build.
-- The Android app includes a bounded, read-only scan of all active USDT futures order books (four concurrent requests on-device), showing best bid/ask and spread. These snapshots are not candles and do not generate technical signals.
-- The paper simulator remains limited to the currently selected symbol. It builds one-minute OHLCV candles from the empirically observed public trade stream, requires 51 closed candles plus a forming candle before analysis, and resets warm-up after a data gap. It is foreground-only and paper-only.
-- The WebSocket trade payload schema is an empirical observation only; it is not treated as an official contract. See `TRADE_STREAM_SCHEMA.md`.
+## Current development status (1.145)
+- Active validation branch: `fix/v1.140-recover-internal-stream-halt-as-data-gap`. App/build/diagnostics version is 1.145 (Android versionCode 1145).
+- v1.145 invalidates the active candle-analysis window when a late/out-of-order trade is rejected, while retaining verified closed history for diagnostics and requiring a fresh contiguous warm-up.
+- The current policy is manual: data-only monitoring and the paper engine start only after their respective explicit button actions. Relaunch restores the saved symbol and intent but never starts either worker automatically.
+- v1.114 targets stale-worker reuse after stop/crash, distinguishes independent read-only monitoring from shared paper-stream monitoring, and imports a valid legacy JSON candle cache into the durable SQLite archive before starting the independent monitor.
+- Archived candle count is historical storage only; it is never substituted for the contiguous analysis window required for indicators or the 23-candle entry gate. A confirmed data gap requires fresh contiguous warm-up because no validated public historical kline endpoint is available.
+- The strict WebSocket TLS path and cancellation fixes are code-level mitigations, not proof of stable connectivity on the user's Android device. The v1.114 build is not considered ready until regression tests, signed APK verification, and device checks pass.
+- Live exchange order placement remains disabled.
+
+## Historical v1.96 behavior — superseded by manual startup policy
+- The v1.96 branch experimented with automatic startup. That behavior is superseded by the v1.100+ manual-start policy and is not part of the current v1.114 target.
+- The current build must not start monitoring or the paper engine automatically on a clean install or app resume.
+- No verified historical BTC kline endpoint is available; a fresh install must collect 23 contiguous closed one-minute candles from live public trades before evaluating entries. Candles are never fabricated and live exchange orders remain disabled.
+
+## Version 1.49 — Groq conversational assistant
+- The in-app multi-turn assistant uses the Groq OpenAI-compatible chat completions API and the `qwen/qwen3.8-27b` model.
+- The API key is entered for the current app session only and is not persisted by the app.
+- Only a bounded, allow-listed, read-only diagnostics and public-market snapshot is sent; account credentials, balances, positions, and order controls are excluded.
+- The assistant cannot place or manage exchange orders.
 
 ## Features
 - Reads active futures symbols from Tabdeal Futures API.
@@ -23,17 +33,7 @@ Android APK build and Tabdeal USDT-margined futures market analyzer.
 - `tabdeal_trade.py` contains a separate futures adapter for authenticated read-only account/position/order queries. All mutating order, SL/TP, and close paths remain blocked until exchange-side behavior and protection can be independently verified; the Android automatic runner is paper-only.
 
 ## Build APK
-The standard `Tabdeal Futures CI (APK build paused)` workflow is validation-only: it runs compilation, regression tests, API checks, and read-only market probes. It does **not** build or upload an APK.
-
-A separate workflow named **Experimental APK build (v1.19)** is available under **Actions**. It can be run manually from the `main` branch, and it also runs automatically when app source files, Buildozer settings, requirements, bundled fonts/assets, or the workflow itself change on `main`.
-
-For a manual build:
-1. Open the **Actions** tab.
-2. Select **Experimental APK build (v1.19)**.
-3. Choose **Run workflow** on the `main` branch.
-4. Wait for the build to finish successfully, then download `Futures-Analyzer-v1.19-experimental-APK` from that run's Artifacts section.
-
-This is an experimental debug APK, not a verified release build. It uses GitHub-hosted Ubuntu runners, Java 17, ARM64, and bundles the Persian/Arabic and Latin Noto fonts. Artifacts are retained for 7 days. A successful validation-only CI run does not mean an APK was produced.
+The `.github/workflows/android.yml` workflow runs compilation, regression tests, Tabdeal read-only API checks, a scan of active futures order books, a read-only trade-stream probe, Android packaging, persistent-keystore signing, certificate verification, APK content checks, and artifact upload. A successful run is required before treating an APK as installable. The workflow expects the repository secret `ANDROID_SIGNING_BUNDLE_BASE64` to contain the established release keystore bundle. Artifacts are retained for 14 days.
 
 ## Safety
 The current Android app and paper-trading engine do not submit live orders. The trade adapter exposes authenticated read-only queries; every mutating order, SL/TP, and close path remains blocked and is not wired into the app. Do not enable automatic live trading until exchange-side order behavior, symbol precision/minimums, position reconciliation, protective stop/target placement, restart recovery, and emergency-close behavior are tested against the actual account. Never put exchange API secrets in source files or commit them to this public repository. Paper results do not guarantee future performance.
@@ -42,3 +42,37 @@ The on-device stream only runs while the app remains active; Android may suspend
 
 ## Always-on read-only market monitor
 A separate Docker Compose read-only Tabdeal order-book monitor is provided in `SERVER_PAPER_TRADING.md`. It checks documented public endpoints and reports bid/ask/midpoint estimates only. It does not create signals or simulated/live orders. A Linux VPS is required for continuous operation.
+
+
+## Version 1.32 – Android Keystore varargs fix
+
+Pass AES-GCM block mode and padding as scalar PyJNIus varargs (`setBlockModes("GCM")` and `setEncryptionPaddings("NoPadding")`) instead of wrapping them in Python lists. This avoids the nested-sequence conversion path that can raise `Could not construct a Java String[]`. Credentials remain encrypted with Android Keystore AES-256-GCM; there is no plaintext fallback. Device-level validation is still required.
+
+
+## Version 1.33 – read-only account API connection hardening
+
+The account reader now uses a dedicated verified TLS session on Android, synchronizes the signed-request timestamp against Tabdeal's public futures server-time endpoint, and includes a 10-second receive window. Account access remains GET-only; no order placement or withdrawal endpoints are used. The CI tests validate signing and server-time parsing; a real Android device test is still required.
+
+
+### Worker crash reporting regression test
+
+Worker-thread error messages are marshalled to Kivy's main thread with `Clock.schedule_once`; lifecycle tests execute the scheduled callback explicitly so they verify both thread-safe dispatch and the user-visible diagnostic.
+
+
+## Version 1.136 – WebSocket late-frame watchdog race
+
+Serialize WebSocket trade, ping, and pong callbacks with stale-socket shutdown. Frames arriving after a socket is marked closing are ignored, preventing stale callbacks from refreshing connection-health timestamps after disconnect. Adds deterministic regression coverage for both watchdog/message race orderings and on-close late-frame rejection. Market data remains read-only; paper-only trading safeguards and candle-gap fail-closed behavior are unchanged. Android APK signing and device validation are performed by the v1.136 release workflow.
+
+
+## Version 1.142 – Raw WebSocket callback diagnostics
+
+Reclassify only the exact internal shared-market-stream worker-exit condition as a paused `DATA_GAP` during startup recovery, and only when there is no open paper position. The engine remains halted until the existing fresh contiguous one-minute candle warmup and risk checks pass. Genuine manual emergency stops and other halt reasons remain unchanged. The shared read-only market collector is preserved during paper-engine safety halts. Full regression and read-only exchange API probes passed; Android APK packaging is run separately for this branch.
+
+- v1.142 diagnostics: tolerate older/shared-stream health snapshots that do not expose raw callback telemetry yet.
+
+
+## Version 1.143 – Paper performance evaluation
+
+- Adds a read-only evaluation of closed paper trades: net PnL after fees, win rate, profit factor, maximum drawdown, and observation period.
+- Manual-review readiness requires at least 100 closed trades, 30 days of observations, positive net PnL, profit factor >= 1.30, maximum drawdown <= 5%, complete risk-compliance evidence, and zero duplicate-order / invalid-data-trade audit counts.
+- Missing safety audit counters fail closed as unverified. Evaluation never grants live-trading permission; live orders remain disabled.
