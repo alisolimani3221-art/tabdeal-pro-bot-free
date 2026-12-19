@@ -9,11 +9,11 @@ android {
 
     defaultConfig {
         // Keep this applicationId unchanged for in-place upgrades.
-        applicationId = "ir.tabdeal.voiceassistant.v2"
+        applicationId = "ir.tabdeal.voiceassistant.test"
         minSdk = 26
         targetSdk = 33
-        versionCode = 6
-        versionName = "0.1.5"
+        versionCode = 7
+        versionName = "0.1.6-test"
     }
 
     // Every distributed build must use the same owner-managed keystore.
