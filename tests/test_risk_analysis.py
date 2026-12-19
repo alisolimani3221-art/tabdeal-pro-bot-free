@@ -1,13 +1,14 @@
 import unittest
 
-from risk_analysis import analyze_klines, calculate_position_risk, recommend_leverage
+from risk_analysis import (analyze_klines, analyze_live_one_minute,
+                            calculate_position_risk, recommend_leverage)
 
 
 def candles(count=56):
     rows = []
     for i in range(count):
         close = 100 + i
-        rows.append([i, close - 1, close + 1, close - 2, close, 1])
+        rows.append([i * 60_000, close - 1, close + 1, close - 2, close, 1])
     return rows
 
 
@@ -20,6 +21,31 @@ class RiskAnalysisTests(unittest.TestCase):
         self.assertAlmostEqual(result["margin_estimate"], 500 / 3)
         self.assertAlmostEqual(result["stop_price_long"], 49000)
         self.assertAlmostEqual(result["target_price_long"], 52000)
+
+    def test_position_size_includes_round_trip_fees_and_slippage(self):
+        no_cost = calculate_position_risk(1000, 1, 50000, 2, 3, 2)
+        with_costs = calculate_position_risk(
+            1000, 1, 50000, 2, 3, 2,
+            fee_rate=0.0005, slippage_rate=0.0002,
+        )
+        self.assertLess(with_costs["quantity"], no_cost["quantity"])
+        self.assertAlmostEqual(with_costs["risk_amount"], 10.0)
+        self.assertGreater(with_costs["fees_round_trip_estimate"], 0)
+        self.assertGreater(with_costs["slippage_estimate"], 0)
+        self.assertLessEqual(
+            with_costs["margin_estimate"] + with_costs["fees_entry_estimate"],
+            1000,
+        )
+
+    def test_fee_and_slippage_rates_are_bounded(self):
+        for fee_rate, slippage_rate in ((-0.1, 0), (0.051, 0), (0, -0.01),
+                                        (0, 0.011), (float("nan"), 0)):
+            with self.subTest(fee_rate=fee_rate, slippage_rate=slippage_rate):
+                with self.assertRaises(ValueError):
+                    calculate_position_risk(
+                        100, 1, 100, 1, 2, 2,
+                        fee_rate=fee_rate, slippage_rate=slippage_rate,
+                    )
 
     def test_position_size_never_exceeds_collateral_leverage(self):
         result = calculate_position_risk(100, 1, 100, 0.01, 2, 2)
@@ -61,12 +87,21 @@ class RiskAnalysisTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculate_position_risk(1e308, 5, 1e-308, 1, 3, 2)
 
+    def test_analysis_accepts_20_closed_candles_and_rejects_19(self):
+        rows = candles(21)
+        result = analyze_klines(rows)
+        self.assertEqual(result["closed_candles"], 20)
+        self.assertIn("sma10", result)
+        self.assertIn("sma20", result)
+        with self.assertRaisesRegex(ValueError, "at least 21 candles"):
+            analyze_klines(candles(20))
+
     def test_analysis_ignores_open_candle(self):
         rows = candles(56)
         rows[-1] = [56, 1000, 2000, 1, 1500, 1]
         result = analyze_klines(rows)
         self.assertAlmostEqual(result["price"], 154)
-        self.assertGreater(result["sma20"], result["sma50"])
+        self.assertGreater(result["sma10"], result["sma20"])
         self.assertEqual(result["closed_candles"], 55)
 
     def test_analysis_rejects_close_outside_candle_range(self):
@@ -86,6 +121,58 @@ class RiskAnalysisTests(unittest.TestCase):
         rows[20][0] = rows[19][0]
         with self.assertRaises(ValueError):
             analyze_klines(rows)
+
+    def test_analysis_rejects_gaps_in_one_minute_history(self):
+        rows = candles()
+        rows[20][0] += 60_000
+        for index in range(21, len(rows)):
+            rows[index][0] += 60_000
+        with self.assertRaisesRegex(ValueError, "gap-free"):
+            analyze_klines(rows)
+
+    def test_analysis_allows_one_bounded_reconnect_gap_when_explicitly_enabled(self):
+        rows = candles()
+        for index in range(21, len(rows)):
+            rows[index][0] += 60_000
+        result = analyze_klines(rows, max_missing_intervals=2)
+        self.assertEqual(result["gap_count"], 1)
+        self.assertEqual(result["missing_intervals"], 1)
+        with self.assertRaisesRegex(ValueError, "bounded gap"):
+            analyze_klines(rows, max_missing_intervals=0)
+
+    def test_live_one_minute_analysis_checks_only_latest_23_closed_candles(self):
+        rows = candles(56)
+        # A gap older than the active 23-candle decision window is irrelevant.
+        for index in range(6, len(rows)):
+            rows[index][0] += 60_000
+        rows[5][0] += 60_000
+        result = analyze_live_one_minute(rows)
+        self.assertEqual(result["closed_candles"], 23)
+        self.assertEqual(result["gap_count"], 0)
+
+        rows = candles(56)
+        # A gap inside the latest 23 closed candles must still block analysis.
+        for index in range(41, len(rows)):
+            rows[index][0] += 60_000
+        rows[40][0] += 60_000
+        with self.assertRaisesRegex(ValueError, "gap-free"):
+            analyze_live_one_minute(rows)
+
+    def test_analysis_rejects_multiple_or_large_gaps_even_in_tolerant_mode(self):
+        rows = candles()
+        for index in range(21, len(rows)):
+            rows[index][0] += 3 * 60_000
+        with self.assertRaisesRegex(ValueError, "bounded gap"):
+            analyze_klines(rows, max_missing_intervals=2)
+        rows = candles()
+        rows[10][0] += 60_000
+        for index in range(11, len(rows)):
+            rows[index][0] += 60_000
+        rows[25][0] += 60_000
+        for index in range(26, len(rows)):
+            rows[index][0] += 60_000
+        with self.assertRaisesRegex(ValueError, "bounded gap"):
+            analyze_klines(rows, max_missing_intervals=2)
 
     def test_analysis_rejects_negative_timestamp_or_volume(self):
         for index, value in ((0, -1), (5, -0.1)):
@@ -111,6 +198,27 @@ class RiskAnalysisTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     analyze_klines(bad)
+
+    def test_analysis_supports_explicit_five_minute_interval(self):
+        rows = candles(24)
+        for index, row in enumerate(rows):
+            row[0] = index * 5 * 60_000
+        result = analyze_klines(rows, interval_ms=5 * 60_000)
+        self.assertEqual(result["closed_candles"], 23)
+        self.assertGreater(result["atr14"], 0)
+
+    def test_analysis_rejects_timeframe_spacing_mismatch(self):
+        rows = candles(24)
+        for index, row in enumerate(rows):
+            row[0] = index * 5 * 60_000
+        with self.assertRaisesRegex(ValueError, "requested interval"):
+            analyze_klines(rows)
+
+    def test_analysis_rejects_invalid_interval_argument(self):
+        for interval in (0, -60_000, True, 60_000.0, "300000"):
+            with self.subTest(interval=interval):
+                with self.assertRaisesRegex(ValueError, "interval_ms"):
+                    analyze_klines(candles(24), interval_ms=interval)
 
     def test_zero_atr_never_recommends_leverage(self):
         with self.assertRaises(ValueError):

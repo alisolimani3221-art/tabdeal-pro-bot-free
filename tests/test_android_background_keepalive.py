@@ -1,0 +1,244 @@
+import pathlib
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from types import SimpleNamespace
+
+from p4a_hook import before_apk_build
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+SERVICE_NAME = "org.tabdeal.futuresanalyzer.MarketKeepService"
+RENDER_MARKER = """    render(
+        'AndroidManifest.tmpl.xml',
+        manifest_path,
+        **render_args)
+"""
+
+
+class AndroidBackgroundKeepaliveTests(unittest.TestCase):
+    def test_native_service_is_declared_in_same_app_process(self):
+        spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
+        java = (ROOT / "android_src/org/tabdeal/futuresanalyzer/MarketKeepService.java").read_text(encoding="utf-8")
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        hook = (ROOT / "p4a_hook.py").read_text(encoding="utf-8")
+
+        self.assertIn("android.add_src = android_src", spec)
+        self.assertIn("p4a.branch = develop", spec)
+        self.assertIn("p4a.commit = 32994bea648eddf6808477ac91cd74632287a7fe", spec)
+        self.assertIn("p4a.extra_args = --extra-manifest-application-xml", spec)
+        self.assertNotIn("p4a.branch = v2024.01.21", spec)
+        self.assertNotIn("p4a.hook = p4a_hook.py", spec)
+        self.assertIn("foregroundServiceType", spec)
+        self.assertIn("PROPERTY_SPECIAL_USE_FGS_SUBTYPE", spec)
+        self.assertIn("START_NOT_STICKY", java)
+        self.assertIn("FOREGROUND_SERVICE_TYPE_SPECIAL_USE", java)
+        self.assertIn("PARTIAL_WAKE_LOCK", java)
+        self.assertIn("wakeLock.release()", java)
+        self.assertIn('autoclass("android.os.Build$VERSION")', source)
+        self.assertNotIn('autoclass("android.os.Build")', source[source.index("    def _start_background_market_service"):source.index("    def on_pause")])
+
+    def test_manifest_hook_patches_build_script_and_injects_after_render(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            dist_dir = pathlib.Path(temp_dir)
+            build_script = dist_dir / "build.py"
+            build_script.write_text(
+                "def _build():\n" + RENDER_MARKER + "\n",
+                encoding="utf-8",
+            )
+            toolchain = SimpleNamespace(_dist=SimpleNamespace(dist_dir=temp_dir))
+
+            before_apk_build(toolchain)
+            patched_once = build_script.read_text(encoding="utf-8")
+            self.assertIn(
+                "Futures Analyzer: add its same-process foreground keepalive service.",
+                patched_once,
+            )
+            self.assertLess(
+                patched_once.index("manifest_path,"),
+                patched_once.index("Futures Analyzer: add its same-process foreground keepalive service."),
+            )
+
+            before_apk_build(toolchain)  # Must be idempotent on retries.
+            self.assertEqual(build_script.read_text(encoding="utf-8"), patched_once)
+
+            manifest_path = dist_dir / "src" / "main" / "AndroidManifest.xml"
+
+            def fake_render(_template, output_path, **_kwargs):
+                output_path = pathlib.Path(output_path)
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_text(
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+                    '<application android:label="Futures Analyzer">'
+                    '<activity android:name="org.kivy.android.PythonActivity" />'
+                    '</application></manifest>',
+                    encoding="utf-8",
+                )
+
+            namespace = {
+                "render": fake_render,
+                "manifest_path": str(manifest_path),
+                "render_args": {},
+            }
+            exec(compile(patched_once, str(build_script), "exec"), namespace)
+            namespace["_build"]()
+
+            root = ET.parse(manifest_path).getroot()
+            app = root.find("application")
+            services = [
+                item for item in app.findall("service")
+                if item.get(ANDROID_NS + "name") == SERVICE_NAME
+            ]
+            self.assertEqual(len(services), 1)
+            service = services[0]
+            self.assertEqual(service.get(ANDROID_NS + "exported"), "false")
+            self.assertEqual(
+                service.get(ANDROID_NS + "foregroundServiceType"),
+                "specialUse",
+            )
+            prop = service.find("property")
+            self.assertIsNotNone(prop)
+            self.assertEqual(
+                prop.get(ANDROID_NS + "name"),
+                "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
+            )
+
+    def test_kivy_pause_preserves_workers_and_resume_restores_saved_mode(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        pause_start = source.index("    def on_pause(self):")
+        resume_start = source.index("    def on_resume(self):", pause_start)
+        start_start = source.index("    def on_start(self):", resume_start)
+        pause = source[pause_start:resume_start]
+        resume = source[resume_start:start_start]
+        resume_helper_start = source.index("    def _resume_paper_monitor_if_requested")
+        resume_helper_end = source.index("    def _schedule_startup_connection_check", resume_helper_start)
+        resume_helper = source[resume_helper_start:resume_helper_end]
+
+        self.assertIn("_start_background_market_service()", pause)
+        self.assertNotIn("_stop_auto_worker(", pause)
+        self.assertNotIn("_stop_background_market_service()", resume)
+        self.assertIn("_resume_paper_monitor_if_requested()", resume)
+        self.assertIn("_schedule_startup_connection_check(0.5)", resume)
+        self.assertNotIn("start_read_only_market_data()", resume)
+        self.assertNotIn("start_auto_paper_trader(", resume)
+        self.assertIn('mode == "paper"', resume_helper)
+        self.assertIn("start_auto_paper_trader(entries_paused=False)", resume_helper)
+        self.assertIn("start_read_only_market_data()", resume_helper)
+        self.assertIn("_start_background_market_service()", source[source.index("    def start_auto_paper_trader"):pause_start])
+
+    def test_closing_ui_keeps_active_market_worker_and_foreground_service(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        stop_start = source.index("    def on_stop(self):")
+        stop_end = source.find('\n\nif __name__ == "__main__":', stop_start)
+        if stop_end < 0:
+            stop_end = len(source)
+        stop = source[stop_start:stop_end]
+        preserve = stop[:stop.index("        self._stop_background_market_service()")]
+
+        self.assertIn("keep_monitoring", stop)
+        self.assertIn("self._start_background_market_service()", preserve)
+        self.assertIn("return", preserve)
+        self.assertNotIn("self._stop_auto_worker(", preserve)
+        self.assertIn("self._persist_paper_engine_state(engine)", preserve)
+
+        start_start = source.index("    def _on_start_unprotected(self):")
+        start_end = source.index("\n    def ", start_start + 10)
+        start = source[start_start:start_end]
+        wrapper_start = source.index("    def on_start(self):")
+        wrapper_end = source.index("\n    def ", wrapper_start + 10)
+        wrapper = source[wrapper_start:wrapper_end]
+        self.assertIn("self._on_start_unprotected()", wrapper)
+        self.assertIn("startup-crash.log", wrapper)
+        self.assertIn("existing_worker.is_alive()", start)
+        self.assertIn('data_worker = getattr(self, "read_only_market_data_thread", None)', start)
+        self.assertIn("data_worker.is_alive()", start)
+        self.assertIn("self._stop_background_market_service()", start)
+
+    def test_startup_restores_saved_mode_and_keeps_live_trading_disabled(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source[source.index("    def _on_start_unprotected(self):"):]
+        helper_start = source.index("    def _resume_paper_monitor_if_requested")
+        helper_end = source.index("    def _schedule_startup_connection_check", helper_start)
+        resume = source[helper_start:helper_end]
+
+        # Startup must restore the saved mode instead of silently requiring
+        # the user to tap both monitoring and the paper engine after each launch.
+        self.assertIn("self._resume_paper_monitor_if_requested()", start)
+        self.assertIn('mode = intent.get("mode") if intent else "paper"', resume)
+        self.assertIn('if intent and intent.get("mode") == "stopped"', resume)
+        self.assertIn('if mode == "read_only":', resume)
+        self.assertIn('if mode == "paper_monitor":', resume)
+        self.assertIn('if mode == "paper":', resume)
+        self.assertIn("self.start_read_only_market_data()", resume)
+        self.assertIn("self.start_auto_paper_trader(entries_paused=False)", resume)
+        self.assertIn("self._schedule_startup_connection_check(1.5)", start)
+
+        # The restore path may start paper simulation only; it must not submit
+        # exchange orders or alter account/leverage state.
+        for forbidden in ("create_order(", "place_order(", "cancel_order(", "set_leverage("):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, resume)
+
+    def test_required_android_permissions_are_declared(self):
+        spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
+        for permission in (
+            "INTERNET", "FOREGROUND_SERVICE",
+            "FOREGROUND_SERVICE_SPECIAL_USE", "POST_NOTIFICATIONS", "WAKE_LOCK",
+        ):
+            with self.subTest(permission=permission):
+                self.assertIn(permission, spec)
+
+    def test_read_only_health_callback_reads_durable_count_from_snapshot(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("        def report_health(snapshot):")
+        end = source.index("\n        worker = ReadOnlyMarketDataWorker", start)
+        callback = source[start:end]
+
+        # The callback runs immediately when restored candle history is published.
+        # Missing this local used to raise NameError and suppress the health update.
+        self.assertIn(
+            'durable = snapshot.get("durable_candle_count", 0)',
+            callback,
+        )
+        self.assertIn("restored_label, durable, session_started", callback)
+
+
+    def test_detaching_paper_consumer_restores_read_only_candle_ingestion(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("            finally:\n                shared_market_worker.remove_event_listener(forward_shared_event)")
+        end = source.index("                scan_stop.set()", start)
+        cleanup = source[start:end]
+
+        # A safety halt may leave the shared read-only worker alive after the
+        # paper consumer exits. It must regain ownership of candle building and
+        # durable persistence rather than silently collecting no candles.
+        self.assertIn("remove_event_listener(forward_shared_event)", cleanup)
+        self.assertIn("set_external_candle_consumer(False)", cleanup)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+    def test_empty_warmup_scan_refreshes_daily_baseline_only_when_flat(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("                    if not candidates:")
+        end = source.index("                    preferred_symbol =", start)
+        branch = source[start:end]
+
+        # A no-candidate warm-up must roll and persist the UTC daily baseline
+        # while flat, without marking an open position from stale market data.
+        self.assertIn("if engine.position is None and not engine.halted:", branch)
+        self.assertIn("engine.process_scan([])", branch)
+        self.assertIn("self._persist_paper_engine_state(engine)", branch)
+
+    def test_warmup_health_reports_actual_builder_readiness(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("                    if not candidates:")
+        end = source.index("                    preferred_symbol =", start)
+        branch = source[start:end]
+        self.assertIn('builder_is_ready = bool(builder_status.get("ready", False))', branch)
+        self.assertIn("builder_ready=builder_is_ready", branch)
+        self.assertIn('"collecting_one_minute_history"', branch)
+        self.assertNotIn("builder_ready=True", branch)
