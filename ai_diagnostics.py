@@ -190,8 +190,8 @@ def _engine_health(app, worker_alive):
             "last_history_clear_reason", "last_gap_missing_minutes",
             "partial_buckets_discarded", "last_reset_reason",
             "reconnect_check_pending", "reconnect_warmup_pending",
-            "has_forming_candle", "forming_open_time_ms",
-            "last_trade_timestamp_ms",
+            "has_forming_candle", "forming_open_time_ms", "last_closed_open_time_ms",
+            "fresh_contiguous_start_open_time_ms", "last_trade_timestamp_ms",
         )
         result["selected_symbol_builder_status"] = {
             key: _safe_value(builder_status[key])
@@ -414,6 +414,8 @@ def _read_only_market_data_health(app):
             "builder_reconnect_warmup_pending": builder_status.get("reconnect_warmup_pending", False),
             "builder_has_forming_candle": builder_status.get("has_forming_candle", False),
             "builder_forming_open_time_ms": builder_status.get("forming_open_time_ms"),
+            "builder_last_closed_open_time_ms": builder_status.get("last_closed_open_time_ms"),
+            "builder_fresh_contiguous_start_open_time_ms": builder_status.get("fresh_contiguous_start_open_time_ms"),
             "builder_last_trade_timestamp_ms": builder_status.get("last_trade_timestamp_ms"),
             "last_finalize_reason": "",
         }
@@ -466,6 +468,8 @@ def _read_only_market_data_health(app):
             "builder_reconnect_warmup_pending": False,
             "builder_has_forming_candle": False,
             "builder_forming_open_time_ms": None,
+            "builder_last_closed_open_time_ms": None,
+            "builder_fresh_contiguous_start_open_time_ms": None,
             "builder_last_trade_timestamp_ms": None,
             "last_finalize_reason": "",
         }
@@ -539,7 +543,8 @@ def _read_only_market_data_health(app):
         "builder_last_gap_missing_minutes", "builder_partial_buckets_discarded",
         "builder_last_reset_reason", "builder_reconnect_check_pending",
         "builder_reconnect_warmup_pending", "builder_has_forming_candle",
-        "builder_forming_open_time_ms", "builder_last_trade_timestamp_ms",
+        "builder_forming_open_time_ms", "builder_last_closed_open_time_ms",
+        "builder_fresh_contiguous_start_open_time_ms", "builder_last_trade_timestamp_ms",
         "last_finalize_reason",
     ):
         result[key] = snapshot.get(
@@ -621,6 +626,8 @@ def _read_only_market_data_health(app):
         result["builder_reconnect_warmup_pending"] = selected_builder.get("reconnect_warmup_pending", False)
         result["builder_has_forming_candle"] = selected_builder.get("has_forming_candle", False)
         result["builder_forming_open_time_ms"] = selected_builder.get("forming_open_time_ms")
+        result["builder_last_closed_open_time_ms"] = selected_builder.get("last_closed_open_time_ms")
+        result["builder_fresh_contiguous_start_open_time_ms"] = selected_builder.get("fresh_contiguous_start_open_time_ms")
         result["builder_last_trade_timestamp_ms"] = selected_builder.get("last_trade_timestamp_ms")
     else:
         result["candle_source"] = "read_only_worker_builder"
@@ -853,6 +860,9 @@ def build_engine_health_report_lines(app):
             if data["builder_ready_blockers"] else "ثبت نشده"
         ),
         "اتصال کندل در حال تشکیل به تاریخچه فقط داده: " + str(data["builder_forming_adjacent"]),
+        "زمان شروع آخرین کندل بسته (ms): " + str(data.get("builder_last_closed_open_time_ms") if data.get("builder_last_closed_open_time_ms") is not None else "ثبت نشده"),
+        "زمان شروع کندل جاری (ms): " + str(data.get("builder_forming_open_time_ms") if data.get("builder_forming_open_time_ms") is not None else "ثبت نشده"),
+        "شروع زنجیره تازه پس از شکاف (ms): " + str(data.get("builder_fresh_contiguous_start_open_time_ms") if data.get("builder_fresh_contiguous_start_open_time_ms") is not None else "ثبت نشده"),
         "کندل‌های ذخیره‌شده کارگر فقط داده: " + str(data["durable_candle_count"]),
         "شکاف‌های کندل‌ساز کارگر: " + str(data["builder_gaps"]),
         "اتصال مجدد کارگر: " + str(data["builder_reconnect_count"]),
