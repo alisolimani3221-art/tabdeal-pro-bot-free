@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.150"  # Closed one-minute demand/supply retest entry gate
+APP_VERSION = "1.151"  # Closed one-minute demand/supply retest entry gate
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2575,8 +2575,13 @@ class FuturesAnalyzerApp(App):
         self.auto_candle_builder = builder
         self.auto_candle_archive_path = archive_path
         self.auto_candle_cache_path = cache_path
+        from market_stream_lease import run_worker_with_market_stream_lease
+        market_stream_lock = os.path.join(self.user_data_dir, "market-stream.lock")
         thread = threading.Thread(
-            target=worker.run, name="ReadOnlyMarketData-" + symbol, daemon=True
+            target=run_worker_with_market_stream_lease,
+            args=(worker, market_stream_lock),
+            name="ReadOnlyMarketData-" + symbol,
+            daemon=True,
         )
         self.read_only_market_data_thread = thread
         persist_intent("read_only")
@@ -5282,33 +5287,133 @@ class FuturesAnalyzerApp(App):
         intent_class = autoclass("android.content.Intent")
         return activity, intent_class(activity, service_class)
 
+    def _market_service_config(self):
+        """Persist the shared archive/lease paths consumed by the standby process."""
+        base = self.user_data_dir
+        symbol = str(getattr(self, "current_symbol", "BTC_USDT")).upper()
+        archive_path = getattr(
+            self, "auto_candle_archive_path",
+            os.path.join(base, "closed-candles.sqlite3"),
+        )
+        cache_path = getattr(
+            self, "auto_candle_cache_path",
+            os.path.join(base, "candle-cache", symbol + ".json"),
+        )
+        config = {
+            "symbol": symbol,
+            "archive_path": archive_path,
+            "cache_path": cache_path,
+            "heartbeat_path": os.path.join(base, "market-app-heartbeat"),
+            "lock_path": os.path.join(base, "market-stream.lock"),
+            "stop_path": os.path.join(base, "market-service-stop"),
+        }
+        config_path = os.path.join(base, "market-service-config.json")
+        temp_path = config_path + ".tmp"
+        os.makedirs(base, exist_ok=True)
+        with open(temp_path, "w", encoding="utf-8") as stream:
+            json.dump(config, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_path, config_path)
+        return config
+
+    def _start_market_service_heartbeat(self, heartbeat_path):
+        """Keep a timestamp fresh while this process owns the primary market stream."""
+        thread = getattr(self, "_market_service_heartbeat_thread", None)
+        if thread is not None and thread.is_alive():
+            return
+        stop_event = threading.Event()
+        self._market_service_heartbeat_stop = stop_event
+
+        def heartbeat():
+            temp_path = heartbeat_path + ".tmp"
+            while not stop_event.is_set():
+                try:
+                    directory = os.path.dirname(heartbeat_path)
+                    os.makedirs(directory, exist_ok=True)
+                    with open(temp_path, "w", encoding="ascii") as stream:
+                        stream.write(str(time.time()))
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(temp_path, heartbeat_path)
+                except OSError:
+                    pass
+                stop_event.wait(2.0)
+
+        thread = threading.Thread(
+            target=heartbeat, name="MarketAppHeartbeat", daemon=True
+        )
+        self._market_service_heartbeat_thread = thread
+        thread.start()
+
+    def _stop_market_service_heartbeat(self, heartbeat_path=None):
+        stop_event = getattr(self, "_market_service_heartbeat_stop", None)
+        if stop_event is not None:
+            stop_event.set()
+        thread = getattr(self, "_market_service_heartbeat_thread", None)
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
+        self._market_service_heartbeat_thread = None
+        self._market_service_heartbeat_stop = None
+        if heartbeat_path:
+            try:
+                os.remove(heartbeat_path)
+            except OSError:
+                pass
+
     def _stop_background_market_service(self):
-        """Stop the native foreground keepalive after the UI returns."""
+        """Stop the independent standby process and release its stream ownership."""
+        base = getattr(self, "user_data_dir", None)
+        heartbeat_path = os.path.join(base, "market-app-heartbeat") if base else None
+        stop_path = os.path.join(base, "market-service-stop") if base else None
         try:
-            activity, intent = self._market_keep_service_intent()
-            activity.stopService(intent)
+            if stop_path:
+                os.makedirs(base, exist_ok=True)
+                with open(stop_path, "w", encoding="ascii") as stream:
+                    stream.write(str(time.time()))
+            self._stop_market_service_heartbeat(heartbeat_path)
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            intent_class = autoclass("android.content.Intent")
+            service_class = autoclass("org.tabdeal.futuresanalyzer.ServiceMarketdata")
+            activity.stopService(intent_class(activity, service_class))
+            try:
+                _, legacy_intent = self._market_keep_service_intent()
+                activity.stopService(legacy_intent)
+            except Exception:
+                pass
             self._background_service_active = False
             self._background_service_error = None
             return True
         except Exception as exc:
+            self._background_service_active = False
             self._background_service_error = (
                 "{}: {}".format(type(exc).__name__, str(exc)[:120])
             )
             return False
 
     def _start_background_market_service(self):
-        """Promote the existing app process while its market worker is backgrounded."""
+        """Start a sticky separate-process standby collector with one shared WS lease."""
+        if getattr(self, "_background_service_active", False):
+            return True
         try:
-            activity, intent = self._market_keep_service_intent()
-            build_version = __import__("jnius").autoclass("android.os.Build$VERSION")
-            if int(build_version.SDK_INT) >= 26:
-                activity.startForegroundService(intent)
-            else:
-                activity.startService(intent)
+            config = self._market_service_config()
+            try:
+                os.remove(config["stop_path"])
+            except OSError:
+                pass
+            self._start_market_service_heartbeat(config["heartbeat_path"])
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            service_class = autoclass("org.tabdeal.futuresanalyzer.ServiceMarketdata")
+            service_class.start(activity, self.user_data_dir)
             self._background_service_active = True
             self._background_service_error = None
             return True
         except Exception as exc:
+            self._stop_market_service_heartbeat(
+                os.path.join(self.user_data_dir, "market-app-heartbeat")
+            )
             self._background_service_active = False
             self._background_service_error = (
                 "{}: {}".format(type(exc).__name__, str(exc)[:120])
