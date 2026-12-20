@@ -36,6 +36,18 @@ jobs:
       - name: Build installer-compatibility APK
         working-directory: voice_assistant
         run: gradle --no-daemon clean assembleDebug
+      - name: Re-sign APK with explicit v1 and v2 schemes
+        run: |
+          set -eu
+          APK="voice_assistant/app/build/outputs/apk/debug/app-debug.apk"
+          KS="$HOME/.android/debug.keystore"
+          test -f "$KS"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \\
+            --ks "$KS" --ks-key-alias androiddebugkey \\
+            --ks-pass pass:android --key-pass pass:android \\
+            --v1-signing-enabled true --v2-signing-enabled true \\
+            --out "$APK.signed" "$APK"
+          mv "$APK.signed" "$APK"
       - name: Verify APK package, alignment, and signatures
         run: |
           set -eu
@@ -49,7 +61,7 @@ jobs:
       - name: Upload installer-compatibility APK
         uses: actions/upload-artifact@v4
         with:
-          name: voice-assistant-0.1.8-compat-android13-apk
+          name: voice-assistant-0.1.9-v1v2-android13-apk
           path: voice_assistant/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
