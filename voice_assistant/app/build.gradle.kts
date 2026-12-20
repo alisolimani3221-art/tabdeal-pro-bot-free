@@ -12,7 +12,7 @@ android {
         minSdk = 23
         targetSdk = 35
         versionCode = 1
-        versionName = "install-probe-35"
+        versionName = "install-probe-35.1"
     }
 
     compileOptions {
