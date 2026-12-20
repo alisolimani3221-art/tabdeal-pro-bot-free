@@ -3,7 +3,8 @@ from kivy.app import App
 from kivy.lang import Builder
 from kivy.clock import Clock
 from kivy.utils import platform
-from kivy.core.window import Window
+from kivy.core.text import LabelBase
+from kivy.resources import resource_find
 
 KV = r"""
 BoxLayout:
@@ -12,7 +13,7 @@ BoxLayout:
     spacing: "12dp"
     Label:
         text: "دستیار صوتی"
-        font_size: "26sp"
+        font_name: "PersianNoto"\n        font_size: "26sp"
         size_hint_y: None
         height: "54dp"
     Label:
@@ -20,33 +21,33 @@ BoxLayout:
         text: "آماده‌ام؛ می‌توانی صحبت کنی یا متن بنویسی."
         halign: "right"
         valign: "middle"
-        text_size: self.width, None
+        text_size: self.width, None\n        font_name: "PersianNoto"
         size_hint_y: None
         height: "64dp"
     TextInput:
         id: command
-        hint_text: "متن فرمان را اینجا بنویس"
+        hint_text: "متن فرمان را اینجا بنویس"\n        font_name: "PersianNoto"
         multiline: False
         size_hint_y: None
         height: "52dp"
     Button:
-        text: "🎙 شروع صحبت"
+        text: "شروع صحبت"\n        font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.start_listening()
     Button:
-        text: "اجرای فرمان"
+        text: "اجرای فرمان"\n        font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.run_command(root.ids.command.text)
     Button:
-        text: "خواندن پاسخ با صدا"
+        text: "خواندن پاسخ با صدا"\n        font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.speak(root.ids.status.text)
     Widget:
     Label:
-        text: "نسخه آزمایشی سازگار با بسته‌بندی فیوچرز"
+        text: "نسخه آزمایشی سازگار با بسته‌بندی فیوچرز"\n        font_name: "PersianNoto"
         font_size: "12sp"
         size_hint_y: None
         height: "28dp"
