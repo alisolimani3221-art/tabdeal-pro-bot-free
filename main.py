@@ -2123,7 +2123,7 @@ class FuturesAnalyzerApp(App):
                     safe_text,
                 )
                 safe_text = re.sub(
-                    r"(?i)([?&](?:api_key|secret|signature|token)=)[^&\s]+",
+                    r"(?i)([?&](?:api[_-]?key|api[_-]?secret|secret|signature|token|access[_-]?token|refresh[_-]?token|authorization)=)[^&\s]+",
                     r"\1[حذف‌شده]",
                     safe_text,
                 )
