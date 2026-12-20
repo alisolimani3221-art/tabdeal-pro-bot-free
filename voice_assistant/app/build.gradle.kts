@@ -9,11 +9,11 @@ android {
 
     defaultConfig {
         // Keep this applicationId unchanged for in-place upgrades.
-        applicationId = "ir.tabdeal.voiceassistant.test"
+        applicationId = "ir.tabdeal.voiceassistant.installcheck"
         minSdk = 26
         targetSdk = 33
-        versionCode = 7
-        versionName = "0.1.6-test"
+        versionCode = 8
+        versionName = "0.1.7-installcheck"
     }
 
     // Test APK uses the standard Android debug signing key.
