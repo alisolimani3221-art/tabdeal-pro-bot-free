@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - feature/voice-futures-diagnostics-bridge-20261220
       - fix/voice-assistant-kivy-install-path
     paths:
       - "voice_assistant_kivy/**"
