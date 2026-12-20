@@ -379,7 +379,9 @@ class VoiceAssistantApp(App):
         if not text:
             self.set_status("اول یک فرمان بنویس یا صحبت کن.")
             return
-        if any(word in normalized for word in ("فیوچرز", "futures", "معاملات")):
+        if any(word in normalized for word in ("برو مرکز عیب‌یابی", "مرکز عیب‌یابی", "گزارش فیوچرز", "گزارش عیب‌یابی")):
+            self._launch_futures_diagnostics()
+        elif any(word in normalized for word in ("فیوچرز", "futures", "معاملات")):
             self._launch_package("org.tabdeal.futuresanalyzer", "برای باز کردن فیوچرز تلاش می‌کنم.")
         elif any(word in normalized for word in ("چت جی پی تی", "chatgpt", "هوش مصنوعی")):
             self._launch_package("com.openai.chatgpt", "برای باز کردن ChatGPT تلاش می‌کنم.")
@@ -390,6 +392,27 @@ class VoiceAssistantApp(App):
             self.set_status("زمان فعلی دستگاه: " + datetime.now().strftime("%H:%M"), speak=True)
         else:
             self.set_status("فرمان دریافت شد: " + text + "؛ برای اجرای این کار هنوز باید قابلیت مربوطه اضافه شود.", speak=True)
+
+    def _launch_futures_diagnostics(self):
+        """Open Futures Analyzer and request its read-only diagnostics screen."""
+        if platform != "android":
+            self.set_status("مرکز عیب‌یابی فقط در نسخه اندروید قابل بازشدن است.")
+            return
+        try:
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            pm = activity.getPackageManager()
+            intent = pm.getLaunchIntentForPackage("org.tabdeal.futuresanalyzer")
+            if intent is None:
+                self.set_status("برنامه فیوچرز روی گوشی نصب نیست.")
+                return
+            Intent = autoclass("android.content.Intent")
+            intent.setAction("org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            activity.startActivity(intent)
+            self.set_status("درخواست بازکردن مرکز عیب‌یابی فیوچرز ارسال شد.", speak=True)
+        except Exception as exc:
+            self.set_status("بازکردن مرکز عیب‌یابی ناموفق بود: " + str(exc)[:110], speak=True)
 
     def _launch_package(self, package_name, message):
         if platform != "android":
