@@ -7,6 +7,13 @@ from kivy.core.text import LabelBase
 from kivy.resources import resource_find, resource_add_path
 import os
 
+try:
+    import arabic_reshaper
+    from bidi.algorithm import get_display
+except Exception:
+    arabic_reshaper = None
+    get_display = None
+
 # Register bundled fonts before parsing KV; otherwise PersianNoto can abort startup.
 def _register_app_fonts():
     base = os.path.dirname(os.path.abspath(__file__))
@@ -33,20 +40,29 @@ def _register_app_fonts():
 
 _FONT_READY = _register_app_fonts()
 
+def shape_rtl(value):
+    value = str(value or "")
+    if arabic_reshaper is None or get_display is None:
+        return value
+    try:
+        return get_display(arabic_reshaper.reshape(value))
+    except Exception:
+        return value
+
 KV = r"""
 BoxLayout:
     orientation: "vertical"
     padding: "18dp"
     spacing: "12dp"
     Label:
-        text: "دستیار صوتی"
+        text: app.shape_rtl("دستیار صوتی")
         font_name: "PersianNoto"
         font_size: "26sp"
         size_hint_y: None
         height: "54dp"
     Label:
         id: status
-        text: "آماده‌ام؛ می‌توانی صحبت کنی یا متن بنویسی."
+        text: app.shape_rtl("آماده‌ام؛ می‌توانی صحبت کنی یا متن بنویسی.")
         halign: "right"
         valign: "middle"
         text_size: self.width, None
@@ -55,32 +71,32 @@ BoxLayout:
         height: "64dp"
     TextInput:
         id: command
-        hint_text: "متن فرمان را اینجا بنویس"
+        hint_text: app.shape_rtl("متن فرمان را اینجا بنویس")
         font_name: "PersianNoto"
         multiline: False
         size_hint_y: None
         height: "52dp"
     Button:
-        text: "شروع صحبت"
+        text: app.shape_rtl("شروع صحبت")
         font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.start_listening()
     Button:
-        text: "اجرای فرمان"
+        text: app.shape_rtl("اجرای فرمان")
         font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.run_command(root.ids.command.text)
     Button:
-        text: "خواندن پاسخ با صدا"
+        text: app.shape_rtl("خواندن پاسخ با صدا")
         font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.speak(root.ids.status.text)
     Widget:
     Label:
-        text: "نسخه آزمایشی سازگار با بسته‌بندی فیوچرز"
+        text: app.shape_rtl("نسخه آزمایشی سازگار با بسته‌بندی فیوچرز")
         font_name: "PersianNoto"
         font_size: "12sp"
         size_hint_y: None
@@ -95,12 +111,34 @@ class VoiceAssistantApp(App):
         self.root = Builder.load_string(KV)
         self.tts = None
         self._tts_listener = None
+        self._tts_ready = False
+        self._pending_speech = None
+        self._last_status_raw = ""
         if platform == "android":
             Clock.schedule_once(self._init_android, 1)
         return self.root
 
-    def set_status(self, value):
-        self.root.ids.status.text = value
+    def shape_rtl(self, value):
+        return shape_rtl(value)
+
+    def set_status(self, value, speak=False):
+        self._last_status_raw = str(value)
+        self.root.ids.status.text = shape_rtl(value)
+        if speak:
+            self._pending_speech = str(value)
+            self._speak_when_ready()
+
+    def _speak_when_ready(self):
+        if self.tts is None or not getattr(self, "_tts_ready", False):
+            return
+        message = getattr(self, "_pending_speech", None)
+        if not message:
+            return
+        self._pending_speech = None
+        try:
+            self.tts.speak(message, 0, None, "tabdeal-assistant")
+        except Exception:
+            self._pending_speech = message
 
     def _init_android(self, _dt):
         try:
@@ -118,7 +156,9 @@ class VoiceAssistantApp(App):
                 def onInit(self, status):
                     try:
                         if status == 0:
-                            app.tts.setLanguage(Locale("fa", "IR"))
+                            language_result = app.tts.setLanguage(Locale("fa", "IR"))
+                            app._tts_ready = language_result >= 0
+                            Clock.schedule_once(lambda _dt: app._speak_when_ready(), 0)
                     except Exception:
                         pass
 
@@ -175,12 +215,12 @@ class VoiceAssistantApp(App):
         elif any(word in normalized for word in ("چت جی پی تی", "chatgpt", "هوش مصنوعی")):
             self._launch_package("com.openai.chatgpt", "برای باز کردن ChatGPT تلاش می‌کنم.")
         elif any(word in text for word in ("سلام", "درود")):
-            self.set_status("سلام! آماده‌ام کمکت کنم.")
+            self.set_status("سلام! آماده‌ام کمکت کنم.", speak=True)
         elif any(word in text for word in ("ساعت", "زمان")):
             from datetime import datetime
-            self.set_status("زمان فعلی دستگاه: " + datetime.now().strftime("%H:%M"))
+            self.set_status("زمان فعلی دستگاه: " + datetime.now().strftime("%H:%M"), speak=True)
         else:
-            self.set_status("فرمان دریافت شد: " + text + "؛ برای اجرای این کار هنوز باید قابلیت مربوطه اضافه شود.")
+            self.set_status("فرمان دریافت شد: " + text + "؛ برای اجرای این کار هنوز باید قابلیت مربوطه اضافه شود.", speak=True)
 
     def _launch_package(self, package_name, message):
         if platform != "android":
@@ -204,7 +244,7 @@ class VoiceAssistantApp(App):
             self.set_status("موتور گفتار هنوز آماده نیست.")
             return
         try:
-            self.tts.speak(str(message), 0, None, "tabdeal-assistant")
+            self.tts.speak(str(getattr(self, "_last_status_raw", message)), 0, None, "tabdeal-assistant")
         except Exception as exc:
             self.set_status("پخش صدا ناموفق بود: " + str(exc)[:100])
 
