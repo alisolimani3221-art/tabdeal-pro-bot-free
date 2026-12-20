@@ -410,7 +410,7 @@ class VoiceAssistantApp(App):
             intent.setAction("org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS")
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
             activity.startActivity(intent)
-            self.set_status("درخواست بازکردن مرکز عیب‌یابی فیوچرز ارسال شد.", speak=True)
+            self.set_status("مرکز عیب‌یابی فیوچرز باز می‌شود؛ برای انتقال گزارش، دکمه ارسال به ChatGPT را بزن و ارسال را در برنامه تأیید کن.", speak=True)
         except Exception as exc:
             self.set_status("بازکردن مرکز عیب‌یابی ناموفق بود: " + str(exc)[:110], speak=True)
 
