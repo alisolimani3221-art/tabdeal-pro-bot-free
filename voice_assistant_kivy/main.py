@@ -79,15 +79,12 @@ BoxLayout:
         font_name: "PersianNoto"
         size_hint_y: None
         height: "64dp"
-    TextInput:
-        id: command
-        hint_text: "متن فرمان را اینجا بنویس"
+    Button:
+        text: app.shape_rtl("نوشتن فرمان فارسی")
         font_name: "PersianNoto"
-        halign: "right"
-        base_direction: "rtl"
-        multiline: False
         size_hint_y: None
         height: "52dp"
+        on_release: app.open_native_text_input()
     Button:
         text: app.shape_rtl("شروع صحبت و فعال‌سازی پس‌زمینه")
         font_name: "PersianNoto"
@@ -132,6 +129,8 @@ class VoiceAssistantApp(App):
         self._tts_ready = False
         self._pending_speech = None
         self._last_status_raw = ""
+        self._native_dialog = None
+        self._native_dialog_listeners = []
         if platform == "android":
             Clock.schedule_once(self._init_android, 1)
         return self.root
@@ -187,6 +186,66 @@ class VoiceAssistantApp(App):
         except Exception as exc:
             self.set_status("امکانات صوتی آماده نشد: " + str(exc)[:100])
 
+    def open_native_text_input(self):
+        """Use Android's native EditText so Persian shaping and RTL editing work correctly."""
+        if platform != "android":
+            self.set_status("ورود متن فارسی در این نسخه روی اندروید فعال است.")
+            return
+        try:
+            from jnius import autoclass, PythonJavaClass, java_method
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            EditText = autoclass("android.widget.EditText")
+            AlertDialog = autoclass("android.app.AlertDialog")
+            View = autoclass("android.view.View")
+            Gravity = autoclass("android.view.Gravity")
+            InputType = autoclass("android.text.InputType")
+            Locale = autoclass("java.util.Locale")
+            edit = EditText(PythonActivity.mActivity)
+            edit.setSingleLine(True)
+            edit.setHint("فرمان را به فارسی بنویسید")
+            edit.setTextDirection(View.TEXT_DIRECTION_RTL)
+            edit.setLayoutDirection(View.LAYOUT_DIRECTION_RTL)
+            edit.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL)
+            edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+            try:
+                edit.setTextLocale(Locale("fa", "IR"))
+            except Exception:
+                pass
+            try:
+                font_path = os.path.join(BASE_DIR, "assets", "NotoSansArabic-Regular.ttf")
+                if os.path.isfile(font_path):
+                    Typeface = autoclass("android.graphics.Typeface")
+                    edit.setTypeface(Typeface.createFromFile(font_path))
+            except Exception:
+                pass
+            app = self
+
+            class PositiveListener(PythonJavaClass):
+                __javainterfaces__ = ["android/content/DialogInterface$OnClickListener"]
+                __javacontext__ = "app"
+
+                @java_method("(Landroid/content/DialogInterface;I)V")
+                def onClick(self, dialog, which):
+                    try:
+                        value = str(edit.getText().toString())
+                        Clock.schedule_once(lambda _dt: app.run_command(value), 0)
+                    except Exception as exc:
+                        Clock.schedule_once(lambda _dt: app.set_status("خواندن متن ناموفق بود: " + str(exc)[:100]), 0)
+
+            positive = PositiveListener()
+            self._native_dialog_listeners = [positive]
+            builder = AlertDialog.Builder(PythonActivity.mActivity)
+            builder.setTitle("فرمان فارسی")
+            builder.setView(edit)
+            builder.setPositiveButton("اجرا", positive)
+            builder.setNegativeButton("انصراف", None)
+            self._native_dialog = builder.create()
+            self._native_dialog.show()
+            edit.requestFocus()
+            self.set_status("فرمان را در کادر فارسی اندروید بنویس.")
+        except Exception as exc:
+            self.set_status("باز کردن کادر فارسی ناموفق بود: " + str(exc)[:140])
+
     def start_listening(self):
         """Start the persistent microphone service after Android permission callback."""
         if platform != "android":
@@ -198,16 +257,24 @@ class VoiceAssistantApp(App):
 
             def _start(*permission_results):
                 try:
-                    # python-for-android calls callbacks as (permissions, grant_results).
-                    grants = permission_results[1] if len(permission_results) > 1 else None
-                    if grants is not None:
-                        try:
-                            mic_granted = int(grants[0]) == 0
-                        except Exception:
-                            mic_granted = bool(grants[0]) if grants else False
-                        if not mic_granted:
-                            self.set_status("مجوز میکروفون داده نشد؛ از تنظیمات گوشی اجازه میکروفون را فعال کن.")
-                            return
+                    # Query Android's actual permission state. Callback payloads vary
+                    # between python-for-android versions (bool vs integer result codes).
+                    try:
+                        from android.permissions import check_permission
+                        mic_granted = bool(check_permission(Permission.RECORD_AUDIO))
+                    except Exception:
+                        grants = permission_results[1] if len(permission_results) > 1 else None
+                        result = grants[0] if grants else None
+                        if isinstance(result, bool):
+                            mic_granted = result
+                        else:
+                            try:
+                                mic_granted = int(result) == 0
+                            except Exception:
+                                mic_granted = str(result).strip().lower() in ("true", "granted", "permission_granted")
+                    if not mic_granted:
+                        self.set_status("مجوز میکروفون واقعاً فعال نیست؛ از تنظیمات برنامه اجازه میکروفون را بررسی کن.")
+                        return
 
                     PythonActivity = autoclass("org.kivy.android.PythonActivity")
                     VoiceService = autoclass("org.tabdeal.voiceassistant.ServiceVoice")
@@ -216,8 +283,9 @@ class VoiceAssistantApp(App):
                 except Exception as exc:
                     self.set_status("شروع سرویس گفتار ناموفق بود: " + str(exc)[:160])
 
-            # Microphone is required; notification permission is optional on Android 13+.
-            request_permissions([Permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"], _start)
+            # Request only the required microphone permission. Notification permission
+            # is optional and must not be confused with the microphone grant result.
+            request_permissions([Permission.RECORD_AUDIO], _start)
             self.set_status("در حال دریافت مجوز میکروفون…")
         except Exception as exc:
             self.set_status("مجوز یا سرویس میکروفون آماده نیست: " + str(exc)[:160])
@@ -245,7 +313,6 @@ class VoiceAssistantApp(App):
             results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             if results and results.size() > 0:
                 phrase = str(results.get(0))
-                self.root.ids.command.text = phrase
                 self.run_command(phrase)
         except Exception as exc:
             self.set_status("خواندن نتیجه گفتار ناموفق بود: " + str(exc)[:100])
