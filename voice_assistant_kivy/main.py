@@ -220,20 +220,33 @@ class VoiceAssistantApp(App):
             self.set_status("امکانات صوتی آماده نشد: " + str(exc)[:100])
 
     def open_native_text_input(self):
-        """Use Android's native EditText so Persian shaping and RTL editing work correctly."""
+        """Open a native Android text dialog without AlertDialog.Builder."""
         if platform != "android":
             self.set_status("ورود متن فارسی در این نسخه روی اندروید فعال است.")
             return
         try:
             from jnius import autoclass, PythonJavaClass, java_method
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Dialog = autoclass("android.app.Dialog")
             EditText = autoclass("android.widget.EditText")
-            AlertDialogBuilder = autoclass("android.app.AlertDialog$Builder")
+            LinearLayout = autoclass("android.widget.LinearLayout")
+            Button = autoclass("android.widget.Button")
             View = autoclass("android.view.View")
             Gravity = autoclass("android.view.Gravity")
             InputType = autoclass("android.text.InputType")
+            Window = autoclass("android.view.WindowManager$LayoutParams")
+            InputMethodManager = autoclass("android.view.inputmethod.InputMethodManager")
             Locale = autoclass("java.util.Locale")
-            edit = EditText(PythonActivity.mActivity)
+
+            activity = PythonActivity.mActivity
+            dialog = Dialog(activity)
+            dialog.setTitle("فرمان فارسی")
+
+            layout = LinearLayout(activity)
+            layout.setOrientation(LinearLayout.VERTICAL)
+            layout.setPadding(24, 18, 24, 12)
+
+            edit = EditText(activity)
             edit.setSingleLine(True)
             edit.setTextDirection(View.TEXT_DIRECTION_RTL)
             edit.setLayoutDirection(View.LAYOUT_DIRECTION_RTL)
@@ -250,40 +263,58 @@ class VoiceAssistantApp(App):
                     edit.setTypeface(Typeface.createFromFile(font_path))
             except Exception:
                 pass
-            app = self
+            layout.addView(edit, LinearLayout.LayoutParams(-1, -2))
 
+            buttons = LinearLayout(activity)
+            buttons.setOrientation(LinearLayout.HORIZONTAL)
+            buttons.setGravity(Gravity.RIGHT)
+
+            app = self
             class PositiveListener(PythonJavaClass):
-                __javainterfaces__ = ["android/content/DialogInterface$OnClickListener"]
+                __javainterfaces__ = ["android/view/View$OnClickListener"]
                 __javacontext__ = "app"
 
-                @java_method("(Landroid/content/DialogInterface;I)V")
-                def onClick(self, dialog, which):
+                @java_method("(Landroid/view/View;)V")
+                def onClick(self, view):
                     try:
-                        value = str(edit.getText().toString())
+                        value = str(edit.getText().toString()).replace("ي", "ی").replace("ك", "ک")
                         app._last_command = value
+                        dialog.dismiss()
                         Clock.schedule_once(lambda _dt: app.run_command(value), 0)
                     except Exception as exc:
-                        Clock.schedule_once(lambda _dt: app.set_status("خواندن متن ناموفق بود: " + str(exc)[:100]), 0)
+                        Clock.schedule_once(lambda _dt, msg=str(exc): app.set_status("خواندن متن ناموفق بود: " + msg[:100]), 0)
+
+            class NegativeListener(PythonJavaClass):
+                __javainterfaces__ = ["android/view/View$OnClickListener"]
+                __javacontext__ = "app"
+
+                @java_method("(Landroid/view/View;)V")
+                def onClick(self, view):
+                    dialog.dismiss()
 
             positive = PositiveListener()
-            self._native_dialog_listeners = [positive]
-            builder = AlertDialogBuilder(PythonActivity.mActivity)
-            builder.setTitle("فرمان فارسی")
-            builder.setView(edit)
-            builder.setPositiveButton("اجرا", positive)
-            builder.setNegativeButton("انصراف", None)
-            self._native_dialog = builder.create()
-            self._native_dialog.show()
+            negative = NegativeListener()
+            self._native_dialog_listeners = [positive, negative]
+
+            run_button = Button(activity)
+            run_button.setText("اجرا")
+            run_button.setOnClickListener(positive)
+            cancel_button = Button(activity)
+            cancel_button.setText("انصراف")
+            cancel_button.setOnClickListener(negative)
+            buttons.addView(cancel_button, LinearLayout.LayoutParams(-2, -2))
+            buttons.addView(run_button, LinearLayout.LayoutParams(-2, -2))
+            layout.addView(buttons, LinearLayout.LayoutParams(-1, -2))
+
+            dialog.setContentView(layout)
+            self._native_dialog = dialog
+            dialog.show()
             edit.requestFocus()
             try:
-                # Explicitly open the keyboard; requestFocus alone is not reliable
-                # for EditText hosted inside a Kivy Activity dialog.
-                Window = autoclass("android.view.WindowManager$LayoutParams")
-                self._native_dialog.getWindow().setSoftInputMode(
+                dialog.getWindow().setSoftInputMode(
                     Window.SOFT_INPUT_STATE_ALWAYS_VISIBLE | Window.SOFT_INPUT_ADJUST_RESIZE
                 )
-                InputMethodManager = autoclass("android.view.inputmethod.InputMethodManager")
-                imm = PythonActivity.mActivity.getSystemService("input_method")
+                imm = activity.getSystemService("input_method")
                 Clock.schedule_once(
                     lambda _dt: imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT), 0.25
                 )
