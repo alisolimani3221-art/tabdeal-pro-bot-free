@@ -6,13 +6,22 @@ from kivy.utils import platform
 from kivy.core.text import LabelBase
 from kivy.resources import resource_find, resource_add_path
 import os
+import sys
 
+# Match Futures Analyzer: load the bundled, tested RTL libraries before any system package.
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+VENDOR_DIR = os.path.join(BASE_DIR, "vendor")
+if os.path.isdir(VENDOR_DIR) and VENDOR_DIR not in sys.path:
+    sys.path.insert(0, VENDOR_DIR)
+
+RTL_IMPORT_ERROR = None
 try:
     import arabic_reshaper
     from bidi.algorithm import get_display
-except Exception:
+except Exception as exc:
     arabic_reshaper = None
     get_display = None
+    RTL_IMPORT_ERROR = "{}: {}".format(type(exc).__name__, str(exc)[:180])
 
 # Register bundled fonts before parsing KV; otherwise PersianNoto can abort startup.
 def _register_app_fonts():
