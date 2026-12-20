@@ -112,11 +112,21 @@ jobs:
           grep -qi 'vendor/bidi' /tmp/voice-private-files.txt
           # Python recipes are verified in the successful p4a distribution build;
           # do not assume their internal private.tar path layout.
+          # Verify APK signature and ensure it matches the restored persistent keystore.
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
+          EXPECTED="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA256:/{gsub(":","",$2); print tolower($2); exit}')"
+          ACTUAL="$(awk '/Signer #1 certificate SHA-256 digest:/{print tolower($NF); exit}' /tmp/apk-signing.txt)"
+          test -n "$EXPECTED"
+          test -n "$ACTUAL"
+          test "$EXPECTED" = "$ACTUAL"
+          echo "APK signer matches restored persistent keystore: $ACTUAL"
           sha256sum "$APK"
       - name: Upload direct installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: Voice-Assistant-Kivy-0.1.26-APK
+          name: Voice-Assistant-Kivy-0.1.27-APK
           path: voice_assistant_kivy/bin/*.apk
           if-no-files-found: error
           retention-days: 14
