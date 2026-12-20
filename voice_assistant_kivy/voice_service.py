@@ -201,7 +201,7 @@ def _launch_futures(open_diagnostics=False):
                 intent.setAction("org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS")
             service.startActivity(intent)
             if open_diagnostics:
-                _speak("درخواست بازکردن مرکز عیب‌یابی فیوچرز ارسال شد")
+                _speak("مرکز عیب‌یابی باز می‌شود؛ برای ارسال گزارش دکمه ارسال به ChatGPT را بزن و ارسال را تأیید کن")
             else:
                 _speak("برنامه فیوچرز باز شد")
         else:
