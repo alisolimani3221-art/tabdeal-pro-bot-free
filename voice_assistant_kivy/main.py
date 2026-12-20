@@ -4,7 +4,34 @@ from kivy.lang import Builder
 from kivy.clock import Clock
 from kivy.utils import platform
 from kivy.core.text import LabelBase
-from kivy.resources import resource_find
+from kivy.resources import resource_find, resource_add_path
+import os
+
+# Register bundled fonts before parsing KV; otherwise PersianNoto can abort startup.
+def _register_app_fonts():
+    base = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(base, "assets", "NotoSansArabic-Regular.ttf"),
+        os.path.join(base, "NotoSansArabic-Regular.ttf"),
+        os.path.join(base, "assets", "NotoNaskhArabic-Regular.ttf"),
+        os.path.join(base, "NotoNaskhArabic-Regular.ttf"),
+    ]
+    for font_path in candidates:
+        if os.path.isfile(font_path):
+            try:
+                resource_add_path(os.path.dirname(font_path))
+                LabelBase.register(name="PersianNoto", fn_regular=font_path,
+                                   fn_bold=font_path, fn_italic=font_path,
+                                   fn_bolditalic=font_path)
+                LabelBase.register(name="Roboto", fn_regular=font_path,
+                                   fn_bold=font_path, fn_italic=font_path,
+                                   fn_bolditalic=font_path)
+                return True
+            except Exception:
+                continue
+    return False
+
+_FONT_READY = _register_app_fonts()
 
 KV = r"""
 BoxLayout:
