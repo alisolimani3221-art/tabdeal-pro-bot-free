@@ -155,9 +155,14 @@ class VoiceAssistantApp(App):
             return
         self._pending_speech = None
         try:
-            self.tts.speak(message, 0, None, "tabdeal-assistant")
-        except Exception:
+            from jnius import autoclass
+            HashMap = autoclass("java.util.HashMap")
+            params = HashMap()
+            params.put("utteranceId", "tabdeal-assistant")
+            self.tts.speak(str(message), 0, params)
+        except Exception as exc:
             self._pending_speech = message
+            Clock.schedule_once(lambda _dt, msg=str(exc): self.set_status("پخش صدا ناموفق بود: " + msg[:100]), 0)
 
     def _init_android(self, _dt):
         try:
@@ -390,11 +395,21 @@ class VoiceAssistantApp(App):
             self.set_status("باز کردن برنامه ناموفق بود: " + str(exc)[:100])
 
     def speak(self, message):
+        raw_message = str(getattr(self, "_last_status_raw", message))
         if self.tts is None:
-            self.set_status("موتور گفتار هنوز آماده نیست.")
+            self._pending_speech = raw_message
+            self.set_status("موتور گفتار هنوز آماده نیست؛ پاسخ پس از آماده‌شدن پخش می‌شود.")
+            return
+        if not self._tts_ready:
+            self._pending_speech = raw_message
+            self.set_status("موتور گفتار در حال آماده‌شدن است؛ پاسخ در صف پخش قرار گرفت.")
             return
         try:
-            self.tts.speak(str(getattr(self, "_last_status_raw", message)), 0, None, "tabdeal-assistant")
+            from jnius import autoclass
+            HashMap = autoclass("java.util.HashMap")
+            params = HashMap()
+            params.put("utteranceId", "tabdeal-assistant")
+            self.tts.speak(raw_message, 0, params)
         except Exception as exc:
             self.set_status("پخش صدا ناموفق بود: " + str(exc)[:100])
 
