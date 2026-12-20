@@ -191,17 +191,23 @@ def _speak(text):
         _log_tts("speak setup exception: " + traceback.format_exc())
         _schedule_restart(1200)
 
-def _launch_futures():
+def _launch_futures(open_diagnostics=False):
     try:
         pm = service.getPackageManager()
         intent = pm.getLaunchIntentForPackage("org.tabdeal.futuresanalyzer")
         if intent is not None:
-            intent.addFlags(0x10000000)
+            intent.addFlags(0x10000000 | 0x20000000)
+            if open_diagnostics:
+                intent.setAction("org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS")
             service.startActivity(intent)
-            _speak("برنامه فیوچرز باز شد")
+            if open_diagnostics:
+                _speak("درخواست بازکردن مرکز عیب‌یابی فیوچرز ارسال شد")
+            else:
+                _speak("برنامه فیوچرز باز شد")
         else:
             _speak("برنامه فیوچرز نصب نیست")
-    except Exception:
+    except Exception as exc:
+        _log_tts("launch Futures failed: " + str(exc)[:160])
         _speak("باز کردن فیوچرز انجام نشد")
 
 def _handle_phrase(phrase):
@@ -223,7 +229,9 @@ def _handle_phrase(phrase):
         except Exception:
             pass
         return
-    if "فیوچرز" in normalized or "futures" in normalized or "بازار" in normalized:
+    if any(x in normalized for x in ("برو مرکز عیب‌یابی", "مرکز عیب‌یابی", "گزارش فیوچرز", "گزارش عیب‌یابی")):
+        _launch_futures(open_diagnostics=True)
+    elif "فیوچرز" in normalized or "futures" in normalized or "بازار" in normalized:
         _launch_futures()
     elif "سلام" in normalized:
         _speak("سلام، آماده اجرای فرمان هستم")
