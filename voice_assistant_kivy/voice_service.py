@@ -14,6 +14,9 @@ recognizer = None
 listener = None
 handler = None
 restart_runnable = None
+restart_pending = False
+is_speaking = False
+utterance_listener = None
 tts = None
 _tts_listener = None
 _tts_ready = False
@@ -29,14 +32,59 @@ def _log_tts(message):
         pass
 
 def _say_now(message):
-    """Use the broadly compatible legacy Android TTS overload."""
-    global tts
+    """Pause recognition while TTS speaks; resume only after playback finishes."""
+    global tts, is_speaking
     try:
+        is_speaking = True
+        if handler is not None and recognizer is not None:
+            handler.post(_cancel_recognition)
         HashMap = autoclass("java.util.HashMap")
-        result = tts.speak(str(message), 0, HashMap())
+        params = HashMap()
+        params.put("utteranceId", "assistant-response")
+        result = tts.speak(str(message), 0, params)
         _log_tts("speak result=" + str(result))
+        if int(result) != 0:
+            is_speaking = False
+            _schedule_restart(1200)
     except Exception:
+        is_speaking = False
         _log_tts("speak exception: " + traceback.format_exc())
+        _schedule_restart(1500)
+
+def _cancel_recognition():
+    try:
+        if recognizer is not None:
+            recognizer.cancel()
+    except Exception:
+        pass
+
+def _speech_finished():
+    global is_speaking
+    is_speaking = False
+    _log_tts("speech playback finished")
+    _schedule_restart(450)
+
+def _install_utterance_listener():
+    global utterance_listener
+    try:
+        class Playback(PythonJavaClass):
+            __javainterfaces__ = ["android/speech/tts/UtteranceProgressListener"]
+            __javacontext__ = "app"
+            @java_method("(Ljava/lang/String;)V")
+            def onStart(self, utteranceId):
+                _log_tts("utterance started")
+            @java_method("(Ljava/lang/String;)V")
+            def onDone(self, utteranceId):
+                if handler is not None:
+                    handler.post(_speech_finished)
+            @java_method("(Ljava/lang/String;I)V")
+            def onError(self, utteranceId, errorCode):
+                if handler is not None:
+                    handler.post(_speech_finished)
+        utterance_listener = Playback()
+        tts.setOnUtteranceProgressListener(utterance_listener)
+    except Exception:
+        _log_tts("utterance listener setup failed: " + traceback.format_exc())
 
 def _speak(text):
     global tts, _tts_listener, _tts_ready, _tts_pending
@@ -61,17 +109,18 @@ def _speak(text):
                         # Try the regional Persian voice, then generic Persian.
                         result = tts.setLanguage(Locale("fa", "IR"))
                         _log_tts("fa-IR language result=" + str(result))
-                        if result < -1:
+                        if result < 0:
                             result = tts.setLanguage(Locale("fa"))
                             _log_tts("fa language result=" + str(result))
-                        # If Persian voice data is absent, use the device default
-                        # rather than silently producing no sound at all.
-                        if result < -1:
+                        # Both missing data (-1) and unsupported language (-2) fail.
+                        if result < 0:
                             result = tts.setLanguage(Locale.getDefault())
                             _log_tts("default language result=" + str(result))
-                        _tts_ready = result >= -1
+                        _tts_ready = result >= 0
                         tts.setSpeechRate(0.92)
                         tts.setPitch(1.0)
+                        if _tts_ready:
+                            _install_utterance_listener()
                         if _tts_ready and _tts_pending:
                             pending = _tts_pending
                             _tts_pending = None
@@ -135,9 +184,10 @@ def _handle_phrase(phrase):
         _speak("فرمان دریافت شد")
 
 def _schedule_restart(delay=900):
-    if not RUNNING or handler is None or restart_runnable is None:
+    if not RUNNING or is_speaking or handler is None or restart_runnable is None:
         return
     try:
+        handler.removeCallbacks(restart_runnable)
         handler.postDelayed(restart_runnable, delay)
     except Exception:
         pass
@@ -177,7 +227,8 @@ def main():
             __javacontext__ = "app"
             @java_method("()V")
             def run(self):
-                _start_recognition()
+                if RUNNING and not is_speaking:
+                    _start_recognition()
         restart_runnable = Restart()
 
         class Recognition(PythonJavaClass):
@@ -195,7 +246,8 @@ def main():
             def onEndOfSpeech(self): pass
             @java_method("(I)V")
             def onError(self, error):
-                _schedule_restart(1000 if error in (6, 7, 8) else 1600)
+                _log_tts("recognition error=" + str(error))
+                _schedule_restart(2500 if error == 8 else 1200)
             @java_method("(Landroid/os/Bundle;)V")
             def onResults(self, results):
                 try:
@@ -205,7 +257,8 @@ def main():
                         _handle_phrase(str(phrases.get(0)))
                 except Exception:
                     pass
-                _schedule_restart(700)
+                if not is_speaking:
+                    _schedule_restart(900)
             @java_method("(Landroid/os/Bundle;)V")
             def onPartialResults(self, results): pass
             @java_method("(ILandroid/os/Bundle;)V")
@@ -222,7 +275,13 @@ def main():
             pass
     finally:
         try:
+            if handler is not None and restart_runnable is not None:
+                handler.removeCallbacks(restart_runnable)
+        except Exception:
+            pass
+        try:
             if recognizer is not None:
+                recognizer.cancel()
                 recognizer.destroy()
         except Exception:
             pass
