@@ -5615,7 +5615,34 @@ class FuturesAnalyzerApp(App):
         Clock.schedule_once(check, max(0.2, float(delay)))
         return True
 
+    def _consume_assistant_diagnostics_intent(self, _dt=0):
+        """Handle the assistant's explicit request to show read-only diagnostics."""
+        try:
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            intent = activity.getIntent()
+            if intent is None:
+                return False
+            action = str(intent.getAction() or "")
+            if action != "org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS":
+                return False
+            # Consume the action before opening the popup to avoid reopening it
+            # on every subsequent resume.
+            intent.setAction("")
+            Clock.schedule_once(lambda _when: self.open_diagnostics(None), 0.45)
+            return True
+        except Exception as exc:
+            try:
+                self.update_auto_status(
+                    "دریافت فرمان دستیار ناموفق بود: " + type(exc).__name__
+                )
+            except Exception:
+                pass
+            return False
+
     def on_resume(self):
+        # An explicit assistant intent may arrive while Futures was in background.
+        Clock.schedule_once(self._consume_assistant_diagnostics_intent, 0.25)
         # Resume the previously selected mode. A persisted stopped state always
         # wins; paper mode may restart only as paper, never as a live exchange order.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
@@ -5659,6 +5686,8 @@ class FuturesAnalyzerApp(App):
             return None
 
     def _on_start_unprotected(self):
+        # Cold-start assistant deep links are consumed after the UI has been built.
+        Clock.schedule_once(self._consume_assistant_diagnostics_intent, 0.8)
         # Stop a stale keepalive only when this process has no live market worker.
         # If the Activity is recreated while the same-process worker is alive,
         # keep its foreground service and avoid dropping the CPU lock.
