@@ -40,9 +40,10 @@ def _say_now(message):
     try:
         if handler is None or speech_start_runnable is None:
             _cancel_recognition()
-            Bundle = autoclass("android.os.Bundle")
-            params = Bundle()
-            result = tts.speak(str(message), 0, params, "assistant-response")
+            HashMap = autoclass("java.util.HashMap")
+            params = HashMap()
+            params.put("utteranceId", "assistant-response")
+            result = tts.speak(str(message), 0, params)
             if int(result) != 0:
                 _log_tts("speak failed result=" + str(result))
                 is_speaking = False
@@ -71,9 +72,10 @@ def _begin_speech():
             is_speaking = False
             _schedule_restart(500)
             return
-        Bundle = autoclass("android.os.Bundle")
-        params = Bundle()
-        result = tts.speak(str(message), 0, params, "assistant-response")
+        HashMap = autoclass("java.util.HashMap")
+        params = HashMap()
+        params.put("utteranceId", "assistant-response")
+        result = tts.speak(str(message), 0, params)
         _log_tts("speak result=" + str(result))
         if int(result) != 0:
             is_speaking = False
