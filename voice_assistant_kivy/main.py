@@ -186,24 +186,39 @@ class VoiceAssistantApp(App):
             self.set_status("امکانات صوتی آماده نشد: " + str(exc)[:100])
 
     def start_listening(self):
-        """Start a persistent microphone foreground service; no Google popup per command."""
+        """Start the persistent microphone service after Android permission callback."""
         if platform != "android":
             self.set_status("سرویس گفتار پس‌زمینه فقط روی اندروید فعال است.")
             return
         try:
             from android.permissions import request_permissions, Permission
             from jnius import autoclass
-            def _start(_permissions=None):
+
+            def _start(*permission_results):
                 try:
+                    # python-for-android calls callbacks as (permissions, grant_results).
+                    grants = permission_results[1] if len(permission_results) > 1 else None
+                    if grants is not None:
+                        try:
+                            mic_granted = int(grants[0]) == 0
+                        except Exception:
+                            mic_granted = bool(grants[0]) if grants else False
+                        if not mic_granted:
+                            self.set_status("مجوز میکروفون داده نشد؛ از تنظیمات گوشی اجازه میکروفون را فعال کن.")
+                            return
+
                     PythonActivity = autoclass("org.kivy.android.PythonActivity")
                     VoiceService = autoclass("org.tabdeal.voiceassistant.ServiceVoice")
                     VoiceService.start(PythonActivity.mActivity, "")
-                    self.set_status("دستیار در پس‌زمینه فعال شد؛ فرمان فارسی‌ات را بگو.")
+                    self.set_status("درخواست شروع شنود ارسال شد؛ حالا یک جمله بگو.")
                 except Exception as exc:
-                    self.set_status("راه‌اندازی سرویس پس‌زمینه ناموفق بود: " + str(exc)[:120])
+                    self.set_status("شروع سرویس گفتار ناموفق بود: " + str(exc)[:160])
+
+            # Microphone is required; notification permission is optional on Android 13+.
             request_permissions([Permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"], _start)
+            self.set_status("در حال دریافت مجوز میکروفون…")
         except Exception as exc:
-            self.set_status("مجوز یا سرویس میکروفون آماده نیست: " + str(exc)[:120])
+            self.set_status("مجوز یا سرویس میکروفون آماده نیست: " + str(exc)[:160])
 
     def stop_voice_service(self):
         if platform != "android":
