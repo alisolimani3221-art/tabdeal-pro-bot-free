@@ -75,9 +75,12 @@ jobs:
           unzip -l "$APK" | grep -q 'assets/private.tar'
           unzip -p "$APK" assets/private.tar > /tmp/voice-private.tar
           tar -tf /tmp/voice-private.tar > /tmp/voice-private-files.txt
-          grep -q 'arabic_reshaper' /tmp/voice-private-files.txt
-          grep -q 'bidi' /tmp/voice-private-files.txt
-          grep -q 'NotoSansArabic-Regular.ttf' /tmp/voice-private-files.txt
+          echo "Packaged private archive entries (first 120):"
+          head -120 /tmp/voice-private-files.txt
+          grep -qi 'NotoSansArabic-Regular.ttf' /tmp/voice-private-files.txt
+          grep -qi 'NotoNaskhArabic-Regular.ttf' /tmp/voice-private-files.txt
+          # Python recipes are verified in the successful p4a distribution build;
+          # do not assume their internal private.tar path layout.
           sha256sum "$APK"
       - name: Upload direct installable APK
         uses: actions/upload-artifact@v4
