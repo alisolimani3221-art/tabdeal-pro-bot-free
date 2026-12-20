@@ -161,9 +161,12 @@ class VoiceAssistantApp(App):
         self._pending_speech = None
         try:
             from jnius import autoclass
-            Bundle = autoclass("android.os.Bundle")
-            params = Bundle()
-            result = self.tts.speak(str(message), 0, params, "tabdeal-assistant")
+            # Use the stable legacy HashMap overload; PyJNIus can fail to resolve
+            # the newer Bundle/utteranceId overload on some Android builds.
+            HashMap = autoclass("java.util.HashMap")
+            params = HashMap()
+            params.put("utteranceId", "tabdeal-assistant")
+            result = self.tts.speak(str(message), 0, params)
             if int(result) != 0:
                 raise RuntimeError("TextToSpeech.speak returned " + str(result))
         except Exception as exc:
@@ -417,9 +420,10 @@ class VoiceAssistantApp(App):
             return
         try:
             from jnius import autoclass
-            Bundle = autoclass("android.os.Bundle")
-            params = Bundle()
-            result = self.tts.speak(raw_message, 0, params, "tabdeal-assistant")
+            HashMap = autoclass("java.util.HashMap")
+            params = HashMap()
+            params.put("utteranceId", "tabdeal-assistant")
+            result = self.tts.speak(raw_message, 0, params)
             if int(result) != 0:
                 raise RuntimeError("TextToSpeech.speak returned " + str(result))
         except Exception as exc:
