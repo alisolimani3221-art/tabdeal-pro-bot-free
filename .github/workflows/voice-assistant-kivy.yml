@@ -1,0 +1,61 @@
+name: Build Voice Assistant APK (Futures packaging)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/voice-assistant-kivy-install-path
+    paths:
+      - "voice_assistant_kivy/**"
+      - ".github/workflows/voice-assistant-kivy.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Install Linux build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip autoconf automake autoconf-archive libtool libtool-bin pkg-config build-essential zlib1g-dev libncurses5-dev libffi-dev libssl-dev cmake
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Buildozer
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install buildozer==1.5.0 cython==0.29.36
+      - name: Build APK with the Futures Android toolchain
+        working-directory: voice_assistant_kivy
+        env:
+          BUILDOZER_WARN_ON_ROOT: "0"
+        run: buildozer -v android debug
+      - name: Verify APK archive and native ARM64 runtime
+        run: |
+          set -eu
+          APK="$(find voice_assistant_kivy/bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          test -s "$APK"
+          unzip -t "$APK"
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libpython'
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libmain.so'
+          unzip -l "$APK" | grep -q 'assets/private.tar'
+          sha256sum "$APK"
+      - name: Upload direct installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Voice-Assistant-Kivy-0.1.15-APK
+          path: voice_assistant_kivy/bin/*.apk
+          if-no-files-found: error
+          retention-days: 14
