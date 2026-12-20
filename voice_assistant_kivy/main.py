@@ -201,7 +201,7 @@ class VoiceAssistantApp(App):
                             Clock.schedule_once(lambda _dt: app.set_status("زبان گفتار روی گوشی پشتیبانی نمی‌شود؛ موتور گفتار را به‌روزرسانی کن."), 0)
                     except Exception as exc:
                         app._tts_ready = False
-                        Clock.schedule_once(lambda _dt: app.set_status("راه‌اندازی صدای پاسخ ناموفق بود: " + str(exc)[:100]), 0)
+                        Clock.schedule_once(lambda _dt, msg=str(exc): app.set_status("راه‌اندازی صدای پاسخ ناموفق بود: " + msg[:100]), 0)
 
             self._tts_listener = InitListener()
             # Prefer Samsung TTS on Galaxy devices, then fall back to Android's selected engine.
