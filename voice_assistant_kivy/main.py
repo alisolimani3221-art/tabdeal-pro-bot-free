@@ -102,7 +102,7 @@ BoxLayout:
         font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
-        on_release: app.run_command(root.ids.command.text)
+        on_release: app.run_last_command()
     Button:
         text: app.shape_rtl("خواندن پاسخ با صدا")
         font_name: "PersianNoto"
@@ -131,6 +131,7 @@ class VoiceAssistantApp(App):
         self._last_status_raw = ""
         self._native_dialog = None
         self._native_dialog_listeners = []
+        self._last_command = ""
         if platform == "android":
             Clock.schedule_once(self._init_android, 1)
         return self.root
@@ -202,7 +203,6 @@ class VoiceAssistantApp(App):
             Locale = autoclass("java.util.Locale")
             edit = EditText(PythonActivity.mActivity)
             edit.setSingleLine(True)
-            edit.setHint("فرمان را به فارسی بنویسید")
             edit.setTextDirection(View.TEXT_DIRECTION_RTL)
             edit.setLayoutDirection(View.LAYOUT_DIRECTION_RTL)
             edit.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL)
@@ -228,6 +228,7 @@ class VoiceAssistantApp(App):
                 def onClick(self, dialog, which):
                     try:
                         value = str(edit.getText().toString())
+                        app._last_command = value
                         Clock.schedule_once(lambda _dt: app.run_command(value), 0)
                     except Exception as exc:
                         Clock.schedule_once(lambda _dt: app.set_status("خواندن متن ناموفق بود: " + str(exc)[:100]), 0)
@@ -317,8 +318,15 @@ class VoiceAssistantApp(App):
         except Exception as exc:
             self.set_status("خواندن نتیجه گفتار ناموفق بود: " + str(exc)[:100])
 
+    def run_last_command(self):
+        if not self._last_command:
+            self.set_status("ابتدا از گزینه نوشتن فرمان فارسی یک فرمان وارد کن.")
+            return
+        self.run_command(self._last_command)
+
     def run_command(self, command):
         text = (command or "").strip()
+        self._last_command = text
         normalized = text.lower()
         if not text:
             self.set_status("اول یک فرمان بنویس یا صحبت کن.")
