@@ -228,7 +228,7 @@ class VoiceAssistantApp(App):
             from jnius import autoclass, PythonJavaClass, java_method
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             EditText = autoclass("android.widget.EditText")
-            AlertDialog = autoclass("android.app.AlertDialog")
+            AlertDialogBuilder = autoclass("android.app.AlertDialog$Builder")
             View = autoclass("android.view.View")
             Gravity = autoclass("android.view.Gravity")
             InputType = autoclass("android.text.InputType")
@@ -267,7 +267,7 @@ class VoiceAssistantApp(App):
 
             positive = PositiveListener()
             self._native_dialog_listeners = [positive]
-            builder = AlertDialog.Builder(PythonActivity.mActivity)
+            builder = AlertDialogBuilder(PythonActivity.mActivity)
             builder.setTitle("فرمان فارسی")
             builder.setView(edit)
             builder.setPositiveButton("اجرا", positive)
