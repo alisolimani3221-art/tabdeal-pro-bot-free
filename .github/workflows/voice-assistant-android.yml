@@ -33,49 +33,10 @@ jobs:
           test -d "$ANDROID_HOME/platform-tools"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - name: Build installer-compatibility APK
+      - name: Build installer APK
         working-directory: voice_assistant
         run: gradle --no-daemon clean assembleDebug
-      - name: Re-sign APK with explicit v1 and v2 schemes
-        run: |
-          set -eu
-          APK="voice_assistant/app/build/outputs/apk/debug/app-debug.apk"
-          KS="$HOME/.android/debug.keystore"
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$KS" ]; then
-            keytool -genkeypair -v -keystore "$KS" -storepass android \
-              -alias androiddebugkey -keypass android \
-              -dname "CN=Android Debug,O=Android,C=US" \
-              -keyalg RSA -keysize 2048 -validity 10000
-          fi
-          # Rebuild the APK archive without Gradle's old JAR signature files.
-          python3 - "$APK" <<'PY'
-          import os, sys, zipfile
-          apk = sys.argv[1]
-          tmp = apk + ".unsigned"
-          with zipfile.ZipFile(apk, "r") as src, zipfile.ZipFile(tmp, "w") as dst:
-              for item in src.infolist():
-                  upper = item.filename.upper()
-                  leaf = upper.rsplit("/", 1)[-1]
-                  if upper.startswith("META-INF/") and (leaf == "MANIFEST.MF" or leaf.endswith((".SF", ".RSA", ".DSA", ".EC"))):
-                      continue
-                  dst.writestr(item, src.read(item.filename))
-          with zipfile.ZipFile(tmp, "r") as check:
-              stale = [n for n in check.namelist() if n.upper().startswith("META-INF/") and (n.upper().rsplit("/", 1)[-1] == "MANIFEST.MF" or n.upper().rsplit("/", 1)[-1].endswith((".SF", ".RSA", ".DSA", ".EC")))]
-          if stale:
-              raise SystemExit("Stale JAR signature files remain: " + repr(stale))
-          os.replace(tmp, apk)
-          PY
-          # Restore APK alignment after rebuilding the ZIP archive, before signing.
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 "$APK" "$APK.aligned"
-          mv "$APK.aligned" "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
-            --ks "$KS" --ks-key-alias androiddebugkey \
-            --ks-pass pass:android --key-pass pass:android \
-            --v1-signing-enabled true --v2-signing-enabled true \
-            --out "$APK.signed" "$APK"
-          mv "$APK.signed" "$APK"
-      - name: Verify APK package, alignment, and signatures
+      - name: Verify APK package, alignment, and Android 13 signature
         run: |
           set -eu
           APK="voice_assistant/app/build/outputs/apk/debug/app-debug.apk"
@@ -84,14 +45,13 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
           VERIFY="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" 2>&1)"
           echo "$VERIFY"
-          echo "$VERIFY" | grep -q "Verified using v1 scheme (JAR signing): true"
           echo "$VERIFY" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
           test -s "$APK"
           sha256sum "$APK"
-      - name: Upload installer-compatibility APK
+      - name: Upload installer APK
         uses: actions/upload-artifact@v4
         with:
-          name: voice-assistant-0.1.12-v1v2-clean-signing-android13-apk
+          name: voice-assistant-0.1.13-android13-v2-apk
           path: voice_assistant/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
