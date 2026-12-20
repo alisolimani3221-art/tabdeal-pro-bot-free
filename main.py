@@ -5649,7 +5649,11 @@ class FuturesAnalyzerApp(App):
 
     def on_resume(self):
         # An explicit assistant intent may arrive while Futures was in background.
-        Clock.schedule_once(self._consume_assistant_diagnostics_intent, 0.25)
+        consume_assistant_intent = getattr(
+            self, "_consume_assistant_diagnostics_intent", None
+        )
+        if callable(consume_assistant_intent):
+            Clock.schedule_once(consume_assistant_intent, 0.25)
         # Resume the previously selected mode. A persisted stopped state always
         # wins; paper mode may restart only as paper, never as a live exchange order.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
@@ -5694,7 +5698,11 @@ class FuturesAnalyzerApp(App):
 
     def _on_start_unprotected(self):
         # Cold-start assistant deep links are consumed after the UI has been built.
-        Clock.schedule_once(self._consume_assistant_diagnostics_intent, 0.8)
+        consume_assistant_intent = getattr(
+            self, "_consume_assistant_diagnostics_intent", None
+        )
+        if callable(consume_assistant_intent):
+            Clock.schedule_once(consume_assistant_intent, 0.8)
         # Stop a stale keepalive only when this process has no live market worker.
         # If the Activity is recreated while the same-process worker is alive,
         # keep its foreground service and avoid dropping the CPU lock.
