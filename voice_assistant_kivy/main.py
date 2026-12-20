@@ -214,10 +214,33 @@ class VoiceAssistantApp(App):
             # can leave initialization pending when that engine is missing/disabled.
             self._tts_engine_requested = "system-default"
             self.tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener)
+            # Detect engines that never deliver the asynchronous onInit callback.
+            Clock.schedule_once(self._tts_init_watchdog, 8.0)
             from android import activity
             activity.bind(on_activity_result=self._on_activity_result)
         except Exception as exc:
             self.set_status("امکانات صوتی آماده نشد: " + str(exc)[:100])
+
+    def _tts_init_watchdog(self, _dt):
+        if self._tts_ready:
+            return
+        try:
+            engine = self.tts.getDefaultEngine() if self.tts is not None else "unavailable"
+        except Exception:
+            engine = "unknown"
+        try:
+            engines = self.tts.getEngines() if self.tts is not None else []
+            engine_names = []
+            for item in engines:
+                try:
+                    engine_names.append(str(item.name))
+                except Exception:
+                    pass
+            available = ", ".join(engine_names[:5]) if engine_names else "نامشخص"
+        except Exception:
+            available = "نامشخص"
+        self._pending_speech = None
+        self.set_status("موتور گفتار پاسخ نداد. موتور پیش‌فرض: " + str(engine)[:45] + "؛ موتورهای نصب‌شده: " + available[:70] + "؛ تنظیمات تبدیل متن به گفتار اندروید را بررسی کن.")
 
     def open_native_text_input(self):
         """Open a native Android text dialog without AlertDialog.Builder."""
