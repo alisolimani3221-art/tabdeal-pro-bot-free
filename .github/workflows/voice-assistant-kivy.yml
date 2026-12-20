@@ -94,6 +94,16 @@ jobs:
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
         run: buildozer -v android debug
+      - name: Sign APK with the persistent cached key
+        run: |
+          set -eu
+          APK="$(find voice_assistant_kivy/bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -s "$HOME/.android/debug.keystore"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out /tmp/voiceassistant-signed.apk "$APK"
+          mv /tmp/voiceassistant-signed.apk "$APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
       - name: Verify APK archive and native ARM64 runtime
         run: |
           set -eu
