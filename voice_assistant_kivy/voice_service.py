@@ -20,36 +20,75 @@ _tts_ready = False
 _tts_pending = None
 service = None
 
+def _log_tts(message):
+    try:
+        path = os.path.join(os.environ.get("ANDROID_PRIVATE", "/data/local/tmp"), "voice_tts.log")
+        with open(path, "a") as f:
+            f.write(str(message) + "\\n")
+    except Exception:
+        pass
+
+def _say_now(message):
+    """Use the broadly compatible legacy Android TTS overload."""
+    global tts
+    try:
+        HashMap = autoclass("java.util.HashMap")
+        result = tts.speak(str(message), 0, HashMap())
+        _log_tts("speak result=" + str(result))
+    except Exception:
+        _log_tts("speak exception: " + traceback.format_exc())
+
 def _speak(text):
     global tts, _tts_listener, _tts_ready, _tts_pending
+    message = str(text)
     try:
         if tts is None:
-            _tts_pending = str(text)
+            _tts_pending = message
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             Locale = autoclass("java.util.Locale")
+
             class Init(PythonJavaClass):
                 __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
                 __javacontext__ = "app"
+
                 @java_method("(I)V")
                 def onInit(self, status):
                     global _tts_ready, _tts_pending
                     try:
-                        if status == 0:
-                            result = tts.setLanguage(Locale("fa", "IR"))
-                            _tts_ready = result >= 0
-                            if _tts_ready and _tts_pending:
-                                tts.speak(_tts_pending, 0, None, "voice-assistant")
-                                _tts_pending = None
+                        _log_tts("onInit status=" + str(status))
+                        if status != 0:
+                            return
+                        # Try the regional Persian voice, then generic Persian.
+                        result = tts.setLanguage(Locale("fa", "IR"))
+                        _log_tts("fa-IR language result=" + str(result))
+                        if result < -1:
+                            result = tts.setLanguage(Locale("fa"))
+                            _log_tts("fa language result=" + str(result))
+                        # If Persian voice data is absent, use the device default
+                        # rather than silently producing no sound at all.
+                        if result < -1:
+                            result = tts.setLanguage(Locale.getDefault())
+                            _log_tts("default language result=" + str(result))
+                        _tts_ready = result >= -1
+                        tts.setSpeechRate(0.92)
+                        tts.setPitch(1.0)
+                        if _tts_ready and _tts_pending:
+                            pending = _tts_pending
+                            _tts_pending = None
+                            _say_now(pending)
                     except Exception:
-                        pass
+                        _log_tts("init exception: " + traceback.format_exc())
+
             _tts_listener = Init()
             tts = TextToSpeech(service, _tts_listener)
+            _log_tts("TextToSpeech instance created")
         elif _tts_ready:
-            tts.speak(str(text), 0, None, "voice-assistant")
+            _say_now(message)
         else:
-            _tts_pending = str(text)
+            _tts_pending = message
+            _log_tts("speech queued until TTS init")
     except Exception:
-        pass
+        _log_tts("speak setup exception: " + traceback.format_exc())
 
 def _launch_futures():
     try:
@@ -154,7 +193,6 @@ def main():
             @java_method("(Landroid/os/Bundle;)V")
             def onResults(self, results):
                 try:
-                    SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
                     key = autoclass("android.speech.RecognizerIntent").EXTRA_RESULTS
                     phrases = results.getStringArrayList(key)
                     if phrases is not None and phrases.size() > 0:
