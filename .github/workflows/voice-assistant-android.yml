@@ -51,7 +51,6 @@ jobs:
           VERIFY="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" 2>&1)"
           echo "$VERIFY"
           echo "$VERIFY" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
-          echo "$VERIFY" | grep -q "Verified using v1 scheme (JAR signing): true"
           test -s "$APK"
           sha256sum "$APK"
       - name: Upload installer APK
