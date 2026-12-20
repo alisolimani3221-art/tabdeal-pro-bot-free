@@ -33,22 +33,23 @@ jobs:
           test -d "$ANDROID_HOME/platform-tools"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - name: Build clean-install test APK
+      - name: Build installer-compatibility APK
         working-directory: voice_assistant
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon clean assembleDebug
       - name: Verify APK package, alignment, and signatures
         run: |
           set -eu
           APK="voice_assistant/app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 1
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           test -s "$APK"
           sha256sum "$APK"
-      - name: Upload clean-install test APK
+      - name: Upload installer-compatibility APK
         uses: actions/upload-artifact@v4
         with:
-          name: voice-assistant-0.1.6-test-android13-apk
+          name: voice-assistant-0.1.8-compat-android13-apk
           path: voice_assistant/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
