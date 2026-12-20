@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
 from kivy.app import App
+from kivy.uix.popup import Popup
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.textinput import TextInput
+from kivy.uix.button import Button as KivyButton
+from kivy.metrics import dp
 from kivy.lang import Builder
 from kivy.clock import Clock
 from kivy.utils import platform
@@ -243,107 +248,47 @@ class VoiceAssistantApp(App):
         self.set_status("موتور گفتار پاسخ نداد. موتور پیش‌فرض: " + str(engine)[:45] + "؛ موتورهای نصب‌شده: " + available[:70] + "؛ تنظیمات تبدیل متن به گفتار اندروید را بررسی کن.")
 
     def open_native_text_input(self):
-        """Open a native Android text dialog without AlertDialog.Builder."""
-        if platform != "android":
-            self.set_status("ورود متن فارسی در این نسخه روی اندروید فعال است.")
-            return
+        """Show a Kivy-native command popup; avoids fragile Android dialog bridges."""
         try:
-            from jnius import autoclass, PythonJavaClass, java_method
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            Dialog = autoclass("android.app.Dialog")
-            EditText = autoclass("android.widget.EditText")
-            LinearLayout = autoclass("android.widget.LinearLayout")
-            Button = autoclass("android.widget.Button")
-            View = autoclass("android.view.View")
-            Gravity = autoclass("android.view.Gravity")
-            InputType = autoclass("android.text.InputType")
-            Window = autoclass("android.view.WindowManager$LayoutParams")
-            InputMethodManager = autoclass("android.view.inputmethod.InputMethodManager")
-            Locale = autoclass("java.util.Locale")
-
-            activity = PythonActivity.mActivity
-            dialog = Dialog(activity)
-            dialog.setTitle("فرمان فارسی")
-
-            layout = LinearLayout(activity)
-            layout.setOrientation(LinearLayout.VERTICAL)
-            layout.setPadding(24, 18, 24, 12)
-
-            edit = EditText(activity)
-            edit.setSingleLine(True)
-            edit.setTextDirection(View.TEXT_DIRECTION_RTL)
-            edit.setLayoutDirection(View.LAYOUT_DIRECTION_RTL)
-            edit.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL)
-            edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
-            try:
-                edit.setTextLocale(Locale("fa", "IR"))
-            except Exception:
-                pass
-            try:
-                font_path = os.path.join(BASE_DIR, "assets", "NotoSansArabic-Regular.ttf")
-                if os.path.isfile(font_path):
-                    Typeface = autoclass("android.graphics.Typeface")
-                    edit.setTypeface(Typeface.createFromFile(font_path))
-            except Exception:
-                pass
-            layout.addView(edit, LinearLayout.LayoutParams(-1, -2))
-
-            buttons = LinearLayout(activity)
-            buttons.setOrientation(LinearLayout.HORIZONTAL)
-            buttons.setGravity(Gravity.RIGHT)
-
-            app = self
-            class PositiveListener(PythonJavaClass):
-                __javainterfaces__ = ["android/view/View$OnClickListener"]
-                __javacontext__ = "app"
-
-                @java_method("(Landroid/view/View;)V")
-                def onClick(self, view):
-                    try:
-                        value = str(edit.getText().toString()).replace("ي", "ی").replace("ك", "ک")
-                        app._last_command = value
-                        dialog.dismiss()
-                        Clock.schedule_once(lambda _dt: app.run_command(value), 0)
-                    except Exception as exc:
-                        Clock.schedule_once(lambda _dt, msg=str(exc): app.set_status("خواندن متن ناموفق بود: " + msg[:100]), 0)
-
-            class NegativeListener(PythonJavaClass):
-                __javainterfaces__ = ["android/view/View$OnClickListener"]
-                __javacontext__ = "app"
-
-                @java_method("(Landroid/view/View;)V")
-                def onClick(self, view):
-                    dialog.dismiss()
-
-            positive = PositiveListener()
-            negative = NegativeListener()
-            self._native_dialog_listeners = [positive, negative]
-
-            run_button = Button(activity)
-            run_button.setText("اجرا")
-            run_button.setOnClickListener(positive)
-            cancel_button = Button(activity)
-            cancel_button.setText("انصراف")
-            cancel_button.setOnClickListener(negative)
-            buttons.addView(cancel_button, LinearLayout.LayoutParams(-2, -2))
-            buttons.addView(run_button, LinearLayout.LayoutParams(-2, -2))
-            layout.addView(buttons, LinearLayout.LayoutParams(-1, -2))
-
-            dialog.setContentView(layout)
-            self._native_dialog = dialog
-            dialog.show()
-            edit.requestFocus()
-            try:
-                dialog.getWindow().setSoftInputMode(
-                    Window.SOFT_INPUT_STATE_ALWAYS_VISIBLE | Window.SOFT_INPUT_ADJUST_RESIZE
-                )
-                imm = activity.getSystemService("input_method")
-                Clock.schedule_once(
-                    lambda _dt: imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT), 0.25
-                )
-            except Exception:
-                pass
-            self.set_status("فرمان را در کادر فارسی اندروید بنویس.")
+            content = BoxLayout(orientation="vertical", spacing=dp(12), padding=dp(14))
+            edit = TextInput(
+                text="",
+                hint_text=shape_rtl("فرمان را اینجا بنویس"),
+                multiline=False,
+                font_name="PersianNoto",
+                font_size="18sp",
+                halign="right",
+                size_hint_y=None,
+                height=dp(58),
+            )
+            content.add_widget(edit)
+            actions = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(50))
+            popup = Popup(
+                title=shape_rtl("نوشتن فرمان فارسی"),
+                content=content,
+                size_hint=(0.92, None),
+                height=dp(190),
+                auto_dismiss=True,
+            )
+            def submit_command(_instance):
+                value = str(edit.text or "").strip().replace("ي", "ی").replace("ك", "ک")
+                if not value:
+                    self.set_status("ابتدا فرمان را بنویس.")
+                    return
+                self._last_command = value
+                popup.dismiss()
+                Clock.schedule_once(lambda _dt: self.run_command(value), 0.1)
+            run_button = KivyButton(text=shape_rtl("اجرا"), font_name="PersianNoto")
+            cancel_button = KivyButton(text=shape_rtl("انصراف"), font_name="PersianNoto")
+            run_button.bind(on_release=submit_command)
+            cancel_button.bind(on_release=lambda _instance: popup.dismiss())
+            actions.add_widget(cancel_button)
+            actions.add_widget(run_button)
+            content.add_widget(actions)
+            self._command_popup = popup
+            popup.open()
+            Clock.schedule_once(lambda _dt: setattr(edit, "focus", True), 0.25)
+            self.set_status("فرمان را در کادر بازشده بنویس.")
         except Exception as exc:
             self.set_status("باز کردن کادر فارسی ناموفق بود: " + str(exc)[:140])
 
