@@ -2118,13 +2118,13 @@ class FuturesAnalyzerApp(App):
                 # Apply a final secret scrub before handing it to another app.
                 safe_text = str(report_text_state["value"])
                 safe_text = re.sub(
-                    r"(?i)\\b(api[_ -]?key|secret|signature|authorization|access[_ -]?token|refresh[_ -]?token)\\b(\\s*[:=]\\s*)[^\\s,;]+",
-                    r"\\1\\2[حذف‌شده]",
+                    r"(?i)\b(api[_ -]?key|secret|signature|authorization|access[_ -]?token|refresh[_ -]?token)\b(\s*[:=]\s*)[^\s,;]+",
+                    r"\1\2[حذف‌شده]",
                     safe_text,
                 )
                 safe_text = re.sub(
-                    r"(?i)([?&](?:api_key|secret|signature|token)=)[^&\\s]+",
-                    r"\\1[حذف‌شده]",
+                    r"(?i)([?&](?:api_key|secret|signature|token)=)[^&\s]+",
+                    r"\1[حذف‌شده]",
                     safe_text,
                 )
                 safe_text = re.sub(
