@@ -136,7 +136,7 @@ jobs:
           test -x "$APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
           EXPECTED="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA256:/{gsub(":","",$2); print tolower($2); exit}')"
-          ACTUAL="$(awk '/Signer #1 certificate SHA-256 digest:/{print tolower($NF); exit}' /tmp/apk-signing.txt)"
+          ACTUAL="$(awk '/certificate SHA-256 digest:/{print tolower($NF); exit}' /tmp/apk-signing.txt)"
           test -n "$EXPECTED"
           test -n "$ACTUAL"
           test "$EXPECTED" = "$ACTUAL"
