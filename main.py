@@ -2110,18 +2110,18 @@ class FuturesAnalyzerApp(App):
             """Remove common credential formats before copy or external sharing."""
             safe_text = str(value or "")
             safe_text = re.sub(
-                r"(?i)\b(api[_ -]?key|api[_ -]?secret|secret|signature|authorization|access[_ -]?token|refresh[_ -]?token)\b(\s*[:=]\s*)[^\s,;]+",
+                r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*",
+                "Bearer [حذف‌شده]",
+                safe_text,
+            )
+            safe_text = re.sub(
+                r"""(?i)\b(api[_ -]?key|api[_ -]?secret|secret|signature|authorization|access[_ -]?token|refresh[_ -]?token)\b(\s*["']?\s*[:=]\s*["']?)[^\s,;,"']+""",
                 r"\1\2[حذف‌شده]",
                 safe_text,
             )
             safe_text = re.sub(
                 r"(?i)([?&](?:api[_-]?key|api[_-]?secret|secret|signature|token|access[_-]?token|refresh[_-]?token|authorization)=)[^&\s]+",
                 r"\1[حذف‌شده]",
-                safe_text,
-            )
-            safe_text = re.sub(
-                r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*",
-                "Bearer [حذف‌شده]",
                 safe_text,
             )
             safe_text = re.sub(
