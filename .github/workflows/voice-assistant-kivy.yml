@@ -110,13 +110,8 @@ jobs:
           APK="$(find voice_assistant_kivy/bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
           test -n "$APK"
           test -s "$APK"
-          # Force-sign with the restored persistent keystore; do not rely on
-          # python-for-android/Gradle choosing the same implicit debug key.
+          # APK was signed in the preceding step; verify without re-signing it.
           test -s "$HOME/.android/debug.keystore"
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print -quit)"
-          test -n "$APKSIGNER"
-          "$APKSIGNER" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android "$APK"
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
           unzip -t "$APK"
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libpython'
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libmain.so'
@@ -135,7 +130,7 @@ jobs:
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
           test -x "$APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
-          EXPECTED="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA256:/{gsub(":","",$2); print tolower($2); exit}')"
+          EXPECTED="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | awk '{print tolower($1)}')"
           ACTUAL="$(awk '/certificate SHA-256 digest:/{print tolower($NF); exit}' /tmp/apk-signing.txt)"
           test -n "$EXPECTED"
           test -n "$ACTUAL"
