@@ -8,16 +8,26 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        // Keep this applicationId unchanged for in-place upgrades.
         applicationId = "ir.tabdeal.voiceassistant.installcheck"
         minSdk = 26
         targetSdk = 33
-        versionCode = 8
-        versionName = "0.1.7-installcheck"
+        versionCode = 9
+        versionName = "0.1.8-compat"
     }
 
-    // Test APK uses the standard Android debug signing key.
-    // This is for clean-install testing only, not for future in-place upgrades.
+    // Explicitly enable both legacy v1 and modern v2 APK signatures
+    // to test compatibility with Samsung's Android package installer.
+    signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
