@@ -73,11 +73,14 @@ jobs:
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libpython'
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libmain.so'
           unzip -l "$APK" | grep -q 'assets/private.tar'
+          unzip -l "$APK" | grep -q 'arabic_reshaper'
+          unzip -l "$APK" | grep -q 'bidi'
+          unzip -l "$APK" | grep -q 'NotoSansArabic-Regular.ttf'
           sha256sum "$APK"
       - name: Upload direct installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: Voice-Assistant-Kivy-0.1.17-APK
+          name: Voice-Assistant-Kivy-0.1.18-APK
           path: voice_assistant_kivy/bin/*.apk
           if-no-files-found: error
           retention-days: 14
