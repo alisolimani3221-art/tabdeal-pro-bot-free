@@ -66,7 +66,7 @@ jobs:
               raise SystemExit("Stale JAR signature files remain: " + repr(stale))
           os.replace(tmp, apk)
           PY
-          if unzip -Z1 "$APK" | grep -Eiq '^META-INF/[^/]+\.(SF|RSA|DSA|EC)          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
             --ks "$KS" --ks-key-alias androiddebugkey \
             --ks-pass pass:android --key-pass pass:android \
             --v1-signing-enabled true --v2-signing-enabled true \
