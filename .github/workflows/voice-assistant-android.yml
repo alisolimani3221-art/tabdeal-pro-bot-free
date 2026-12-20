@@ -48,6 +48,8 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA -keysize 2048 -validity 10000
           fi
+          # Remove Gradle's existing JAR signatures before applying the final signer.
+          zip -q -d "$APK" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' || true
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
             --ks "$KS" --ks-key-alias androiddebugkey \
             --ks-pass pass:android --key-pass pass:android \
@@ -67,7 +69,7 @@ jobs:
       - name: Upload installer-compatibility APK
         uses: actions/upload-artifact@v4
         with:
-          name: voice-assistant-0.1.9-v1v2-android13-apk
+          name: voice-assistant-0.1.10-v1v2-clean-signing-android13-apk
           path: voice_assistant/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
