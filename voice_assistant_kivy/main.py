@@ -129,7 +129,7 @@ class VoiceAssistantApp(App):
         self._tts_ready = False
         self._tts_engine_requested = ""
         self._pending_speech = None
-        self._last_status_raw = ""
+        self._last_status_raw = "آماده‌ام؛ می‌توانی صحبت کنی یا متن بنویسی."
         self._native_dialog = None
         self._native_dialog_listeners = []
         self._last_command = ""
@@ -156,10 +156,11 @@ class VoiceAssistantApp(App):
         self._pending_speech = None
         try:
             from jnius import autoclass
-            HashMap = autoclass("java.util.HashMap")
-            params = HashMap()
-            params.put("utteranceId", "tabdeal-assistant")
-            self.tts.speak(str(message), 0, params)
+            Bundle = autoclass("android.os.Bundle")
+            params = Bundle()
+            result = self.tts.speak(str(message), 0, params, "tabdeal-assistant")
+            if int(result) != 0:
+                raise RuntimeError("TextToSpeech.speak returned " + str(result))
         except Exception as exc:
             self._pending_speech = message
             Clock.schedule_once(lambda _dt, msg=str(exc): self.set_status("پخش صدا ناموفق بود: " + msg[:100]), 0)
@@ -209,13 +210,10 @@ class VoiceAssistantApp(App):
                         Clock.schedule_once(lambda _dt, msg=str(exc): app.set_status("راه‌اندازی صدای پاسخ ناموفق بود: " + msg[:100]), 0)
 
             self._tts_listener = InitListener()
-            # Prefer Samsung TTS on Galaxy devices, then fall back to Android's selected engine.
-            try:
-                self._tts_engine_requested = "com.samsung.SMT"
-                self.tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener, "com.samsung.SMT")
-            except Exception:
-                self._tts_engine_requested = "system"
-                self.tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener)
+            # Use Android's currently selected TTS engine. Forcing a vendor package
+            # can leave initialization pending when that engine is missing/disabled.
+            self._tts_engine_requested = "system-default"
+            self.tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener)
             from android import activity
             activity.bind(on_activity_result=self._on_activity_result)
         except Exception as exc:
@@ -395,7 +393,7 @@ class VoiceAssistantApp(App):
             self.set_status("باز کردن برنامه ناموفق بود: " + str(exc)[:100])
 
     def speak(self, message):
-        raw_message = str(getattr(self, "_last_status_raw", message))
+        raw_message = str(getattr(self, "_last_status_raw", "") or message)
         if self.tts is None:
             self._pending_speech = raw_message
             self.set_status("موتور گفتار هنوز آماده نیست؛ پاسخ پس از آماده‌شدن پخش می‌شود.")
@@ -406,10 +404,11 @@ class VoiceAssistantApp(App):
             return
         try:
             from jnius import autoclass
-            HashMap = autoclass("java.util.HashMap")
-            params = HashMap()
-            params.put("utteranceId", "tabdeal-assistant")
-            self.tts.speak(raw_message, 0, params)
+            Bundle = autoclass("android.os.Bundle")
+            params = Bundle()
+            result = self.tts.speak(raw_message, 0, params, "tabdeal-assistant")
+            if int(result) != 0:
+                raise RuntimeError("TextToSpeech.speak returned " + str(result))
         except Exception as exc:
             self.set_status("پخش صدا ناموفق بود: " + str(exc)[:100])
 
