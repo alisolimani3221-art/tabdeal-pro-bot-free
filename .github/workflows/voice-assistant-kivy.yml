@@ -73,9 +73,11 @@ jobs:
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libpython'
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libmain.so'
           unzip -l "$APK" | grep -q 'assets/private.tar'
-          unzip -l "$APK" | grep -q 'arabic_reshaper'
-          unzip -l "$APK" | grep -q 'bidi'
-          unzip -l "$APK" | grep -q 'NotoSansArabic-Regular.ttf'
+          unzip -p "$APK" assets/private.tar > /tmp/voice-private.tar
+          tar -tf /tmp/voice-private.tar > /tmp/voice-private-files.txt
+          grep -q 'arabic_reshaper' /tmp/voice-private-files.txt
+          grep -q 'bidi' /tmp/voice-private-files.txt
+          grep -q 'NotoSansArabic-Regular.ttf' /tmp/voice-private-files.txt
           sha256sum "$APK"
       - name: Upload direct installable APK
         uses: actions/upload-artifact@v4
