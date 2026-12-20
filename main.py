@@ -2106,33 +2106,40 @@ class FuturesAnalyzerApp(App):
             )
             self.history_probe_thread.start()
 
+        def sanitize_report_text(value):
+            """Remove common credential formats before copy or external sharing."""
+            safe_text = str(value or "")
+            safe_text = re.sub(
+                r"(?i)\b(api[_ -]?key|api[_ -]?secret|secret|signature|authorization|access[_ -]?token|refresh[_ -]?token)\b(\s*[:=]\s*)[^\s,;]+",
+                r"\1\2[حذف‌شده]",
+                safe_text,
+            )
+            safe_text = re.sub(
+                r"(?i)([?&](?:api[_-]?key|api[_-]?secret|secret|signature|token|access[_-]?token|refresh[_-]?token|authorization)=)[^&\s]+",
+                r"\1[حذف‌شده]",
+                safe_text,
+            )
+            safe_text = re.sub(
+                r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*",
+                "Bearer [حذف‌شده]",
+                safe_text,
+            )
+            safe_text = re.sub(
+                r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----",
+                "[کلید خصوصی حذف شد]",
+                safe_text,
+            )
+            return safe_text[:18000]
+
         def copy_report(_button):
             try:
-                Clipboard.copy(report_text_state["value"])
-                render_report("گزارش کپی شد؛ آن را در گفتگو جای‌گذاری کنید.")
+                Clipboard.copy(sanitize_report_text(report_text_state["value"]))
+                render_report("گزارش پاک‌سازی و کپی شد؛ آن را در گفتگو جای‌گذاری کنید.")
             except Exception as exc:
                 render_report("کپی گزارش انجام نشد: " + str(exc)[:100])
         def share_report(_button):
             try:
-                # The report is built from an allowlisted diagnostic snapshot.
-                # Apply a final secret scrub before handing it to another app.
-                safe_text = str(report_text_state["value"])
-                safe_text = re.sub(
-                    r"(?i)\b(api[_ -]?key|secret|signature|authorization|access[_ -]?token|refresh[_ -]?token)\b(\s*[:=]\s*)[^\s,;]+",
-                    r"\1\2[حذف‌شده]",
-                    safe_text,
-                )
-                safe_text = re.sub(
-                    r"(?i)([?&](?:api[_-]?key|api[_-]?secret|secret|signature|token|access[_-]?token|refresh[_-]?token|authorization)=)[^&\s]+",
-                    r"\1[حذف‌شده]",
-                    safe_text,
-                )
-                safe_text = re.sub(
-                    r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----",
-                    "[کلید خصوصی حذف شد]",
-                    safe_text,
-                )
-                safe_text = safe_text[:18000]
+                safe_text = sanitize_report_text(report_text_state["value"])
                 from jnius import autoclass
                 activity = autoclass("org.kivy.android.PythonActivity").mActivity
                 Intent = autoclass("android.content.Intent")
