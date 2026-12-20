@@ -15,12 +15,16 @@ listener = None
 handler = None
 restart_runnable = None
 tts = None
+_tts_listener = None
+_tts_ready = False
+_tts_pending = None
 service = None
 
 def _speak(text):
-    global tts
+    global tts, _tts_listener, _tts_ready, _tts_pending
     try:
         if tts is None:
+            _tts_pending = str(text)
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             Locale = autoclass("java.util.Locale")
             class Init(PythonJavaClass):
@@ -28,16 +32,22 @@ def _speak(text):
                 __javacontext__ = "app"
                 @java_method("(I)V")
                 def onInit(self, status):
+                    global _tts_ready, _tts_pending
                     try:
                         if status == 0:
-                            tts.setLanguage(Locale("fa", "IR"))
+                            result = tts.setLanguage(Locale("fa", "IR"))
+                            _tts_ready = result >= 0
+                            if _tts_ready and _tts_pending:
+                                tts.speak(_tts_pending, 0, None, "voice-assistant")
+                                _tts_pending = None
                     except Exception:
                         pass
-            global _tts_listener
             _tts_listener = Init()
             tts = TextToSpeech(service, _tts_listener)
+        elif _tts_ready:
+            tts.speak(str(text), 0, None, "voice-assistant")
         else:
-            tts.speak(text, 0, None, "voice-assistant")
+            _tts_pending = str(text)
     except Exception:
         pass
 
