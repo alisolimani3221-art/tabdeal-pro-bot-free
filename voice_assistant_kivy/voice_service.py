@@ -30,7 +30,7 @@ def _log_tts(message):
     try:
         path = os.path.join(os.environ.get("ANDROID_PRIVATE", "/data/local/tmp"), "voice_tts.log")
         with open(path, "a") as f:
-            f.write(str(message) + "\\n")
+            f.write(str(message) + "\n")
     except Exception:
         pass
 
@@ -136,11 +136,10 @@ def _speak(text):
 
                 @java_method("(I)V")
                 def onInit(self, status):
-                    global _tts_ready, _tts_pending
+                    global _tts_ready, _tts_pending, is_speaking
                     try:
                         _log_tts("onInit status=" + str(status))
                         if status != 0:
-                            global is_speaking, _tts_pending
                             is_speaking = False
                             _tts_pending = None
                             _schedule_restart(1200)
@@ -168,7 +167,10 @@ def _speak(text):
                             _tts_pending = None
                             _say_now(pending)
                     except Exception:
+                        is_speaking = False
+                        _tts_pending = None
                         _log_tts("init exception: " + traceback.format_exc())
+                        _schedule_restart(1200)
 
             _tts_listener = Init()
             # Prefer Samsung TTS when installed; fall back to Android selected engine.
@@ -185,7 +187,10 @@ def _speak(text):
             _tts_pending = message
             _log_tts("speech queued until TTS init")
     except Exception:
+        is_speaking = False
+        _tts_pending = None
         _log_tts("speak setup exception: " + traceback.format_exc())
+        _schedule_restart(1200)
 
 def _launch_futures():
     try:
