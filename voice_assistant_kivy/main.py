@@ -13,7 +13,8 @@ BoxLayout:
     spacing: "12dp"
     Label:
         text: "دستیار صوتی"
-        font_name: "PersianNoto"\n        font_size: "26sp"
+        font_name: "PersianNoto"
+        font_size: "26sp"
         size_hint_y: None
         height: "54dp"
     Label:
@@ -21,33 +22,39 @@ BoxLayout:
         text: "آماده‌ام؛ می‌توانی صحبت کنی یا متن بنویسی."
         halign: "right"
         valign: "middle"
-        text_size: self.width, None\n        font_name: "PersianNoto"
+        text_size: self.width, None
+        font_name: "PersianNoto"
         size_hint_y: None
         height: "64dp"
     TextInput:
         id: command
-        hint_text: "متن فرمان را اینجا بنویس"\n        font_name: "PersianNoto"
+        hint_text: "متن فرمان را اینجا بنویس"
+        font_name: "PersianNoto"
         multiline: False
         size_hint_y: None
         height: "52dp"
     Button:
-        text: "شروع صحبت"\n        font_name: "PersianNoto"
+        text: "شروع صحبت"
+        font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.start_listening()
     Button:
-        text: "اجرای فرمان"\n        font_name: "PersianNoto"
+        text: "اجرای فرمان"
+        font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.run_command(root.ids.command.text)
     Button:
-        text: "خواندن پاسخ با صدا"\n        font_name: "PersianNoto"
+        text: "خواندن پاسخ با صدا"
+        font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.speak(root.ids.status.text)
     Widget:
     Label:
-        text: "نسخه آزمایشی سازگار با بسته‌بندی فیوچرز"\n        font_name: "PersianNoto"
+        text: "نسخه آزمایشی سازگار با بسته‌بندی فیوچرز"
+        font_name: "PersianNoto"
         font_size: "12sp"
         size_hint_y: None
         height: "28dp"
