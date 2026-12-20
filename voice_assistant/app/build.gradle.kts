@@ -11,8 +11,8 @@ android {
         applicationId = "ir.tabdeal.voiceassistant.installcheck"
         minSdk = 26
         targetSdk = 33
-        versionCode = 11
-        versionName = "0.1.12-v1v2-clean"
+        versionCode = 12
+        versionName = "0.1.13-v1v2-clean-manifest"
     }
 
     // Explicitly enable both legacy v1 and modern v2 APK signatures
