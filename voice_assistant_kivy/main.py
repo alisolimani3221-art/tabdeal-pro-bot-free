@@ -127,6 +127,7 @@ class VoiceAssistantApp(App):
         self.tts = None
         self._tts_listener = None
         self._tts_ready = False
+        self._tts_engine_requested = ""
         self._pending_speech = None
         self._last_status_raw = ""
         self._native_dialog = None
@@ -173,15 +174,43 @@ class VoiceAssistantApp(App):
                 @java_method("(I)V")
                 def onInit(self, status):
                     try:
-                        if status == 0:
-                            language_result = app.tts.setLanguage(Locale("fa", "IR"))
-                            app._tts_ready = language_result >= 0
+                        if status != 0:
+                            if app._tts_engine_requested == "com.samsung.SMT":
+                                try:
+                                    app.tts.shutdown()
+                                except Exception:
+                                    pass
+                                app._tts_engine_requested = "system"
+                                app.tts = TextToSpeech(PythonActivity.mActivity, app._tts_listener)
+                                return
+                            app._tts_ready = False
+                            Clock.schedule_once(lambda _dt: app.set_status("موتور تبدیل متن به گفتار آماده نشد؛ تنظیمات گفتار اندروید را بررسی کن."), 0)
+                            return
+
+                        language_result = app.tts.setLanguage(Locale("fa", "IR"))
+                        if language_result < 0:
+                            language_result = app.tts.setLanguage(Locale("fa"))
+                        if language_result < 0:
+                            language_result = app.tts.setLanguage(Locale.getDefault())
+                        app._tts_ready = language_result >= 0
+                        if app._tts_ready:
+                            app.tts.setSpeechRate(0.92)
+                            app.tts.setPitch(1.0)
                             Clock.schedule_once(lambda _dt: app._speak_when_ready(), 0)
-                    except Exception:
-                        pass
+                        else:
+                            Clock.schedule_once(lambda _dt: app.set_status("زبان گفتار روی گوشی پشتیبانی نمی‌شود؛ موتور گفتار را به‌روزرسانی کن."), 0)
+                    except Exception as exc:
+                        app._tts_ready = False
+                        Clock.schedule_once(lambda _dt: app.set_status("راه‌اندازی صدای پاسخ ناموفق بود: " + str(exc)[:100]), 0)
 
             self._tts_listener = InitListener()
-            self.tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener)
+            # Prefer Samsung TTS on Galaxy devices, then fall back to Android's selected engine.
+            try:
+                self._tts_engine_requested = "com.samsung.SMT"
+                self.tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener, "com.samsung.SMT")
+            except Exception:
+                self._tts_engine_requested = "system"
+                self.tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener)
             from android import activity
             activity.bind(on_activity_result=self._on_activity_result)
         except Exception as exc:
