@@ -40,7 +40,10 @@ def _say_now(message):
     try:
         if handler is None or speech_start_runnable is None:
             _cancel_recognition()
-            result = tts.speak(str(message), 0, None)
+            HashMap = autoclass("java.util.HashMap")
+            params = HashMap()
+            params.put("utteranceId", "assistant-response")
+            result = tts.speak(str(message), 0, params)
             if int(result) != 0:
                 _log_tts("speak failed result=" + str(result))
                 is_speaking = False
