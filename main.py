@@ -2040,9 +2040,11 @@ class FuturesAnalyzerApp(App):
         actions = BoxLayout(orientation="horizontal", spacing=dp(8),
                             size_hint_y=None, height=dp(46))
         copy_button = Button(markup=True, text=fa("کپی گزارش"), font_name=FONT_NAME)
+        share_button = Button(markup=True, text=fa("ارسال به ChatGPT"), font_name=FONT_NAME)
         check_button = Button(markup=True, text=fa("آزمایش دوباره"), font_name=FONT_NAME)
         close_button = Button(markup=True, text=fa("بستن"), font_name=FONT_NAME)
         actions.add_widget(copy_button)
+        actions.add_widget(share_button)
         actions.add_widget(check_button)
         actions.add_widget(close_button)
         body.add_widget(actions)
@@ -2110,10 +2112,48 @@ class FuturesAnalyzerApp(App):
                 render_report("گزارش کپی شد؛ آن را در گفتگو جای‌گذاری کنید.")
             except Exception as exc:
                 render_report("کپی گزارش انجام نشد: " + str(exc)[:100])
+        def share_report(_button):
+            try:
+                # The report is built from an allowlisted diagnostic snapshot.
+                # Apply a final secret scrub before handing it to another app.
+                safe_text = str(report_text_state["value"])
+                safe_text = re.sub(
+                    r"(?i)\\b(api[_ -]?key|secret|signature|authorization|access[_ -]?token|refresh[_ -]?token)\\b(\\s*[:=]\\s*)[^\\s,;]+",
+                    r"\\1\\2[حذف‌شده]",
+                    safe_text,
+                )
+                safe_text = re.sub(
+                    r"(?i)([?&](?:api_key|secret|signature|token)=)[^&\\s]+",
+                    r"\\1[حذف‌شده]",
+                    safe_text,
+                )
+                safe_text = re.sub(
+                    r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----",
+                    "[کلید خصوصی حذف شد]",
+                    safe_text,
+                )
+                safe_text = safe_text[:18000]
+                from jnius import autoclass
+                activity = autoclass("org.kivy.android.PythonActivity").mActivity
+                Intent = autoclass("android.content.Intent")
+                send_intent = Intent(Intent.ACTION_SEND)
+                send_intent.setType("text/plain")
+                send_intent.putExtra(Intent.EXTRA_TEXT, safe_text)
+                chooser = Intent.createChooser(
+                    send_intent, "ارسال گزارش عیب‌یابی به ChatGPT"
+                )
+                activity.startActivity(chooser)
+                render_report("گزارش پاک‌سازی شد؛ در پنجره اشتراک‌گذاری، ChatGPT را انتخاب کن و ارسال را آنجا تأیید کن.")
+            except Exception as exc:
+                render_report("ارسال گزارش ناموفق بود: {}: {}".format(
+                    type(exc).__name__, str(exc)[:100]
+                ))
+
         def rerun(_button):
             popup.dismiss()
             self.show_status(self.check_button)
         copy_button.bind(on_press=copy_report)
+        share_button.bind(on_press=share_report)
         history_probe_button.bind(on_press=start_history_probe)
         check_button.bind(on_press=rerun)
         close_button.bind(on_press=popup.dismiss)
