@@ -48,18 +48,22 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA -keysize 2048 -validity 10000
           fi
-          # Rebuild the unsigned archive without any pre-existing JAR signature files.
+          # Rebuild the APK archive without Gradle's old JAR signature files.
           python3 - "$APK" <<'PY'
-          import sys, zipfile, os
+          import os, sys, zipfile
           apk = sys.argv[1]
           tmp = apk + ".unsigned"
           with zipfile.ZipFile(apk, "r") as src, zipfile.ZipFile(tmp, "w") as dst:
               for item in src.infolist():
-                  name = item.filename.upper()
-                  leaf = name.rsplit("/", 1)[-1]
-                  if name.startswith("META-INF/") and leaf.endswith((".SF", ".RSA", ".DSA", ".EC")):
+                  upper = item.filename.upper()
+                  leaf = upper.rsplit("/", 1)[-1]
+                  if upper.startswith("META-INF/") and leaf.endswith((".SF", ".RSA", ".DSA", ".EC")):
                       continue
                   dst.writestr(item, src.read(item.filename))
+          with zipfile.ZipFile(tmp, "r") as check:
+              stale = [n for n in check.namelist() if n.upper().startswith("META-INF/") and n.upper().rsplit("/", 1)[-1].endswith((".SF", ".RSA", ".DSA", ".EC"))]
+          if stale:
+              raise SystemExit("Stale JAR signature files remain: " + repr(stale))
           os.replace(tmp, apk)
           PY
           if unzip -Z1 "$APK" | grep -Eiq '^META-INF/[^/]+\.(SF|RSA|DSA|EC)          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
@@ -81,7 +85,7 @@ jobs:
       - name: Upload installer-compatibility APK
         uses: actions/upload-artifact@v4
         with:
-          name: voice-assistant-0.1.11-v1v2-clean-signing-android13-apk
+          name: voice-assistant-0.1.12-v1v2-clean-signing-android13-apk
           path: voice_assistant/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
