@@ -111,7 +111,7 @@ jobs:
       - name: Upload direct installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: Voice-Assistant-Kivy-0.1.25-APK
+          name: Voice-Assistant-Kivy-0.1.26-APK
           path: voice_assistant_kivy/bin/*.apk
           if-no-files-found: error
           retention-days: 14
