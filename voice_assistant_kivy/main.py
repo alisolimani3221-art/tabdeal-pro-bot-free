@@ -379,7 +379,7 @@ class VoiceAssistantApp(App):
         if not text:
             self.set_status("اول یک فرمان بنویس یا صحبت کن.")
             return
-        if any(word in normalized for word in ("برو مرکز عیب‌یابی", "مرکز عیب‌یابی", "گزارش فیوچرز", "گزارش عیب‌یابی")):
+        if any(word in normalized for word in ("برو مرکز عیب‌یابی", "برو مرکز عیب یابی", "مرکز عیب‌یابی", "مرکز عیب یابی", "گزارش فیوچرز", "گزارش عیب‌یابی", "گزارش عیب یابی")):
             self._launch_futures_diagnostics()
         elif any(word in normalized for word in ("فیوچرز", "futures", "معاملات")):
             self._launch_package("org.tabdeal.futuresanalyzer", "برای باز کردن فیوچرز تلاش می‌کنم.")
