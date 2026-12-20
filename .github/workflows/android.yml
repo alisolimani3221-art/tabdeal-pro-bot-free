@@ -56,6 +56,7 @@ on:
       - fix/v1.116-openssl-default-ca-trust-20261211
   push:
     branches:
+      - feature/futures-handle-assistant-diagnostics-20261220
       - fix/v1.123-position-subscription-diagnostics
       - fix/v1.125-preserve-candle-history-after-timestamp-gap
       - fix/v1.126-live-candle-health-report
