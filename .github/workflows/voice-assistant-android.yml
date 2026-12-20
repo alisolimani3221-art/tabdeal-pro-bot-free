@@ -1,5 +1,6 @@
 name: Build Voice Assistant APK (Futures-compatible)
 
+# Verify APK Signature Scheme v2; V1 is not required for modern Android installs.
 on:
   workflow_dispatch:
   push:
