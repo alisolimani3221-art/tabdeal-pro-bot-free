@@ -5,7 +5,7 @@ package.domain = org.tabdeal
 source.dir = .
 source.include_exts = py,kv,png,jpg,atlas,ttf,txt,svg
 version = 0.1.19
-requirements = python3,kivy==2.3.0,pyjnius,python-bidi==0.4.2
+requirements = python3,kivy==2.3.0,pyjnius,arabic-reshaper==3.0.0,python-bidi==0.4.2
 orientation = portrait
 fullscreen = 0
 icon.filename = %(source.dir)s/icon.png
