@@ -40,10 +40,9 @@ def _say_now(message):
     try:
         if handler is None or speech_start_runnable is None:
             _cancel_recognition()
-            HashMap = autoclass("java.util.HashMap")
-            params = HashMap()
-            params.put("utteranceId", "assistant-response")
-            result = tts.speak(str(message), 0, params)
+            Bundle = autoclass("android.os.Bundle")
+            params = Bundle()
+            result = tts.speak(str(message), 0, params, "assistant-response")
             if int(result) != 0:
                 _log_tts("speak failed result=" + str(result))
                 is_speaking = False
@@ -72,10 +71,9 @@ def _begin_speech():
             is_speaking = False
             _schedule_restart(500)
             return
-        HashMap = autoclass("java.util.HashMap")
-        params = HashMap()
-        params.put("utteranceId", "assistant-response")
-        result = tts.speak(str(message), 0, params)
+        Bundle = autoclass("android.os.Bundle")
+        params = Bundle()
+        result = tts.speak(str(message), 0, params, "assistant-response")
         _log_tts("speak result=" + str(result))
         if int(result) != 0:
             is_speaking = False
@@ -176,14 +174,10 @@ def _speak(text):
                         _schedule_restart(1200)
 
             _tts_listener = Init()
-            # Prefer Samsung TTS when installed; fall back to Android selected engine.
-            try:
-                tts = TextToSpeech(service, _tts_listener, "com.samsung.SMT")
-                _log_tts("Samsung TTS engine requested: com.samsung.SMT")
-            except Exception:
-                _log_tts("Samsung TTS constructor failed; using system default: " + traceback.format_exc())
-                tts = TextToSpeech(service, _tts_listener)
-                _log_tts("System-default TTS instance created")
+            # Respect Android's selected speech engine rather than forcing a
+            # vendor package that may be absent or disabled on this device.
+            tts = TextToSpeech(service, _tts_listener)
+            _log_tts("Android selected TTS engine instance created")
         elif _tts_ready:
             _say_now(message)
         else:
