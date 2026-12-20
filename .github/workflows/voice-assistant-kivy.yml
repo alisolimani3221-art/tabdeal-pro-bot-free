@@ -58,6 +58,30 @@ jobs:
       - name: Render app icon
         working-directory: voice_assistant_kivy
         run: cairosvg icon.svg -o icon.png --output-width=512 --output-height=512
+      - name: Vendor the exact Futures RTL Python packages
+        working-directory: voice_assistant_kivy
+        run: |
+          python -m pip install --no-deps --target vendor arabic-reshaper==3.0.0 python-bidi==0.4.2
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "vendor")
+          import arabic_reshaper
+          from bidi.algorithm import get_display
+          sample = get_display(arabic_reshaper.reshape("فارسی آزمایش پشتیبانی"), base_dir="R")
+          assert sample and sample != "فارسی آزمایش پشتیبانی"
+          print("Bundled RTL runtime OK")
+          PY
+      - name: Restore persistent Android debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: voiceassistant-debug-signing-v1
+      - name: Create signing key only on first build
+        run: |
+          mkdir -p ~/.android
+          if [ ! -s ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
       - name: Build APK with the Futures Android toolchain
         working-directory: voice_assistant_kivy
         env:
@@ -79,6 +103,8 @@ jobs:
           head -120 /tmp/voice-private-files.txt
           grep -qi 'NotoSansArabic-Regular.ttf' /tmp/voice-private-files.txt
           grep -qi 'NotoNaskhArabic-Regular.ttf' /tmp/voice-private-files.txt
+          grep -qi 'vendor/arabic_reshaper' /tmp/voice-private-files.txt
+          grep -qi 'vendor/bidi' /tmp/voice-private-files.txt
           # Python recipes are verified in the successful p4a distribution build;
           # do not assume their internal private.tar path layout.
           sha256sum "$APK"
