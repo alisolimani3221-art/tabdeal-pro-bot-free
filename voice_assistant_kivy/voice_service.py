@@ -207,7 +207,8 @@ def _handle_phrase(phrase):
     text = (phrase or "").strip()
     if not text:
         return
-    normalized = text.replace("ي", "ی").replace("ك", "ک").lower()
+    normalized = text.replace("ي", "ی").replace("ك", "ک").strip().lower()
+    _log_tts("recognized phrase=" + normalized)
     if any(x in normalized for x in ("خروج", "توقف دستیار", "خاموش شو", "پایان کار")):
         RUNNING = False
         try:
@@ -248,6 +249,9 @@ def _start_recognition():
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, False)
+        # Reduce the recognizer end-of-utterance silence wait for quicker replies.
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 850)
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500)
         if recognizer is None:
             SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
             recognizer = SpeechRecognizer.createSpeechRecognizer(service)
@@ -309,7 +313,7 @@ def main():
             @java_method("(I)V")
             def onError(self, error):
                 _log_tts("recognition error=" + str(error))
-                _schedule_restart(2500 if error == 8 else 1200)
+                _schedule_restart(900 if error == 8 else 650)
             @java_method("(Landroid/os/Bundle;)V")
             def onResults(self, results):
                 try:
@@ -320,7 +324,7 @@ def main():
                 except Exception:
                     pass
                 if not is_speaking:
-                    _schedule_restart(900)
+                    _schedule_restart(300)
             @java_method("(Landroid/os/Bundle;)V")
             def onPartialResults(self, results): pass
             @java_method("(ILandroid/os/Bundle;)V")
