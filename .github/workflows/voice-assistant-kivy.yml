@@ -1,5 +1,10 @@
 name: Build Voice Assistant APK (Futures packaging)
 
+# Serialize builds so the first-run Android signing keystore cache cannot race.
+concurrency:
+  group: voice-assistant-apk-signing
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
   push:
