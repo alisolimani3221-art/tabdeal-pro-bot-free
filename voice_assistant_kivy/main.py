@@ -307,7 +307,7 @@ class VoiceAssistantApp(App):
                         return
 
                     PythonActivity = autoclass("org.kivy.android.PythonActivity")
-                    VoiceService = autoclass("org.tabdeal.voiceassistant.ServiceVoice")
+                    VoiceService = autoclass("org.tabdeal.voiceassistant2.ServiceVoice")
                     VoiceService.start(PythonActivity.mActivity, "")
                     self.set_status("درخواست شروع شنود ارسال شد؛ حالا یک جمله بگو.")
                 except Exception as exc:
@@ -327,7 +327,7 @@ class VoiceAssistantApp(App):
         try:
             from jnius import autoclass
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            VoiceService = autoclass("org.tabdeal.voiceassistant.ServiceVoice")
+            VoiceService = autoclass("org.tabdeal.voiceassistant2.ServiceVoice")
             VoiceService.stop(PythonActivity.mActivity)
             self.set_status("دستیار کاملاً متوقف شد.")
         except Exception as exc:
