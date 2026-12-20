@@ -87,11 +87,17 @@ BoxLayout:
         size_hint_y: None
         height: "52dp"
     Button:
-        text: app.shape_rtl("شروع صحبت")
+        text: app.shape_rtl("شروع صحبت و فعال‌سازی پس‌زمینه")
         font_name: "PersianNoto"
         size_hint_y: None
         height: "54dp"
         on_release: app.start_listening()
+    Button:
+        text: app.shape_rtl("خروج و توقف کامل دستیار")
+        font_name: "PersianNoto"
+        size_hint_y: None
+        height: "54dp"
+        on_release: app.stop_voice_service()
     Button:
         text: app.shape_rtl("اجرای فرمان")
         font_name: "PersianNoto"
@@ -180,24 +186,37 @@ class VoiceAssistantApp(App):
             self.set_status("امکانات صوتی آماده نشد: " + str(exc)[:100])
 
     def start_listening(self):
+        """Start a persistent microphone foreground service; no Google popup per command."""
         if platform != "android":
-            self.set_status("تشخیص صدا فقط روی اندروید فعال است.")
+            self.set_status("سرویس گفتار پس‌زمینه فقط روی اندروید فعال است.")
+            return
+        try:
+            from android.permissions import request_permissions, Permission
+            from jnius import autoclass
+            def _start(_permissions=None):
+                try:
+                    PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                    VoiceService = autoclass("org.tabdeal.voiceassistant.ServiceVoice")
+                    VoiceService.start(PythonActivity.mActivity, "")
+                    self.set_status("دستیار در پس‌زمینه فعال شد؛ فرمان فارسی‌ات را بگو.")
+                except Exception as exc:
+                    self.set_status("راه‌اندازی سرویس پس‌زمینه ناموفق بود: " + str(exc)[:120])
+            request_permissions([Permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"], _start)
+        except Exception as exc:
+            self.set_status("مجوز یا سرویس میکروفون آماده نیست: " + str(exc)[:120])
+
+    def stop_voice_service(self):
+        if platform != "android":
+            self.set_status("دستیار متوقف شد.")
             return
         try:
             from jnius import autoclass
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            Intent = autoclass("android.content.Intent")
-            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
-            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                           RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "فرمانت را بگو")
-            PythonActivity.mActivity.startActivityForResult(intent, self.REQUEST_SPEECH)
-            self.set_status("در انتظار گفتار شما…")
+            VoiceService = autoclass("org.tabdeal.voiceassistant.ServiceVoice")
+            VoiceService.stop(PythonActivity.mActivity)
+            self.set_status("دستیار کاملاً متوقف شد.")
         except Exception as exc:
-            self.set_status("تشخیص گفتار در دسترس نیست: " + str(exc)[:100])
+            self.set_status("توقف سرویس ناموفق بود: " + str(exc)[:100])
 
     def _on_activity_result(self, request_code, result_code, data):
         if request_code != self.REQUEST_SPEECH or data is None:
