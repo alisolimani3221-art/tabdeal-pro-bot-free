@@ -9,6 +9,9 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - feature/voice-futures-diagnostics-bridge-20261220
+      # Latest Persian diagnostics command aliases.
+# Final source validation requested.
       - fix/voice-assistant-kivy-install-path
     paths:
       - "voice_assistant_kivy/**"
