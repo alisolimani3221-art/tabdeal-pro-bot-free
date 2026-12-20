@@ -8,8 +8,10 @@ from kivy.resources import resource_find, resource_add_path
 import os
 
 try:
+    import arabic_reshaper
     from bidi.algorithm import get_display
 except Exception:
+    arabic_reshaper = None
     get_display = None
 
 # Register bundled fonts before parsing KV; otherwise PersianNoto can abort startup.
@@ -39,17 +41,12 @@ def _register_app_fonts():
 _FONT_READY = _register_app_fonts()
 
 def shape_rtl(value):
-    """Reorder Persian text for RTL display; SDL2 shapes Arabic glyphs natively."""
+    """Use the exact proven Futures Analyzer Persian shaping pipeline."""
     value = str(value or "")
-    if get_display is None:
+    if arabic_reshaper is None or get_display is None:
         return value
     try:
-        return get_display(value, base_dir="R")
-    except TypeError:
-        try:
-            return get_display(value)
-        except Exception:
-            return value
+        return get_display(arabic_reshaper.reshape(value), base_dir="R")
     except Exception:
         return value
 
@@ -61,9 +58,6 @@ BoxLayout:
     Label:
         text: app.shape_rtl("دستیار صوتی")
         font_name: "PersianNoto"
-        font_direction: "rtl"
-        font_script_name: "Arab"
-        base_direction: "rtl"
         font_size: "26sp"
         size_hint_y: None
         height: "54dp"
@@ -74,45 +68,30 @@ BoxLayout:
         valign: "middle"
         text_size: self.width, None
         font_name: "PersianNoto"
-        font_direction: "rtl"
-        font_script_name: "Arab"
-        base_direction: "rtl"
         size_hint_y: None
         height: "64dp"
     TextInput:
         id: command
         hint_text: app.shape_rtl("متن فرمان را اینجا بنویس")
         font_name: "PersianNoto"
-        font_direction: "rtl"
-        font_script_name: "Arab"
-        base_direction: "rtl"
         multiline: False
         size_hint_y: None
         height: "52dp"
     Button:
         text: app.shape_rtl("شروع صحبت")
         font_name: "PersianNoto"
-        font_direction: "rtl"
-        font_script_name: "Arab"
-        base_direction: "rtl"
         size_hint_y: None
         height: "54dp"
         on_release: app.start_listening()
     Button:
         text: app.shape_rtl("اجرای فرمان")
         font_name: "PersianNoto"
-        font_direction: "rtl"
-        font_script_name: "Arab"
-        base_direction: "rtl"
         size_hint_y: None
         height: "54dp"
         on_release: app.run_command(root.ids.command.text)
     Button:
         text: app.shape_rtl("خواندن پاسخ با صدا")
         font_name: "PersianNoto"
-        font_direction: "rtl"
-        font_script_name: "Arab"
-        base_direction: "rtl"
         size_hint_y: None
         height: "54dp"
         on_release: app.speak(root.ids.status.text)
@@ -120,9 +99,6 @@ BoxLayout:
     Label:
         text: app.shape_rtl("نسخه آزمایشی سازگار با بسته‌بندی فیوچرز")
         font_name: "PersianNoto"
-        font_direction: "rtl"
-        font_script_name: "Arab"
-        base_direction: "rtl"
         font_size: "12sp"
         size_hint_y: None
         height: "28dp"
