@@ -81,8 +81,10 @@ BoxLayout:
         height: "64dp"
     TextInput:
         id: command
-        hint_text: app.shape_rtl("متن فرمان را اینجا بنویس")
+        hint_text: "متن فرمان را اینجا بنویس"
         font_name: "PersianNoto"
+        halign: "right"
+        base_direction: "rtl"
         multiline: False
         size_hint_y: None
         height: "52dp"
