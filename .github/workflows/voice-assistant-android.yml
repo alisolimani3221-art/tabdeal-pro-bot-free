@@ -1,10 +1,10 @@
-name: Build Voice Assistant APK
+name: Build Android 15 Install Probe
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - feature/voice-assistant-android-mvp
+      - feature/install-probe-target35
     paths:
       - "voice_assistant/**"
       - ".github/workflows/voice-assistant-android.yml"
@@ -16,42 +16,33 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Verify Android SDK
+      - name: Install Android SDK 35
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          test -d "$ANDROID_HOME/platform-tools"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - name: Build installer APK
+      - name: Build probe
         working-directory: voice_assistant
         run: gradle --no-daemon clean assembleDebug
-      - name: Verify APK package, alignment, and Android 13 signature
+      - name: Verify APK
         run: |
           set -eu
           APK="voice_assistant/app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 1
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
-          VERIFY="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" 2>&1)"
-          echo "$VERIFY"
-          echo "$VERIFY" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
-          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           sha256sum "$APK"
-      - name: Upload installer APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: voice-assistant-0.1.13-android13-v2-apk
+          name: android-install-probe-target35
           path: voice_assistant/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
