@@ -4,7 +4,7 @@ package.name = voiceassistant
 package.domain = org.tabdeal
 source.dir = .
 source.include_exts = py,kv,png,jpg,atlas,ttf,txt,svg
-version = 0.1.23
+version = 0.1.24
 requirements = python3,kivy==2.3.0,pyjnius,arabic-reshaper==3.0.0,python-bidi==0.4.2
 orientation = portrait
 fullscreen = 0
@@ -13,7 +13,7 @@ android.permissions = INTERNET,RECORD_AUDIO,FOREGROUND_SERVICE,FOREGROUND_SERVIC
 android.api = 35
 android.minapi = 23
 android.archs = arm64-v8a
-android.numeric_version = 123
+android.numeric_version = 124
 android.allow_backup = False
 services = Voice:voice_service.py:foreground:sticky:foregroundServiceType=microphone
 android.release_artifact = apk
