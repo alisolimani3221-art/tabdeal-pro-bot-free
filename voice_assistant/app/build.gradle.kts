@@ -8,15 +8,15 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "ir.tabdeal.voiceassistant.installcheck"
-        minSdk = 26
-        targetSdk = 33
-        versionCode = 12
-        versionName = "0.1.13-v1v2-clean-manifest"
+        // Match the org.tabdeal application namespace used by the
+        // user-confirmed installable Futures Analyzer APK.
+        applicationId = "org.tabdeal.voiceassistant"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 13
+        versionName = "0.1.14-futures-compatible"
     }
 
-    // Explicitly enable both legacy v1 and modern v2 APK signatures
-    // to test compatibility with Samsung's Android package installer.
     signingConfigs {
         getByName("debug") {
             enableV1Signing = true
