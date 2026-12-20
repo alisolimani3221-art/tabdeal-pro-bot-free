@@ -61,7 +61,7 @@ jobs:
       - name: Vendor the exact Futures RTL Python packages
         working-directory: voice_assistant_kivy
         run: |
-          python -m pip install --no-deps --target vendor arabic-reshaper==3.0.0 python-bidi==0.4.2
+          python -m pip install --no-deps --target vendor arabic-reshaper==3.0.0 python-bidi==0.4.2 six==1.17.0
           python - <<'PY'
           import sys
           sys.path.insert(0, "vendor")
