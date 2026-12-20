@@ -229,7 +229,7 @@ def _handle_phrase(phrase):
         except Exception:
             pass
         return
-    if any(x in normalized for x in ("برو مرکز عیب‌یابی", "مرکز عیب‌یابی", "گزارش فیوچرز", "گزارش عیب‌یابی")):
+    if any(x in normalized for x in ("برو مرکز عیب‌یابی", "برو مرکز عیب یابی", "مرکز عیب‌یابی", "مرکز عیب یابی", "گزارش فیوچرز", "گزارش عیب‌یابی", "گزارش عیب یابی")):
         _launch_futures(open_diagnostics=True)
     elif "فیوچرز" in normalized or "futures" in normalized or "بازار" in normalized:
         _launch_futures()
