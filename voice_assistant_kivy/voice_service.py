@@ -80,8 +80,14 @@ def _speak(text):
                         _log_tts("init exception: " + traceback.format_exc())
 
             _tts_listener = Init()
-            tts = TextToSpeech(service, _tts_listener)
-            _log_tts("TextToSpeech instance created")
+            # Prefer Samsung TTS when installed; fall back to Android selected engine.
+            try:
+                tts = TextToSpeech(service, _tts_listener, "com.samsung.SMT")
+                _log_tts("Samsung TTS engine requested: com.samsung.SMT")
+            except Exception:
+                _log_tts("Samsung TTS constructor failed; using system default: " + traceback.format_exc())
+                tts = TextToSpeech(service, _tts_listener)
+                _log_tts("System-default TTS instance created")
         elif _tts_ready:
             _say_now(message)
         else:
