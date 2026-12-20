@@ -55,7 +55,10 @@ jobs:
           PY
           cp "$NASKH" assets/NotoNaskhArabic-Regular.ttf
           test -s assets/NotoSansArabic-Regular.ttf
-      - name: Render app icon\n        working-directory: voice_assistant_kivy\n        run: cairosvg icon.svg -o icon.png --output-width=512 --output-height=512\n      - name: Build APK with the Futures Android toolchain
+      - name: Render app icon
+        working-directory: voice_assistant_kivy
+        run: cairosvg icon.svg -o icon.png --output-width=512 --output-height=512
+      - name: Build APK with the Futures Android toolchain
         working-directory: voice_assistant_kivy
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
