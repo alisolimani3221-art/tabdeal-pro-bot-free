@@ -1,0 +1,185 @@
+# -*- coding: utf-8 -*-
+from kivy.app import App
+from kivy.lang import Builder
+from kivy.clock import Clock
+from kivy.utils import platform
+from kivy.core.window import Window
+
+KV = r"""
+BoxLayout:
+    orientation: "vertical"
+    padding: "18dp"
+    spacing: "12dp"
+    Label:
+        text: "دستیار صوتی"
+        font_size: "26sp"
+        size_hint_y: None
+        height: "54dp"
+    Label:
+        id: status
+        text: "آماده‌ام؛ می‌توانی صحبت کنی یا متن بنویسی."
+        halign: "right"
+        valign: "middle"
+        text_size: self.width, None
+        size_hint_y: None
+        height: "64dp"
+    TextInput:
+        id: command
+        hint_text: "متن فرمان را اینجا بنویس"
+        multiline: False
+        size_hint_y: None
+        height: "52dp"
+    Button:
+        text: "🎙 شروع صحبت"
+        size_hint_y: None
+        height: "54dp"
+        on_release: app.start_listening()
+    Button:
+        text: "اجرای فرمان"
+        size_hint_y: None
+        height: "54dp"
+        on_release: app.run_command(root.ids.command.text)
+    Button:
+        text: "خواندن پاسخ با صدا"
+        size_hint_y: None
+        height: "54dp"
+        on_release: app.speak(root.ids.status.text)
+    Widget:
+    Label:
+        text: "نسخه آزمایشی سازگار با بسته‌بندی فیوچرز"
+        font_size: "12sp"
+        size_hint_y: None
+        height: "28dp"
+"""
+
+class VoiceAssistantApp(App):
+    REQUEST_SPEECH = 7412
+
+    def build(self):
+        self.title = "دستیار صوتی"
+        self.root = Builder.load_string(KV)
+        self.tts = None
+        self._tts_listener = None
+        if platform == "android":
+            Clock.schedule_once(self._init_android, 1)
+        return self.root
+
+    def set_status(self, value):
+        self.root.ids.status.text = value
+
+    def _init_android(self, _dt):
+        try:
+            from jnius import autoclass, PythonJavaClass, java_method
+            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Locale = autoclass("java.util.Locale")
+            app = self
+
+            class InitListener(PythonJavaClass):
+                __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
+                __javacontext__ = "app"
+
+                @java_method("(I)V")
+                def onInit(self, status):
+                    try:
+                        if status == 0:
+                            app.tts.setLanguage(Locale("fa", "IR"))
+                    except Exception:
+                        pass
+
+            self._tts_listener = InitListener()
+            self.tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener)
+            from android import activity
+            activity.bind(on_activity_result=self._on_activity_result)
+        except Exception as exc:
+            self.set_status("امکانات صوتی آماده نشد: " + str(exc)[:100])
+
+    def start_listening(self):
+        if platform != "android":
+            self.set_status("تشخیص صدا فقط روی اندروید فعال است.")
+            return
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
+            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                           RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "فرمانت را بگو")
+            PythonActivity.mActivity.startActivityForResult(intent, self.REQUEST_SPEECH)
+            self.set_status("در انتظار گفتار شما…")
+        except Exception as exc:
+            self.set_status("تشخیص گفتار در دسترس نیست: " + str(exc)[:100])
+
+    def _on_activity_result(self, request_code, result_code, data):
+        if request_code != self.REQUEST_SPEECH or data is None:
+            return
+        try:
+            from jnius import autoclass
+            Activity = autoclass("android.app.Activity")
+            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+            results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            if results and results.size() > 0:
+                phrase = str(results.get(0))
+                self.root.ids.command.text = phrase
+                self.run_command(phrase)
+        except Exception as exc:
+            self.set_status("خواندن نتیجه گفتار ناموفق بود: " + str(exc)[:100])
+
+    def run_command(self, command):
+        text = (command or "").strip()
+        normalized = text.lower()
+        if not text:
+            self.set_status("اول یک فرمان بنویس یا صحبت کن.")
+            return
+        if any(word in normalized for word in ("فیوچرز", "futures", "معاملات")):
+            self._launch_package("org.tabdeal.futuresanalyzer", "برای باز کردن فیوچرز تلاش می‌کنم.")
+        elif any(word in normalized for word in ("چت جی پی تی", "chatgpt", "هوش مصنوعی")):
+            self._launch_package("com.openai.chatgpt", "برای باز کردن ChatGPT تلاش می‌کنم.")
+        elif any(word in text for word in ("سلام", "درود")):
+            self.set_status("سلام! آماده‌ام کمکت کنم.")
+        elif any(word in text for word in ("ساعت", "زمان")):
+            from datetime import datetime
+            self.set_status("زمان فعلی دستگاه: " + datetime.now().strftime("%H:%M"))
+        else:
+            self.set_status("فرمان دریافت شد: " + text + "؛ برای اجرای این کار هنوز باید قابلیت مربوطه اضافه شود.")
+
+    def _launch_package(self, package_name, message):
+        if platform != "android":
+            self.set_status(message)
+            return
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            pm = PythonActivity.mActivity.getPackageManager()
+            intent = pm.getLaunchIntentForPackage(package_name)
+            if intent is None:
+                self.set_status("این برنامه روی گوشی پیدا نشد: " + package_name)
+                return
+            PythonActivity.mActivity.startActivity(intent)
+            self.set_status(message)
+        except Exception as exc:
+            self.set_status("باز کردن برنامه ناموفق بود: " + str(exc)[:100])
+
+    def speak(self, message):
+        if self.tts is None:
+            self.set_status("موتور گفتار هنوز آماده نیست.")
+            return
+        try:
+            self.tts.speak(str(message), 0, None, "tabdeal-assistant")
+        except Exception as exc:
+            self.set_status("پخش صدا ناموفق بود: " + str(exc)[:100])
+
+    def on_stop(self):
+        try:
+            if self.tts is not None:
+                self.tts.stop()
+                self.tts.shutdown()
+        except Exception:
+            pass
+
+if __name__ == "__main__":
+    VoiceAssistantApp().run()
