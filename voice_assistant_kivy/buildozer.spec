@@ -15,7 +15,7 @@ android.minapi = 23
 android.archs = arm64-v8a
 android.numeric_version = 121
 android.allow_backup = False
-android.services = Voice:voice_service.py:foreground:sticky:foregroundServiceType=microphone
+services = Voice:voice_service.py:foreground:sticky:foregroundServiceType=microphone
 android.release_artifact = apk
 p4a.branch = v2024.01.21
 android.accept_sdk_license = True
