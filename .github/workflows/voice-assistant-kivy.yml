@@ -20,7 +20,7 @@ jobs:
       - name: Install Linux build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y git zip unzip autoconf automake autoconf-archive libtool libtool-bin pkg-config build-essential zlib1g-dev libncurses5-dev libffi-dev libssl-dev cmake
+          sudo apt-get install -y git zip unzip autoconf automake autoconf-archive libtool libtool-bin pkg-config build-essential fonts-noto-core zlib1g-dev libncurses5-dev libffi-dev libssl-dev cmake
       - name: Checkout
         uses: actions/checkout@v4
       - name: Setup Java
@@ -35,7 +35,26 @@ jobs:
       - name: Install Buildozer
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          python -m pip install buildozer==1.5.0 cython==0.29.36
+          python -m pip install buildozer==1.5.0 cython==0.29.36 fonttools
+      - name: Bundle Persian fonts like Futures
+        working-directory: voice_assistant_kivy
+        run: |
+          mkdir -p assets
+          ARABIC="$(find /usr/share/fonts -type f -iname 'NotoSansArabic-Regular.ttf' -print -quit)"
+          LATIN="$(find /usr/share/fonts -type f -iname 'NotoSans-Regular.ttf' -print -quit)"
+          NASKH="$(find /usr/share/fonts -type f -iname 'NotoNaskhArabic-Regular.ttf' -print -quit)"
+          test -n "$ARABIC"
+          test -n "$LATIN"
+          test -n "$NASKH"
+          cp "$ARABIC" /tmp/NotoSansArabic-Regular.ttf
+          cp "$LATIN" /tmp/NotoSans-Regular.ttf
+          python - <<'PY'
+          from fontTools.merge import Merger
+          merged = Merger().merge(["/tmp/NotoSansArabic-Regular.ttf", "/tmp/NotoSans-Regular.ttf"])
+          merged.save("assets/NotoSansArabic-Regular.ttf")
+          PY
+          cp "$NASKH" assets/NotoNaskhArabic-Regular.ttf
+          test -s assets/NotoSansArabic-Regular.ttf
       - name: Build APK with the Futures Android toolchain
         working-directory: voice_assistant_kivy
         env:
