@@ -120,33 +120,12 @@ def _speech_finished():
     _log_tts("speech playback finished")
     _schedule_restart(450)
 
-def _install_utterance_listener():
-    global utterance_listener
-    try:
-        class Playback(PythonJavaClass):
-            __javainterfaces__ = ["android/speech/tts/UtteranceProgressListener"]
-            __javacontext__ = "app"
-            @java_method("(Ljava/lang/String;)V")
-            def onStart(self, utteranceId):
-                _log_tts("utterance started")
-            @java_method("(Ljava/lang/String;)V")
-            def onDone(self, utteranceId):
-                if handler is not None:
-                    handler.post(_speech_finished)
-            @java_method("(Ljava/lang/String;I)V")
-            def onError(self, utteranceId, errorCode):
-                if handler is not None:
-                    handler.post(_speech_finished)
-        utterance_listener = Playback()
-        tts.setOnUtteranceProgressListener(utterance_listener)
-    except Exception:
-        _log_tts("utterance listener setup failed: " + traceback.format_exc())
-
 def _speak(text):
-    global tts, _tts_listener, _tts_ready, _tts_pending
+    global tts, _tts_listener, _tts_ready, _tts_pending, is_speaking
     message = str(text)
     try:
         if tts is None:
+            is_speaking = True
             _tts_pending = message
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             Locale = autoclass("java.util.Locale")
@@ -161,6 +140,10 @@ def _speak(text):
                     try:
                         _log_tts("onInit status=" + str(status))
                         if status != 0:
+                            global is_speaking, _tts_pending
+                            is_speaking = False
+                            _tts_pending = None
+                            _schedule_restart(1200)
                             return
                         # Try the regional Persian voice, then generic Persian.
                         result = tts.setLanguage(Locale("fa", "IR"))
@@ -173,10 +156,13 @@ def _speak(text):
                             result = tts.setLanguage(Locale.getDefault())
                             _log_tts("default language result=" + str(result))
                         _tts_ready = result >= 0
+                        if not _tts_ready:
+                            is_speaking = False
+                            _tts_pending = None
+                            _schedule_restart(1200)
+                            return
                         tts.setSpeechRate(0.92)
                         tts.setPitch(1.0)
-                        if _tts_ready:
-                            _install_utterance_listener()
                         if _tts_ready and _tts_pending:
                             pending = _tts_pending
                             _tts_pending = None
