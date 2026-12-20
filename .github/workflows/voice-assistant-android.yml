@@ -57,11 +57,11 @@ jobs:
               for item in src.infolist():
                   upper = item.filename.upper()
                   leaf = upper.rsplit("/", 1)[-1]
-                  if upper.startswith("META-INF/") and leaf.endswith((".SF", ".RSA", ".DSA", ".EC")):
+                  if upper.startswith("META-INF/") and (leaf == "MANIFEST.MF" or leaf.endswith((".SF", ".RSA", ".DSA", ".EC"))):
                       continue
                   dst.writestr(item, src.read(item.filename))
           with zipfile.ZipFile(tmp, "r") as check:
-              stale = [n for n in check.namelist() if n.upper().startswith("META-INF/") and n.upper().rsplit("/", 1)[-1].endswith((".SF", ".RSA", ".DSA", ".EC"))]
+              stale = [n for n in check.namelist() if n.upper().startswith("META-INF/") and (n.upper().rsplit("/", 1)[-1] == "MANIFEST.MF" or n.upper().rsplit("/", 1)[-1].endswith((".SF", ".RSA", ".DSA", ".EC")))]
           if stale:
               raise SystemExit("Stale JAR signature files remain: " + repr(stale))
           os.replace(tmp, apk)
@@ -82,7 +82,10 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 1
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          VERIFY="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" 2>&1)"
+          echo "$VERIFY"
+          echo "$VERIFY" | grep -q "Verified using v1 scheme (JAR signing): true"
+          echo "$VERIFY" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
           test -s "$APK"
           sha256sum "$APK"
       - name: Upload installer-compatibility APK
