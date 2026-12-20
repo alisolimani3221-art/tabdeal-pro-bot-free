@@ -16,7 +16,10 @@ handler = None
 restart_runnable = None
 restart_pending = False
 is_speaking = False
-utterance_listener = None
+speech_start_runnable = None
+speech_check_runnable = None
+speech_check_attempts = 0
+pending_speech = None
 tts = None
 _tts_listener = None
 _tts_ready = False
@@ -32,12 +35,40 @@ def _log_tts(message):
         pass
 
 def _say_now(message):
-    """Pause recognition while TTS speaks; resume only after playback finishes."""
-    global tts, is_speaking
+    """Serialize microphone cancellation and TTS on Android's main looper."""
+    global is_speaking, pending_speech, speech_check_attempts
     try:
+        if handler is None or speech_start_runnable is None:
+            _cancel_recognition()
+            result = tts.speak(str(message), 0, None)
+            if int(result) != 0:
+                _log_tts("speak failed result=" + str(result))
+                is_speaking = False
+                _schedule_restart(1200)
+            return
         is_speaking = True
-        if handler is not None and recognizer is not None:
-            handler.post(_cancel_recognition)
+        pending_speech = str(message)
+        speech_check_attempts = 0
+        if speech_check_runnable is not None:
+            handler.removeCallbacks(speech_check_runnable)
+        handler.removeCallbacks(speech_start_runnable)
+        handler.post(speech_start_runnable)
+    except Exception:
+        is_speaking = False
+        _log_tts("speak exception: " + traceback.format_exc())
+        _schedule_restart(1500)
+
+def _begin_speech():
+    """Run on the main looper: stop recognition first, then start TTS."""
+    global pending_speech, speech_check_attempts, is_speaking
+    try:
+        _cancel_recognition()
+        message = pending_speech
+        pending_speech = None
+        if not message:
+            is_speaking = False
+            _schedule_restart(500)
+            return
         HashMap = autoclass("java.util.HashMap")
         params = HashMap()
         params.put("utteranceId", "assistant-response")
@@ -46,10 +77,34 @@ def _say_now(message):
         if int(result) != 0:
             is_speaking = False
             _schedule_restart(1200)
+            return
+        speech_check_attempts = 0
+        if speech_check_runnable is not None:
+            handler.postDelayed(speech_check_runnable, 650)
     except Exception:
         is_speaking = False
-        _log_tts("speak exception: " + traceback.format_exc())
+        _log_tts("begin speech exception: " + traceback.format_exc())
         _schedule_restart(1500)
+
+def _check_speech_playback():
+    """Poll TextToSpeech.isSpeaking; avoids implementing an abstract Java class."""
+    global speech_check_attempts, is_speaking
+    try:
+        speech_check_attempts += 1
+        speaking = bool(tts is not None and tts.isSpeaking())
+        if speaking and speech_check_attempts < 100:
+            handler.postDelayed(speech_check_runnable, 250)
+            return
+        # Allow a short startup grace period before treating an idle engine as done.
+        if not speaking and speech_check_attempts < 3:
+            handler.postDelayed(speech_check_runnable, 300)
+            return
+        if speaking:
+            _log_tts("TTS playback poll timeout")
+        _speech_finished()
+    except Exception:
+        _log_tts("playback poll exception: " + traceback.format_exc())
+        _speech_finished()
 
 def _cancel_recognition():
     try:
@@ -59,8 +114,9 @@ def _cancel_recognition():
         pass
 
 def _speech_finished():
-    global is_speaking
+    global is_speaking, pending_speech
     is_speaking = False
+    pending_speech = None
     _log_tts("speech playback finished")
     _schedule_restart(450)
 
@@ -213,7 +269,7 @@ def _start_recognition():
         _schedule_restart(1800)
 
 def main():
-    global service, listener, handler, restart_runnable, RUNNING
+    global service, listener, handler, restart_runnable, speech_start_runnable, speech_check_runnable, RUNNING
     RUNNING = True
     try:
         PythonService = autoclass("org.kivy.android.PythonService")
@@ -230,6 +286,24 @@ def main():
                 if RUNNING and not is_speaking:
                     _start_recognition()
         restart_runnable = Restart()
+
+        class SpeechStart(PythonJavaClass):
+            __javainterfaces__ = ["java/lang/Runnable"]
+            __javacontext__ = "app"
+            @java_method("()V")
+            def run(self):
+                if RUNNING and is_speaking:
+                    _begin_speech()
+        speech_start_runnable = SpeechStart()
+
+        class SpeechCheck(PythonJavaClass):
+            __javainterfaces__ = ["java/lang/Runnable"]
+            __javacontext__ = "app"
+            @java_method("()V")
+            def run(self):
+                if RUNNING and is_speaking:
+                    _check_speech_playback()
+        speech_check_runnable = SpeechCheck()
 
         class Recognition(PythonJavaClass):
             __javainterfaces__ = ["android/speech/RecognitionListener"]
@@ -275,8 +349,13 @@ def main():
             pass
     finally:
         try:
-            if handler is not None and restart_runnable is not None:
-                handler.removeCallbacks(restart_runnable)
+            if handler is not None:
+                if restart_runnable is not None:
+                    handler.removeCallbacks(restart_runnable)
+                if speech_start_runnable is not None:
+                    handler.removeCallbacks(speech_start_runnable)
+                if speech_check_runnable is not None:
+                    handler.removeCallbacks(speech_check_runnable)
         except Exception:
             pass
         try:
