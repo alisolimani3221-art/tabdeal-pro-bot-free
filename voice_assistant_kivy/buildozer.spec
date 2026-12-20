@@ -1,6 +1,6 @@
 [app]
-title = دستیار صوتی
-package.name = voiceassistant
+title = دستیار صوتی جدید
+package.name = voiceassistant2
 package.domain = org.tabdeal
 source.dir = .
 source.include_exts = py,kv,png,jpg,atlas,ttf,txt,svg
