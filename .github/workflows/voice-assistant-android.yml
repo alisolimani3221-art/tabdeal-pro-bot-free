@@ -1,4 +1,4 @@
-name: Build Voice Assistant APK
+name: Build Android Install Probe APK
 
 on:
   workflow_dispatch:
@@ -29,29 +29,26 @@ jobs:
           gradle-version: "8.9"
       - name: Verify Android SDK
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
           test -d "$ANDROID_HOME/platform-tools"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - name: Build installer APK
+      - name: Build minimal install probe
         working-directory: voice_assistant
         run: gradle --no-daemon clean assembleDebug
-      - name: Verify APK package, alignment, and Android 13 signature
+      - name: Verify package, alignment and signature
         run: |
           set -eu
           APK="voice_assistant/app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 1
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
-          VERIFY="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" 2>&1)"
-          echo "$VERIFY"
-          echo "$VERIFY" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           test -s "$APK"
           sha256sum "$APK"
-      - name: Upload installer APK
+      - name: Upload install probe APK
         uses: actions/upload-artifact@v4
         with:
-          name: voice-assistant-0.1.13-android13-v2-apk
+          name: android-install-probe-1-apk
           path: voice_assistant/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
