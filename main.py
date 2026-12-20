@@ -2040,13 +2040,16 @@ class FuturesAnalyzerApp(App):
         actions = BoxLayout(orientation="horizontal", spacing=dp(8),
                             size_hint_y=None, height=dp(46))
         copy_button = Button(markup=True, text=fa("کپی گزارش"), font_name=FONT_NAME)
-        share_button = Button(markup=True, text=fa("ارسال به ChatGPT"), font_name=FONT_NAME)
+        share_button = Button(
+            markup=True, text=fa("ارسال به ChatGPT"), font_name=FONT_NAME,
+            size_hint_y=None, height=dp(46),
+        )
         check_button = Button(markup=True, text=fa("آزمایش دوباره"), font_name=FONT_NAME)
         close_button = Button(markup=True, text=fa("بستن"), font_name=FONT_NAME)
         actions.add_widget(copy_button)
-        actions.add_widget(share_button)
         actions.add_widget(check_button)
         actions.add_widget(close_button)
+        body.add_widget(share_button)
         body.add_widget(actions)
         popup = Popup(title=fa_plain("مرکز عیب‌یابی"), title_font=FONT_NAME,
                       content=body, size_hint=(0.96, 0.82))
