@@ -1,5 +1,7 @@
 name: Build Android Install Probe APK
 
+# Re-run with the isolated minimal installer probe.
+
 on:
   workflow_dispatch:
   push:
