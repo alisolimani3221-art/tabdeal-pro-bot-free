@@ -275,6 +275,20 @@ class VoiceAssistantApp(App):
             self._native_dialog = builder.create()
             self._native_dialog.show()
             edit.requestFocus()
+            try:
+                # Explicitly open the keyboard; requestFocus alone is not reliable
+                # for EditText hosted inside a Kivy Activity dialog.
+                Window = autoclass("android.view.WindowManager$LayoutParams")
+                self._native_dialog.getWindow().setSoftInputMode(
+                    Window.SOFT_INPUT_STATE_ALWAYS_VISIBLE | Window.SOFT_INPUT_ADJUST_RESIZE
+                )
+                InputMethodManager = autoclass("android.view.inputmethod.InputMethodManager")
+                imm = PythonActivity.mActivity.getSystemService("input_method")
+                Clock.schedule_once(
+                    lambda _dt: imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT), 0.25
+                )
+            except Exception:
+                pass
             self.set_status("فرمان را در کادر فارسی اندروید بنویس.")
         except Exception as exc:
             self.set_status("باز کردن کادر فارسی ناموفق بود: " + str(exc)[:140])
@@ -359,7 +373,7 @@ class VoiceAssistantApp(App):
     def run_command(self, command):
         text = (command or "").strip()
         self._last_command = text
-        normalized = text.lower()
+        normalized = text.replace("ي", "ی").replace("ك", "ک").strip().lower()
         if not text:
             self.set_status("اول یک فرمان بنویس یا صحبت کن.")
             return
