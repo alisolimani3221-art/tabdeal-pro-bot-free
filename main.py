@@ -5634,13 +5634,24 @@ class FuturesAnalyzerApp(App):
             if intent is None:
                 return False
             action = str(intent.getAction() or "")
-            if action != "org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS":
-                return False
-            # Consume the action before opening the popup to avoid reopening it
-            # on every subsequent resume.
-            intent.setAction("")
-            Clock.schedule_once(lambda _when: self.open_diagnostics(None), 0.45)
-            return True
+            if action == "org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS":
+                # Consume the action before opening the popup to avoid reopening it
+                # on every subsequent resume.
+                intent.setAction("")
+                Clock.schedule_once(lambda _when: self.open_diagnostics(None), 0.45)
+                return True
+            if action == "org.tabdeal.futuresanalyzer.VOICE_COMMAND":
+                command = str(intent.getStringExtra("voice_command") or "")
+                intent.setAction("")
+                intent.removeExtra("voice_command")
+                if command == "RUN_DIAGNOSTICS_CHECK":
+                    # Match the diagnostics screen's own "آزمایش دوباره" button:
+                    # run the existing read-only connectivity check, never a trade.
+                    Clock.schedule_once(
+                        lambda _when: self.show_status(self.check_button), 0.45
+                    )
+                    return True
+            return False
         except Exception as exc:
             try:
                 self.update_auto_status(
