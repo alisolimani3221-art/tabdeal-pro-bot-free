@@ -191,6 +191,21 @@ def _speak(text):
         _log_tts("speak setup exception: " + traceback.format_exc())
         _schedule_restart(1200)
 
+def _launch_assistant_clipboard():
+    """Open the assistant activity to read user-copied ChatGPT text in foreground."""
+    try:
+        Intent = autoclass("android.content.Intent")
+        intent = service.getPackageManager().getLaunchIntentForPackage("org.tabdeal.voiceassistant2")
+        if intent is None:
+            _speak("برنامه دستیار صوتی نصب نیست")
+            return
+        intent.setAction("org.tabdeal.voiceassistant2.READ_CHATGPT_CLIPBOARD")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        service.startActivity(intent)
+    except Exception as exc:
+        _log_tts("clipboard handoff error=" + str(exc)[:180])
+        _speak("باز کردن پاسخ کپی شده ناموفق بود")
+
 def _launch_futures(open_diagnostics=False, command="", share_diagnostics=False):
     """Send a narrowly allowlisted voice action to the Futures Analyzer app."""
     try:
@@ -239,7 +254,9 @@ def _handle_phrase(phrase):
         except Exception:
             pass
         return
-    if any(x in normalized for x in ("گزارش رو به چت جی پی تی بفرست", "گزارش را به چت جی پی تی بفرست", "ارسال گزارش به چت جی پی تی", "گزارش فیوچرز به چت جی پی تی", "گزارش رو بفرست برای چت جی پی تی", "گزارش را بفرست برای چت جی پی تی", "send report to chatgpt")):
+    if any(x in normalized for x in ("پاسخ چت جی پی تی رو بخون", "پاسخ چت جی پی تی را بخوان", "جواب چت جی پی تی رو بخون", "جواب چت جی پی تی را بخوان", "پاسخ کپی شده رو بخون", "پاسخ کپی شده را بخوان", "read chatgpt answer")):
+        _launch_assistant_clipboard()
+    elif any(x in normalized for x in ("گزارش رو به چت جی پی تی بفرست", "گزارش را به چت جی پی تی بفرست", "ارسال گزارش به چت جی پی تی", "گزارش فیوچرز به چت جی پی تی", "گزارش رو بفرست برای چت جی پی تی", "گزارش را بفرست برای چت جی پی تی", "send report to chatgpt")):
         _launch_futures(share_diagnostics=True)
     elif normalized in ("آزمایش دوباره", "آزمایش مجدد", "دوباره آزمایش کن"):
         _launch_futures(command="RUN_DIAGNOSTICS_CHECK")
