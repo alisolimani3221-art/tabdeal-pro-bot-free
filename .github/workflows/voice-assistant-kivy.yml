@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - feature/voice-futures-diagnostics-bridge-20261220
+      - feature/custom-voice-commands-20261221
       # Latest Persian diagnostics command aliases.
 # Final source validation requested.
       - fix/voice-assistant-kivy-install-path
