@@ -6,6 +6,7 @@ app for candle recovery. It never submits orders.
 """
 import json
 import math
+import os
 import time
 import urllib.error
 import urllib.parse
@@ -16,6 +17,17 @@ ROOTS = (
     "https://api1.tabdeal.org/fapi/v1",
 )
 SYMBOLS = ("BTC_USDT", "BTCUSDT")
+
+
+def _verified_ssl_context():
+    """Use the app's additive, certificate-verified Android/Certifi trust store."""
+    import certifi
+    from android_tls import tabdeal_websocket_ssl_options_with_diagnostics
+
+    options, _diagnostics = tabdeal_websocket_ssl_options_with_diagnostics(
+        certifi.where(), app_dir=os.path.dirname(os.path.abspath(__file__))
+    )
+    return options["context"]
 
 
 def _rows(payload):
@@ -88,13 +100,13 @@ def _valid_trade_rows(payload):
     return valid > 0, "validated {} trade rows".format(valid), len(rows)
 
 
-def _request(url, timeout):
+def _request(url, timeout, ssl_context):
     request = urllib.request.Request(
         url, headers={"User-Agent": "FuturesAnalyzer-HistoryProbe/1.0",
                       "Accept": "application/json"}
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=ssl_context) as response:
             body = response.read(2_000_000).decode("utf-8")
             return response.status, json.loads(body), ""
     except urllib.error.HTTPError as exc:
@@ -114,6 +126,25 @@ def probe(timeout=3):
     if not math.isfinite(timeout) or timeout <= 0 or timeout > 5:
         raise ValueError("timeout must be between 0 and 5 seconds")
     reports = []
+    try:
+        ssl_context = _verified_ssl_context()
+    except Exception as exc:
+        detail = "verified TLS context unavailable: {}: {}".format(
+            type(exc).__name__, str(exc)[:160]
+        )
+        return {
+            "status": "verified_tls_context_unavailable",
+            "live_orders": False,
+            "results": [{
+                "root": root, "path": path, "symbol": symbol,
+                "http_status": None, "valid": False, "detail": detail,
+                "rows": 0, "kind": kind,
+            } for root in ROOTS for symbol in SYMBOLS for path, _params, kind in (
+                ("klines", {}, "candle"), ("trades", {}, "trades"),
+                ("aggTrades", {}, "trades"), ("historicalTrades", {}, "trades"),
+                ("continuousKlines", {}, "candle"),
+            )],
+        }
     now_ms = int(time.time() * 1000)
     # Try both documented read-only routing prefixes and the direct futures
     # prefix. Both exchange-native symbol spellings are checked.
@@ -134,7 +165,7 @@ def probe(timeout=3):
             )
             for path, params, kind in cases:
                 url = root + "/" + path + "?" + urllib.parse.urlencode(params)
-                status, payload, error = _request(url, timeout)
+                status, payload, error = _request(url, timeout, ssl_context)
                 if payload is None:
                     reports.append({
                         "root": root, "path": path, "symbol": symbol,
