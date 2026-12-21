@@ -225,7 +225,8 @@ class VoiceAssistantApp(App):
             # Detect engines that never deliver the asynchronous onInit callback.
             Clock.schedule_once(self._tts_init_watchdog, 8.0)
             from android import activity
-            activity.bind(on_activity_result=self._on_activity_result)
+            activity.bind(on_activity_result=self._on_activity_result,
+                           on_new_intent=self._on_new_intent)
         except Exception as exc:
             self.set_status("امکانات صوتی آماده نشد: " + str(exc)[:100])
 
@@ -420,11 +421,15 @@ class VoiceAssistantApp(App):
         except Exception as exc:
             self.set_status("دسترسی به پاسخ کپی‌شده ناموفق بود: " + str(exc)[:110], speak=True)
 
-    def _consume_assistant_intent(self):
+    def _on_new_intent(self, intent):
+        # Android delivers SINGLE_TOP launches here when the assistant is already open.
+        Clock.schedule_once(lambda _dt, incoming=intent: self._consume_assistant_intent(incoming), 0.2)
+
+    def _consume_assistant_intent(self, incoming_intent=None):
         try:
             from jnius import autoclass
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
-            intent = activity.getIntent()
+            intent = incoming_intent if incoming_intent is not None else activity.getIntent()
             if intent is None or str(intent.getAction() or "") != "org.tabdeal.voiceassistant2.READ_CHATGPT_CLIPBOARD":
                 return
             # Consume first so a later resume cannot repeat the same speech.
