@@ -379,7 +379,9 @@ class VoiceAssistantApp(App):
         if not text:
             self.set_status("اول یک فرمان بنویس یا صحبت کن.")
             return
-        if any(word in normalized for word in ("برو مرکز عیب‌یابی", "برو مرکز عیب یابی", "مرکز عیب‌یابی", "مرکز عیب یابی", "گزارش فیوچرز", "گزارش عیب‌یابی", "گزارش عیب یابی")):
+        if normalized in ("آزمایش دوباره", "آزمایش مجدد", "دوباره آزمایش کن"):
+            self._launch_futures_command("RUN_DIAGNOSTICS_CHECK")
+        elif any(word in normalized for word in ("برو مرکز عیب‌یابی", "برو مرکز عیب یابی", "مرکز عیب‌یابی", "مرکز عیب یابی", "گزارش فیوچرز", "گزارش عیب‌یابی", "گزارش عیب یابی")):
             self._launch_futures_diagnostics()
         elif any(word in normalized for word in ("فیوچرز", "futures", "معاملات")):
             self._launch_package("org.tabdeal.futuresanalyzer", "برای باز کردن فیوچرز تلاش می‌کنم.")
@@ -392,6 +394,28 @@ class VoiceAssistantApp(App):
             self.set_status("زمان فعلی دستگاه: " + datetime.now().strftime("%H:%M"), speak=True)
         else:
             self.set_status("فرمان دریافت شد: " + text + "؛ برای اجرای این کار هنوز باید قابلیت مربوطه اضافه شود.", speak=True)
+
+    def _launch_futures_command(self, command):
+        """Send a constrained command to the installed Futures Analyzer app."""
+        if platform != "android":
+            self.set_status("این فرمان فقط در نسخه اندروید قابل اجراست.")
+            return
+        try:
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            pm = activity.getPackageManager()
+            intent = pm.getLaunchIntentForPackage("org.tabdeal.futuresanalyzer")
+            if intent is None:
+                self.set_status("برنامه فیوچرز روی گوشی نصب نیست.")
+                return
+            Intent = autoclass("android.content.Intent")
+            intent.setAction("org.tabdeal.futuresanalyzer.VOICE_COMMAND")
+            intent.putExtra("voice_command", str(command))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            activity.startActivity(intent)
+            self.set_status("فرمان آزمایش دوباره به فیوچرز ارسال شد.", speak=True)
+        except Exception as exc:
+            self.set_status("ارسال فرمان به فیوچرز ناموفق بود: " + str(exc)[:110], speak=True)
 
     def _launch_futures_diagnostics(self):
         """Open Futures Analyzer and request its read-only diagnostics screen."""
