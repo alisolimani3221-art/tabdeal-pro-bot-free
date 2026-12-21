@@ -4040,7 +4040,9 @@ class FuturesAnalyzerApp(App):
                     selected_phase = "collecting_selected_symbol_candles"
                 self._update_engine_health(
                     worker_phase=selected_phase,
-                    candle_count=int(candle_status.get("closed_candles", 0)),
+                    # Report readiness separately from retained archive/cache size.
+                    candle_count=int(candle_status.get("contiguous_closed_candles", 0)),
+                    retained_closed_candle_count=int(candle_status.get("closed_candles", 0)),
                     builder_ready=bool(builder.is_ready),
                 )
                 # Surface periodic stream and warm-up diagnostics while preserving
