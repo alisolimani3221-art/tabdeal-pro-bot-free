@@ -2168,6 +2168,9 @@ class FuturesAnalyzerApp(App):
         check_button.bind(on_press=rerun)
         close_button.bind(on_press=popup.dismiss)
         popup.open()
+        if getattr(self, "_assistant_share_report_pending", False):
+            self._assistant_share_report_pending = False
+            Clock.schedule_once(lambda _dt: share_report(None), 0.45)
 
     def open_multi_market_scan(self, instance):
         """Open a read-only scan of every active USDT futures order book."""
@@ -5638,6 +5641,13 @@ class FuturesAnalyzerApp(App):
                 # Consume the action before opening the popup to avoid reopening it
                 # on every subsequent resume.
                 intent.setAction("")
+                Clock.schedule_once(lambda _when: self.open_diagnostics(None), 0.45)
+                return True
+            if action == "org.tabdeal.futuresanalyzer.SHARE_DIAGNOSTICS":
+                # Share only the sanitized read-only report; the user confirms the
+                # target app and final send in Android's chooser.
+                intent.setAction("")
+                self._assistant_share_report_pending = True
                 Clock.schedule_once(lambda _when: self.open_diagnostics(None), 0.45)
                 return True
             if action == "org.tabdeal.futuresanalyzer.VOICE_COMMAND":
