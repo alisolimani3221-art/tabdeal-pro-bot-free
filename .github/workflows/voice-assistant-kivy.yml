@@ -9,6 +9,10 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - feature/voice-futures-diagnostics-bridge-20261220
+      - feature/custom-voice-commands-20261221
+      # Latest Persian diagnostics command aliases.
+# Final source validation requested.
       - fix/voice-assistant-kivy-install-path
     paths:
       - "voice_assistant_kivy/**"
@@ -140,7 +144,7 @@ jobs:
       - name: Upload direct installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: Voice-Assistant-Kivy-0.1.31-APK
+          name: Voice-Assistant-Kivy-0.1.32-APK
           path: voice_assistant_kivy/bin/*.apk
           if-no-files-found: error
           retention-days: 14

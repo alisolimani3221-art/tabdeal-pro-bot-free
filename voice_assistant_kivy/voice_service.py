@@ -191,18 +191,49 @@ def _speak(text):
         _log_tts("speak setup exception: " + traceback.format_exc())
         _schedule_restart(1200)
 
-def _launch_futures():
+def _launch_assistant_clipboard():
+    """Open the assistant activity to read user-copied ChatGPT text in foreground."""
+    try:
+        Intent = autoclass("android.content.Intent")
+        intent = service.getPackageManager().getLaunchIntentForPackage("org.tabdeal.voiceassistant2")
+        if intent is None:
+            _speak("برنامه دستیار صوتی نصب نیست")
+            return
+        intent.setAction("org.tabdeal.voiceassistant2.READ_CHATGPT_CLIPBOARD")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        service.startActivity(intent)
+    except Exception as exc:
+        _log_tts("clipboard handoff error=" + str(exc)[:180])
+        _speak("باز کردن پاسخ کپی شده ناموفق بود")
+
+def _launch_futures(open_diagnostics=False, command="", share_diagnostics=False):
+    """Send a narrowly allowlisted voice action to the Futures Analyzer app."""
     try:
         pm = service.getPackageManager()
         intent = pm.getLaunchIntentForPackage("org.tabdeal.futuresanalyzer")
         if intent is not None:
-            intent.addFlags(0x10000000)
+            intent.addFlags(0x10000000 | 0x20000000)
+            if share_diagnostics:
+                intent.setAction("org.tabdeal.futuresanalyzer.SHARE_DIAGNOSTICS")
+            elif command == "RUN_DIAGNOSTICS_CHECK":
+                intent.setAction("org.tabdeal.futuresanalyzer.VOICE_COMMAND")
+                intent.putExtra("voice_command", "RUN_DIAGNOSTICS_CHECK")
+            elif open_diagnostics:
+                intent.setAction("org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS")
             service.startActivity(intent)
-            _speak("برنامه فیوچرز باز شد")
+            if share_diagnostics:
+                _speak("گزارش فیوچرز آماده انتقال است؛ چت جی پی تی را انتخاب و ارسال را تأیید کن")
+            elif command == "RUN_DIAGNOSTICS_CHECK":
+                _speak("فرمان آزمایش دوباره به فیوچرز ارسال شد")
+            elif open_diagnostics:
+                _speak("مرکز عیب‌یابی فیوچرز باز می‌شود")
+            else:
+                _speak("برنامه فیوچرز باز شد")
         else:
             _speak("برنامه فیوچرز نصب نیست")
-    except Exception:
-        _speak("باز کردن فیوچرز انجام نشد")
+    except Exception as exc:
+        _log_tts("launch Futures failed: " + str(exc)[:160])
+        _speak("ارسال فرمان به فیوچرز انجام نشد")
 
 def _handle_phrase(phrase):
     global RUNNING
@@ -223,7 +254,15 @@ def _handle_phrase(phrase):
         except Exception:
             pass
         return
-    if "فیوچرز" in normalized or "futures" in normalized or "بازار" in normalized:
+    if any(x in normalized for x in ("پاسخ چت جی پی تی رو بخون", "پاسخ چت جی پی تی را بخوان", "جواب چت جی پی تی رو بخون", "جواب چت جی پی تی را بخوان", "پاسخ کپی شده رو بخون", "پاسخ کپی شده را بخوان", "read chatgpt answer")):
+        _launch_assistant_clipboard()
+    elif any(x in normalized for x in ("گزارش رو به چت جی پی تی بفرست", "گزارش را به چت جی پی تی بفرست", "ارسال گزارش به چت جی پی تی", "گزارش فیوچرز به چت جی پی تی", "گزارش رو بفرست برای چت جی پی تی", "گزارش را بفرست برای چت جی پی تی", "send report to chatgpt")):
+        _launch_futures(share_diagnostics=True)
+    elif normalized in ("آزمایش دوباره", "آزمایش مجدد", "دوباره آزمایش کن"):
+        _launch_futures(command="RUN_DIAGNOSTICS_CHECK")
+    elif any(x in normalized for x in ("برو مرکز عیب‌یابی", "برو مرکز عیب یابی", "مرکز عیب‌یابی", "مرکز عیب یابی", "گزارش فیوچرز", "گزارش عیب‌یابی", "گزارش عیب یابی")):
+        _launch_futures(open_diagnostics=True)
+    elif "فیوچرز" in normalized or "futures" in normalized or "بازار" in normalized:
         _launch_futures()
     elif "سلام" in normalized:
         _speak("سلام، آماده اجرای فرمان هستم")
