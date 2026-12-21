@@ -379,7 +379,9 @@ class VoiceAssistantApp(App):
         if not text:
             self.set_status("اول یک فرمان بنویس یا صحبت کن.")
             return
-        if any(word in normalized for word in ("گزارش رو به چت جی پی تی بفرست", "گزارش را به چت جی پی تی بفرست", "ارسال گزارش به چت جی پی تی", "گزارش فیوچرز به چت جی پی تی", "گزارش رو بفرست برای چت جی پی تی", "گزارش را بفرست برای چت جی پی تی", "send report to chatgpt")):
+        if any(word in normalized for word in ("پاسخ چت جی پی تی رو بخون", "پاسخ چت جی پی تی را بخوان", "جواب چت جی پی تی رو بخون", "جواب چت جی پی تی را بخوان", "پاسخ کپی شده رو بخون", "پاسخ کپی شده را بخوان", "read chatgpt answer")):
+            self._launch_read_chatgpt_answer()
+        elif any(word in normalized for word in ("گزارش رو به چت جی پی تی بفرست", "گزارش را به چت جی پی تی بفرست", "ارسال گزارش به چت جی پی تی", "گزارش فیوچرز به چت جی پی تی", "گزارش رو بفرست برای چت جی پی تی", "گزارش را بفرست برای چت جی پی تی", "send report to chatgpt")):
             self._launch_futures_share_report()
         elif normalized in ("آزمایش دوباره", "آزمایش مجدد", "دوباره آزمایش کن"):
             self._launch_futures_command("RUN_DIAGNOSTICS_CHECK")
@@ -396,6 +398,59 @@ class VoiceAssistantApp(App):
             self.set_status("زمان فعلی دستگاه: " + datetime.now().strftime("%H:%M"), speak=True)
         else:
             self.set_status("فرمان دریافت شد: " + text + "؛ برای اجرای این کار هنوز باید قابلیت مربوطه اضافه شود.", speak=True)
+
+    def _launch_read_chatgpt_answer(self):
+        """Bring this app to foreground and read text the user copied from ChatGPT."""
+        if platform != "android":
+            self.set_status("خواندن پاسخ کپی‌شده فقط در نسخه اندروید فعال است.")
+            return
+        try:
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            intent = activity.getPackageManager().getLaunchIntentForPackage(
+                "org.tabdeal.voiceassistant2"
+            )
+            if intent is None:
+                self.set_status("برنامه دستیار صوتی پیدا نشد.", speak=True)
+                return
+            Intent = autoclass("android.content.Intent")
+            intent.setAction("org.tabdeal.voiceassistant2.READ_CHATGPT_CLIPBOARD")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            activity.startActivity(intent)
+        except Exception as exc:
+            self.set_status("دسترسی به پاسخ کپی‌شده ناموفق بود: " + str(exc)[:110], speak=True)
+
+    def _consume_assistant_intent(self):
+        try:
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            intent = activity.getIntent()
+            if intent is None or str(intent.getAction() or "") != "org.tabdeal.voiceassistant2.READ_CHATGPT_CLIPBOARD":
+                return
+            # Consume first so a later resume cannot repeat the same speech.
+            intent.setAction("")
+            manager = activity.getSystemService("clipboard")
+            clip = manager.getPrimaryClip() if manager is not None else None
+            if clip is None or int(clip.getItemCount()) < 1:
+                self.set_status("متنی در کلیپ‌بورد نیست. پاسخ ChatGPT را کپی کن و دوباره فرمان بده.", speak=True)
+                return
+            item = clip.getItemAt(0)
+            value = str(item.coerceToText(activity) or "").strip()
+            if not value:
+                self.set_status("متن کپی‌شده خالی است.", speak=True)
+                return
+            if len(value) > 8000:
+                value = value[:8000] + " ادامه پاسخ طولانی است و برای خواندن بریده شد."
+            self.set_status(value, speak=True)
+        except Exception as exc:
+            self.set_status("خواندن کلیپ‌بورد ناموفق بود: " + str(exc)[:110], speak=True)
+
+    def on_start(self):
+        Clock.schedule_once(lambda _dt: self._consume_assistant_intent(), 0.35)
+
+    def on_resume(self):
+        Clock.schedule_once(lambda _dt: self._consume_assistant_intent(), 0.25)
+        return True
 
     def _launch_futures_command(self, command):
         """Send a constrained command to the installed Futures Analyzer app."""
