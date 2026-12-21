@@ -2040,11 +2040,16 @@ class FuturesAnalyzerApp(App):
         actions = BoxLayout(orientation="horizontal", spacing=dp(8),
                             size_hint_y=None, height=dp(46))
         copy_button = Button(markup=True, text=fa("کپی گزارش"), font_name=FONT_NAME)
+        share_button = Button(
+            markup=True, text=fa("ارسال به ChatGPT"), font_name=FONT_NAME,
+            size_hint_y=None, height=dp(46),
+        )
         check_button = Button(markup=True, text=fa("آزمایش دوباره"), font_name=FONT_NAME)
         close_button = Button(markup=True, text=fa("بستن"), font_name=FONT_NAME)
         actions.add_widget(copy_button)
         actions.add_widget(check_button)
         actions.add_widget(close_button)
+        body.add_widget(share_button)
         body.add_widget(actions)
         popup = Popup(title=fa_plain("مرکز عیب‌یابی"), title_font=FONT_NAME,
                       content=body, size_hint=(0.96, 0.82))
@@ -2104,20 +2109,68 @@ class FuturesAnalyzerApp(App):
             )
             self.history_probe_thread.start()
 
+        def sanitize_report_text(value):
+            """Remove common credential formats before copy or external sharing."""
+            safe_text = str(value or "")
+            safe_text = re.sub(
+                r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*",
+                "Bearer [حذف‌شده]",
+                safe_text,
+            )
+            safe_text = re.sub(
+                r"""(?i)\b(api[_ -]?key|api[_ -]?secret|secret|signature|authorization|access[_ -]?token|refresh[_ -]?token)\b(\s*["']?\s*[:=]\s*["']?)[^\s,;,"']+""",
+                r"\1\2[حذف‌شده]",
+                safe_text,
+            )
+            safe_text = re.sub(
+                r"(?i)([?&](?:api[_-]?key|api[_-]?secret|secret|signature|token|access[_-]?token|refresh[_-]?token|authorization)=)[^&\s]+",
+                r"\1[حذف‌شده]",
+                safe_text,
+            )
+            safe_text = re.sub(
+                r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----",
+                "[کلید خصوصی حذف شد]",
+                safe_text,
+            )
+            return safe_text[:18000]
+
         def copy_report(_button):
             try:
-                Clipboard.copy(report_text_state["value"])
-                render_report("گزارش کپی شد؛ آن را در گفتگو جای‌گذاری کنید.")
+                Clipboard.copy(sanitize_report_text(report_text_state["value"]))
+                render_report("گزارش پاک‌سازی و کپی شد؛ آن را در گفتگو جای‌گذاری کنید.")
             except Exception as exc:
                 render_report("کپی گزارش انجام نشد: " + str(exc)[:100])
+        def share_report(_button):
+            try:
+                safe_text = sanitize_report_text(report_text_state["value"])
+                from jnius import autoclass
+                activity = autoclass("org.kivy.android.PythonActivity").mActivity
+                Intent = autoclass("android.content.Intent")
+                send_intent = Intent(Intent.ACTION_SEND)
+                send_intent.setType("text/plain")
+                send_intent.putExtra(Intent.EXTRA_TEXT, safe_text)
+                chooser = Intent.createChooser(
+                    send_intent, "ارسال گزارش عیب‌یابی به ChatGPT"
+                )
+                activity.startActivity(chooser)
+                render_report("گزارش پاک‌سازی شد؛ در پنجره اشتراک‌گذاری، ChatGPT را انتخاب کن و ارسال را آنجا تأیید کن.")
+            except Exception as exc:
+                render_report("ارسال گزارش ناموفق بود: {}: {}".format(
+                    type(exc).__name__, str(exc)[:100]
+                ))
+
         def rerun(_button):
             popup.dismiss()
             self.show_status(self.check_button)
         copy_button.bind(on_press=copy_report)
+        share_button.bind(on_press=share_report)
         history_probe_button.bind(on_press=start_history_probe)
         check_button.bind(on_press=rerun)
         close_button.bind(on_press=popup.dismiss)
         popup.open()
+        if getattr(self, "_assistant_share_report_pending", False):
+            self._assistant_share_report_pending = False
+            Clock.schedule_once(lambda _dt: share_report(None), 0.45)
 
     def open_multi_market_scan(self, instance):
         """Open a read-only scan of every active USDT futures order book."""
@@ -5575,7 +5628,56 @@ class FuturesAnalyzerApp(App):
         Clock.schedule_once(check, max(0.2, float(delay)))
         return True
 
+    def _consume_assistant_diagnostics_intent(self, _dt=0):
+        """Handle the assistant's explicit request to show read-only diagnostics."""
+        try:
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            intent = activity.getIntent()
+            if intent is None:
+                return False
+            action = str(intent.getAction() or "")
+            if action == "org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS":
+                # Consume the action before opening the popup to avoid reopening it
+                # on every subsequent resume.
+                intent.setAction("")
+                Clock.schedule_once(lambda _when: self.open_diagnostics(None), 0.45)
+                return True
+            if action == "org.tabdeal.futuresanalyzer.SHARE_DIAGNOSTICS":
+                # Share only the sanitized read-only report; the user confirms the
+                # target app and final send in Android's chooser.
+                intent.setAction("")
+                self._assistant_share_report_pending = True
+                Clock.schedule_once(lambda _when: self.open_diagnostics(None), 0.45)
+                return True
+            if action == "org.tabdeal.futuresanalyzer.VOICE_COMMAND":
+                command = str(intent.getStringExtra("voice_command") or "")
+                intent.setAction("")
+                intent.removeExtra("voice_command")
+                if command == "RUN_DIAGNOSTICS_CHECK":
+                    # Match the diagnostics screen's own "آزمایش دوباره" button:
+                    # run the existing read-only connectivity check, never a trade.
+                    Clock.schedule_once(
+                        lambda _when: self.show_status(self.check_button), 0.45
+                    )
+                    return True
+            return False
+        except Exception as exc:
+            try:
+                self.update_auto_status(
+                    "دریافت فرمان دستیار ناموفق بود: " + type(exc).__name__
+                )
+            except Exception:
+                pass
+            return False
+
     def on_resume(self):
+        # An explicit assistant intent may arrive while Futures was in background.
+        consume_assistant_intent = getattr(
+            self, "_consume_assistant_diagnostics_intent", None
+        )
+        if callable(consume_assistant_intent):
+            Clock.schedule_once(consume_assistant_intent, 0.25)
         # Resume the previously selected mode. A persisted stopped state always
         # wins; paper mode may restart only as paper, never as a live exchange order.
         resume_orderbook = getattr(self, "_start_order_book_polling_if_verified", None)
@@ -5619,6 +5721,12 @@ class FuturesAnalyzerApp(App):
             return None
 
     def _on_start_unprotected(self):
+        # Cold-start assistant deep links are consumed after the UI has been built.
+        consume_assistant_intent = getattr(
+            self, "_consume_assistant_diagnostics_intent", None
+        )
+        if callable(consume_assistant_intent):
+            Clock.schedule_once(consume_assistant_intent, 0.8)
         # Stop a stale keepalive only when this process has no live market worker.
         # If the Activity is recreated while the same-process worker is alive,
         # keep its foreground service and avoid dropping the CPU lock.
