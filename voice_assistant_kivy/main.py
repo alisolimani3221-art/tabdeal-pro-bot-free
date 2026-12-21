@@ -379,7 +379,9 @@ class VoiceAssistantApp(App):
         if not text:
             self.set_status("اول یک فرمان بنویس یا صحبت کن.")
             return
-        if normalized in ("آزمایش دوباره", "آزمایش مجدد", "دوباره آزمایش کن"):
+        if any(word in normalized for word in ("گزارش رو به چت جی پی تی بفرست", "گزارش را به چت جی پی تی بفرست", "ارسال گزارش به چت جی پی تی", "گزارش فیوچرز به چت جی پی تی", "گزارش رو بفرست برای چت جی پی تی", "گزارش را بفرست برای چت جی پی تی", "send report to chatgpt")):
+            self._launch_futures_share_report()
+        elif normalized in ("آزمایش دوباره", "آزمایش مجدد", "دوباره آزمایش کن"):
             self._launch_futures_command("RUN_DIAGNOSTICS_CHECK")
         elif any(word in normalized for word in ("برو مرکز عیب‌یابی", "برو مرکز عیب یابی", "مرکز عیب‌یابی", "مرکز عیب یابی", "گزارش فیوچرز", "گزارش عیب‌یابی", "گزارش عیب یابی")):
             self._launch_futures_diagnostics()
@@ -416,6 +418,28 @@ class VoiceAssistantApp(App):
             self.set_status("فرمان آزمایش دوباره به فیوچرز ارسال شد.", speak=True)
         except Exception as exc:
             self.set_status("ارسال فرمان به فیوچرز ناموفق بود: " + str(exc)[:110], speak=True)
+
+    def _launch_futures_share_report(self):
+        """Ask Futures Analyzer to sanitize its live report and open Android's share chooser."""
+        if platform != "android":
+            self.set_status("انتقال گزارش به ChatGPT فقط در نسخه اندروید قابل اجراست.")
+            return
+        try:
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            intent = activity.getPackageManager().getLaunchIntentForPackage(
+                "org.tabdeal.futuresanalyzer"
+            )
+            if intent is None:
+                self.set_status("برنامه فیوچرز روی گوشی نصب نیست.", speak=True)
+                return
+            Intent = autoclass("android.content.Intent")
+            intent.setAction("org.tabdeal.futuresanalyzer.SHARE_DIAGNOSTICS")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            activity.startActivity(intent)
+            self.set_status("گزارش فیوچرز آماده انتقال است؛ ChatGPT را در پنجره اشتراک‌گذاری انتخاب و ارسال را تأیید کن.", speak=True)
+        except Exception as exc:
+            self.set_status("درخواست انتقال گزارش ناموفق بود: " + str(exc)[:110], speak=True)
 
     def _launch_futures_diagnostics(self):
         """Open Futures Analyzer and request its read-only diagnostics screen."""
