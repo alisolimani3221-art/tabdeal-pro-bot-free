@@ -793,6 +793,43 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("Timeout: first automatic poll failed", report)
 
 
+    def test_engine_report_separates_contiguous_and_retained_candles(self):
+        from ai_diagnostics import build_engine_health_report_lines
+        worker = Mock()
+        worker.is_alive.return_value = True
+        app = SimpleNamespace(
+            auto_trader_thread=worker,
+            current_symbol="BTC_USDT",
+            auto_health={
+                "worker_phase": "collecting_selected_symbol_candles",
+                "websocket_connected": True,
+                "candle_count": 0,
+                "retained_closed_candle_count": 1,
+                "builder_ready": False,
+                "per_symbol_health": {
+                    "BTC_USDT": {
+                        "builder": {
+                            "closed_candles": 1,
+                            "contiguous_closed_candles": 0,
+                            "usable_closed_candles": 0,
+                            "fresh_contiguous_required": True,
+                            "has_forming_candle": True,
+                            "forming_adjacent": False,
+                            "ready": False,
+                            "ready_blockers": [
+                                "insufficient_contiguous_closed_candles",
+                                "forming_candle_not_adjacent",
+                            ],
+                        },
+                    },
+                },
+            },
+        )
+        report = "\\n".join(build_engine_health_report_lines(app))
+        self.assertIn("کندل‌های پیوسته برای تحلیل: 0", report)
+        self.assertIn("کندل‌های بستهٔ نگهداری‌شده در حافظه: 1", report)
+        self.assertIn("کندل‌های معتبر برای تحلیل پس از شکاف فقط داده: 0/۲۳", report)
+
     def test_worker_status_line_reports_verified_active_stream(self):
         import time
         worker = Mock()
