@@ -51,14 +51,19 @@ class FuturesHistoryProbeTests(unittest.TestCase):
 
         klines = self.contiguous_klines()
 
-        def fake_request(url, timeout):
+        fake_context = object()
+
+        def fake_request(url, timeout, ssl_context):
             self.assertLessEqual(timeout, 5)
+            self.assertIs(ssl_context, fake_context)
             if "/klines?" in url:
                 return 200, klines, ""
             return 404, None, "not found"
 
-        with patch.object(probe, "_request", side_effect=fake_request) as request:
+        with patch.object(probe, "_verified_ssl_context", return_value=fake_context) as tls_context, \
+             patch.object(probe, "_request", side_effect=fake_request) as request:
             report = probe.probe(timeout=1)
+        tls_context.assert_called_once_with()
         self.assertEqual(request.call_count, 20)
         self.assertEqual(report["status"], "validated_public_klines")
         self.assertFalse(report["live_orders"])
