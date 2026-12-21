@@ -497,8 +497,6 @@ jobs:
           retention-days: 7
 
       - name: Read-only Tabdeal trade broadcast probe
-        # Optional public-feed observation; user-device diagnostics remain the live-stream evidence.
-        continue-on-error: true
         timeout-minutes: 2
         run: |
           python - <<'PY'
