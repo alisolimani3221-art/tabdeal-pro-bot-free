@@ -18,10 +18,14 @@ DEFAULT_SYMBOL = "AEVO_USDT"
 MAX_MESSAGE_BYTES = 65536
 # Old broadcast events must never refresh the live-market watchdog or paper marks.
 MAX_TRADE_AGE_MS = 30_000
+# Exchange event clocks can lead an Android device clock by a small amount.
+# Preserve exchange event time for candle boundaries, but tolerate bounded skew.
+MAX_FUTURE_TRADE_SKEW_MS = 5_000
 
 
-def is_trade_timestamp_fresh(timestamp_ms, now_ms=None, max_age_ms=MAX_TRADE_AGE_MS):
-    """Return True only for a recent, non-future epoch-millisecond trade timestamp."""
+def is_trade_timestamp_fresh(timestamp_ms, now_ms=None, max_age_ms=MAX_TRADE_AGE_MS,
+                              max_future_skew_ms=MAX_FUTURE_TRADE_SKEW_MS):
+    """Accept recent trades with bounded exchange/device clock skew."""
     if (isinstance(timestamp_ms, bool) or not isinstance(timestamp_ms, int)
             or timestamp_ms <= 0):
         return False
@@ -31,8 +35,11 @@ def is_trade_timestamp_fresh(timestamp_ms, now_ms=None, max_age_ms=MAX_TRADE_AGE
         return False
     if isinstance(max_age_ms, bool) or not isinstance(max_age_ms, int) or max_age_ms < 0:
         return False
+    if (isinstance(max_future_skew_ms, bool)
+            or not isinstance(max_future_skew_ms, int) or max_future_skew_ms < 0):
+        return False
     age_ms = now_ms - timestamp_ms
-    return 0 <= age_ms <= max_age_ms
+    return -max_future_skew_ms <= age_ms <= max_age_ms
 
 
 ALIASES = {

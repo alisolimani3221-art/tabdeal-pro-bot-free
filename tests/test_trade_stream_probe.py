@@ -4,7 +4,8 @@ import time
 import unittest
 
 from trade_stream_probe import (MAX_MESSAGE_BYTES, MAX_TRADE_AGE_MS,
-                                is_trade_timestamp_fresh, parse_trade_message)
+                                is_trade_timestamp_fresh, parse_trade_message,
+                                MAX_FUTURE_TRADE_SKEW_MS)
 
 
 class TradeStreamProbeTests(unittest.TestCase):
@@ -17,7 +18,7 @@ class TradeStreamProbeTests(unittest.TestCase):
         payload["trade"][field] = value
         return parse_trade_message(json.dumps(payload), "AEVO_USDT")
 
-    def test_trade_timestamp_freshness_rejects_stale_future_and_invalid_values(self):
+    def test_trade_timestamp_freshness_accepts_bounded_future_skew_and_rejects_stale_or_invalid_values(self):
         now_ms = 1_800_000_000_000
         self.assertTrue(is_trade_timestamp_fresh(now_ms, now_ms=now_ms))
         self.assertTrue(is_trade_timestamp_fresh(
@@ -26,7 +27,13 @@ class TradeStreamProbeTests(unittest.TestCase):
         self.assertFalse(is_trade_timestamp_fresh(
             now_ms - MAX_TRADE_AGE_MS - 1, now_ms=now_ms
         ))
-        self.assertFalse(is_trade_timestamp_fresh(now_ms + 1, now_ms=now_ms))
+        self.assertTrue(is_trade_timestamp_fresh(now_ms + 336, now_ms=now_ms))
+        self.assertTrue(is_trade_timestamp_fresh(
+            now_ms + MAX_FUTURE_TRADE_SKEW_MS, now_ms=now_ms
+        ))
+        self.assertFalse(is_trade_timestamp_fresh(
+            now_ms + MAX_FUTURE_TRADE_SKEW_MS + 1, now_ms=now_ms
+        ))
         for value in (True, False, None, "1800000000000", 0, -1):
             with self.subTest(value=value):
                 self.assertFalse(is_trade_timestamp_fresh(value, now_ms=now_ms))
