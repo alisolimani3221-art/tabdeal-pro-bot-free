@@ -465,6 +465,8 @@ jobs:
 
       - name: Read-only Futures depth stream format matrix and multi-symbol probe
         if: github.head_ref != 'fix/background-market-service-20261219'
+        # Optional public stream probe; network timeouts must not block release packaging.
+        continue-on-error: true
         timeout-minutes: 4
         run: |
           python - <<'PY'
