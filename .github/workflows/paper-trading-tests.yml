@@ -33,6 +33,7 @@ on:
       - fix/v1.133-multisymbol-history-probe
       - fix/v1.134-candle-restart-recovery
       - fix/v1.140-recover-internal-stream-halt-as-data-gap
+      - fix/diagnostic-contiguous-candle-count-20261221
     paths:
       - '**.py'
       - 'tests/**'
