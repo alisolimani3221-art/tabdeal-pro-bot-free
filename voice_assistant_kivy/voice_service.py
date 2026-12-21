@@ -191,24 +191,30 @@ def _speak(text):
         _log_tts("speak setup exception: " + traceback.format_exc())
         _schedule_restart(1200)
 
-def _launch_futures(open_diagnostics=False):
+def _launch_futures(open_diagnostics=False, command=""):
+    """Send a narrowly allowlisted voice action to the Futures Analyzer app."""
     try:
         pm = service.getPackageManager()
         intent = pm.getLaunchIntentForPackage("org.tabdeal.futuresanalyzer")
         if intent is not None:
             intent.addFlags(0x10000000 | 0x20000000)
-            if open_diagnostics:
+            if command == "RUN_DIAGNOSTICS_CHECK":
+                intent.setAction("org.tabdeal.futuresanalyzer.VOICE_COMMAND")
+                intent.putExtra("voice_command", "RUN_DIAGNOSTICS_CHECK")
+            elif open_diagnostics:
                 intent.setAction("org.tabdeal.futuresanalyzer.OPEN_DIAGNOSTICS")
             service.startActivity(intent)
-            if open_diagnostics:
-                _speak("مرکز عیب‌یابی باز می‌شود؛ برای ارسال گزارش دکمه ارسال به ChatGPT را بزن و ارسال را تأیید کن")
+            if command == "RUN_DIAGNOSTICS_CHECK":
+                _speak("فرمان آزمایش دوباره به فیوچرز ارسال شد")
+            elif open_diagnostics:
+                _speak("مرکز عیب‌یابی فیوچرز باز می‌شود")
             else:
                 _speak("برنامه فیوچرز باز شد")
         else:
             _speak("برنامه فیوچرز نصب نیست")
     except Exception as exc:
         _log_tts("launch Futures failed: " + str(exc)[:160])
-        _speak("باز کردن فیوچرز انجام نشد")
+        _speak("ارسال فرمان به فیوچرز انجام نشد")
 
 def _handle_phrase(phrase):
     global RUNNING
@@ -229,7 +235,9 @@ def _handle_phrase(phrase):
         except Exception:
             pass
         return
-    if any(x in normalized for x in ("برو مرکز عیب‌یابی", "برو مرکز عیب یابی", "مرکز عیب‌یابی", "مرکز عیب یابی", "گزارش فیوچرز", "گزارش عیب‌یابی", "گزارش عیب یابی")):
+    if normalized in ("آزمایش دوباره", "آزمایش مجدد", "دوباره آزمایش کن"):
+        _launch_futures(command="RUN_DIAGNOSTICS_CHECK")
+    elif any(x in normalized for x in ("برو مرکز عیب‌یابی", "برو مرکز عیب یابی", "مرکز عیب‌یابی", "مرکز عیب یابی", "گزارش فیوچرز", "گزارش عیب‌یابی", "گزارش عیب یابی")):
         _launch_futures(open_diagnostics=True)
     elif "فیوچرز" in normalized or "futures" in normalized or "بازار" in normalized:
         _launch_futures()
