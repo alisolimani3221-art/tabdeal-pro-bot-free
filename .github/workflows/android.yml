@@ -55,6 +55,7 @@ on:
       - fix/v1.114-lifecycle-state-machine-20261211
       - fix/v1.115-ws-proxy-fallback-20261211
       - fix/v1.116-openssl-default-ca-trust-20261211
+      - fix/exchange-clock-skew-trade-freshness-20261221
   push:
     branches:
       - fix/v1.123-position-subscription-diagnostics
