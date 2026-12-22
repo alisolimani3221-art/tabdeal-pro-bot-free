@@ -244,6 +244,9 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("market-service-config.json", source)
         self.assertIn("market-service-stop", source)
         self.assertIn("market-app-heartbeat", source)
+        self.assertIn("market-service-start-status.json", source)
+        self.assertIn('"start_api_accepted"', source)
+        self.assertIn('"start_failed"', source)
         self.assertIn("service_class.start(activity, self.user_data_dir)", source)
         self.assertIn("service_class.stop(activity)", source)
         self.assertIn("keep_activity.startForegroundService(keep_intent)", source)
@@ -256,6 +259,21 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
             starter.index("startForegroundService(keep_intent)"),
             starter.index("service_class.start(activity, self.user_data_dir)"),
         )
+
+
+    def test_diagnostics_expose_app_side_service_start_result(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            status_path = pathlib.Path(temp_dir) / "market-service-start-status.json"
+            status_path.write_text(json.dumps({
+                "state": "start_failed",
+                "detail": "RuntimeError: foreground service denied",
+                "updated_at_ms": int(time.time() * 1000),
+            }), encoding="utf-8")
+            health = _background_market_service_health(
+                SimpleNamespace(user_data_dir=temp_dir)
+            )
+            self.assertEqual(health["app_start_state"], "start_failed")
+            self.assertIn("foreground service denied", health["app_start_detail"])
 
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
