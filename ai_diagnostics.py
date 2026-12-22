@@ -305,6 +305,7 @@ def _background_market_service_health(app):
     directory = getattr(app, "user_data_dir", None)
     if not isinstance(directory, str) or not directory:
         return {"state": "not_available", "detail": "user_data_dir_unavailable",
+                "app_start_state": "not_available", "app_start_detail": "",
                 "heartbeat_age_seconds": None, "status_age_seconds": None}
     status = {}
     try:
