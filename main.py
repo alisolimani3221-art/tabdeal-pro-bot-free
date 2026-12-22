@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.156"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
+APP_VERSION = "1.157"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -5465,8 +5465,8 @@ class FuturesAnalyzerApp(App):
             # CPU wake lock during screen-off/background use. The separate sticky
             # Python service remains the recovery collector if this process dies.
             keep_activity, keep_intent = self._market_keep_service_intent()
-            build = autoclass("android.os.Build")
-            if int(build.VERSION.SDK_INT) >= 26:
+            build_version = autoclass("android.os.Build$VERSION")
+            if int(build_version.SDK_INT) >= 26:
                 keep_activity.startForegroundService(keep_intent)
             else:
                 keep_activity.startService(keep_intent)
@@ -5697,8 +5697,8 @@ class FuturesAnalyzerApp(App):
             self._stop_background_market_service()
         try:
             from jnius import autoclass
-            build = autoclass("android.os.Build")
-            if int(build.VERSION.SDK_INT) >= 33:
+            build_version = autoclass("android.os.Build$VERSION")
+            if int(build_version.SDK_INT) >= 33:
                 from android.permissions import request_permissions
                 request_permissions(["android.permission.POST_NOTIFICATIONS"])
         except Exception:
