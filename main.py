@@ -5697,8 +5697,8 @@ class FuturesAnalyzerApp(App):
             self._stop_background_market_service()
         try:
             from jnius import autoclass
-            build = autoclass("android.os.Build")
-            if int(build.VERSION.SDK_INT) >= 33:
+            build_version = autoclass("android.os.Build$VERSION")
+            if int(build_version.SDK_INT) >= 33:
                 from android.permissions import request_permissions
                 request_permissions(["android.permission.POST_NOTIFICATIONS"])
         except Exception:
