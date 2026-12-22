@@ -1,10 +1,14 @@
+import json
+import os
 import pathlib
+import time
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
 from p4a_hook import before_apk_build
+from ai_diagnostics import _background_market_service_health
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -18,6 +22,37 @@ RENDER_MARKER = """    render(
 
 
 class AndroidBackgroundKeepaliveTests(unittest.TestCase):
+    def test_diagnostics_expose_standby_service_handoff_and_heartbeat(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            status_path = pathlib.Path(temp_dir) / "market-service-status.json"
+            heartbeat_path = pathlib.Path(temp_dir) / "market-app-heartbeat"
+            status_path.write_text(json.dumps({
+                "state": "collecting_after_app_exit",
+                "detail": "",
+                "updated_at_ms": int(time.time() * 1000),
+            }), encoding="utf-8")
+            heartbeat_path.write_text(str(time.time()), encoding="ascii")
+
+            health = _background_market_service_health(
+                SimpleNamespace(user_data_dir=temp_dir)
+            )
+
+            self.assertEqual(health["state"], "collecting_after_app_exit")
+            self.assertEqual(health["detail"], "")
+            self.assertIsNotNone(health["heartbeat_age_seconds"])
+            self.assertLess(health["heartbeat_age_seconds"], 2.0)
+            self.assertIsNotNone(health["status_age_seconds"])
+            self.assertLess(health["status_age_seconds"], 2.0)
+
+    def test_diagnostics_fail_safely_when_standby_status_is_missing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            health = _background_market_service_health(
+                SimpleNamespace(user_data_dir=temp_dir)
+            )
+            self.assertEqual(health["state"], "not_recorded")
+            self.assertIsNone(health["heartbeat_age_seconds"])
+            self.assertIsNone(health["status_age_seconds"])
+
     def test_native_service_is_declared_in_same_app_process(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
         java = (ROOT / "android_src/org/tabdeal/futuresanalyzer/MarketKeepService.java").read_text(encoding="utf-8")
