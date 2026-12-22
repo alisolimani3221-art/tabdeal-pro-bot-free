@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.152"  # Closed one-minute demand/supply retest entry gate
+APP_VERSION = "1.154"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2086,13 +2086,24 @@ class FuturesAnalyzerApp(App):
                     for item in rows:
                         code = str(item.get("http_status") or item.get("detail") or "unknown")
                         counts[code] = counts.get(code, 0) + 1
+                    tls_failed = any(
+                        "CERTIFICATE_VERIFY_FAILED" in str(item.get("detail", "")).upper()
+                        for item in rows
+                    )
+                    not_found_only = bool(rows) and all(
+                        item.get("http_status") == 404 for item in rows
+                    )
                     if valid_candles:
-                        outcome = "کندل تاریخی معتبر پیدا شد: {} مورد؛ نیازمند ممیزی جداگانه پیش از استفاده.".format(valid_candles)
+                        outcome = "کندل تاریخی معتبر پیدا شد: {} مورد؛ پیش از استفاده نیازمند ممیزی جداگانه است.".format(valid_candles)
                     elif valid_trades:
-                        outcome = "ردیف معامله عمومی معتبر پیدا شد: {} مورد؛ هنوز منبع کندل آماده نیست.".format(valid_trades)
+                        outcome = "ردیف معامله عمومی معتبر پیدا شد: {} مورد؛ منبع کندل هنوز تأیید نشده است.".format(valid_trades)
+                    elif tls_failed:
+                        outcome = "اعتبارسنجی گواهی TLS ناموفق بود؛ درباره وجود مسیر تاریخچه نمی‌توان نتیجه گرفت."
+                    elif not_found_only:
+                        outcome = "تمام مسیرهای بررسی‌شده پاسخ 404 دادند؛ API عمومی تاریخچه تأیید نشد."
                     else:
                         outcome = "هیچ مسیر تاریخچه معتبری تأیید نشد."
-                    outcome += " تعداد بررسی: {}؛ کدهای پاسخ: {}؛ سفارش واقعی: غیرفعال.".format(
+                    outcome += " بررسی: {}؛ پاسخ‌ها: {}؛ سفارش واقعی: غیرفعال.".format(
                         len(rows), ", ".join("{}×{}".format(key, value) for key, value in sorted(counts.items()))[:100]
                     )
                 except Exception as exc:
@@ -4040,7 +4051,9 @@ class FuturesAnalyzerApp(App):
                     selected_phase = "collecting_selected_symbol_candles"
                 self._update_engine_health(
                     worker_phase=selected_phase,
-                    candle_count=int(candle_status.get("closed_candles", 0)),
+                    # Report readiness separately from retained archive/cache size.
+                    candle_count=int(candle_status.get("contiguous_closed_candles", 0)),
+                    retained_closed_candle_count=int(candle_status.get("closed_candles", 0)),
                     builder_ready=bool(builder.is_ready),
                 )
                 # Surface periodic stream and warm-up diagnostics while preserving

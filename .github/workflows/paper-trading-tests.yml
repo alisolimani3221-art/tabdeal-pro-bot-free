@@ -10,6 +10,7 @@ on:
       - fix/v1.88-four-reliability-audits-20261207
       - fix/v1.132-exit-source-audit
       - fix/v1.133-multisymbol-history-probe
+      - fix/exchange-clock-skew-trade-freshness-20261221
   push:
     branches:
       - fix/paper-persistence-fail-closed-20261124
@@ -32,6 +33,7 @@ on:
       - fix/v1.133-multisymbol-history-probe
       - fix/v1.134-candle-restart-recovery
       - fix/v1.140-recover-internal-stream-halt-as-data-gap
+      - fix/diagnostic-contiguous-candle-count-20261221
     paths:
       - '**.py'
       - 'tests/**'
