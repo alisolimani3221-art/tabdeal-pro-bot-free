@@ -12,7 +12,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.155"
+APP_VERSION = "1.156"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -315,6 +315,15 @@ def _background_market_service_health(app):
             status = value
     except (OSError, ValueError, TypeError):
         pass
+    app_start = {}
+    try:
+        with open(os.path.join(directory, "market-service-start-status.json"),
+                  "r", encoding="utf-8") as stream:
+            value = json.load(stream)
+        if isinstance(value, dict):
+            app_start = value
+    except (OSError, ValueError, TypeError):
+        pass
     heartbeat_age = None
     try:
         heartbeat_age = max(
@@ -327,6 +336,8 @@ def _background_market_service_health(app):
     return {
         "state": _safe_status(status.get("state", "not_recorded"), 48),
         "detail": _safe_status(status.get("detail", ""), 180),
+        "app_start_state": _safe_status(app_start.get("state", "not_recorded"), 48),
+        "app_start_detail": _safe_status(app_start.get("detail", ""), 220),
         "heartbeat_age_seconds": heartbeat_age,
         "status_age_seconds": (
             max(0.0, time.time() - float(status["updated_at_ms"]) / 1000.0)
@@ -853,6 +864,8 @@ def build_engine_health_report_lines(app):
     lines.extend([
         "وضعیت سرویس جمع‌آوری پس‌زمینه: " + standby["state"],
         "جزئیات سرویس جمع‌آوری پس‌زمینه: " + (standby["detail"] or "ثبت نشده"),
+        "نتیجه درخواست شروع سرویس از برنامه: " + standby["app_start_state"],
+        "جزئیات درخواست شروع سرویس: " + (standby["app_start_detail"] or "ثبت نشده"),
         "عمر آخرین ضربان برنامه (ثانیه): " + (
             "{:.1f}".format(standby["heartbeat_age_seconds"])
             if standby["heartbeat_age_seconds"] is not None else "ثبت نشده"
