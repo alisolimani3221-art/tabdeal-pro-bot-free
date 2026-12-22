@@ -11,6 +11,8 @@ on:
       - fix/v1.132-exit-source-audit
       - fix/v1.133-multisymbol-history-probe
       - fix/exchange-clock-skew-trade-freshness-20261221
+      - fix/diagnostic-contiguous-candle-count-20261221
+      - fix/android-background-foreground-keepalive-20261222
   push:
     branches:
       - fix/paper-persistence-fail-closed-20261124

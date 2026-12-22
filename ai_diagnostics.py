@@ -1,6 +1,8 @@
 # v1.77 diagnostic build: keep reported app version aligned with the signed package.
 """Privacy-safe, read-only diagnostics context for the in-app Groq assistant."""
 
+import json
+import os
 import time
 
 from paper_trader import summarize_closed_trades
@@ -10,7 +12,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.154"
+APP_VERSION = "1.156"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -296,6 +298,53 @@ def build_worker_status_line(app):
     return "ALIVE؛ سلامت جریان: {}؛ WebSocket: {}؛ مرحله: {}".format(
         state_text, socket_text, phase
     )
+
+
+def _background_market_service_health(app):
+    """Expose the standby collector handoff state without changing service behavior."""
+    directory = getattr(app, "user_data_dir", None)
+    if not isinstance(directory, str) or not directory:
+        return {"state": "not_available", "detail": "user_data_dir_unavailable",
+                "app_start_state": "not_available", "app_start_detail": "",
+                "heartbeat_age_seconds": None, "status_age_seconds": None}
+    status = {}
+    try:
+        with open(os.path.join(directory, "market-service-status.json"),
+                  "r", encoding="utf-8") as stream:
+            value = json.load(stream)
+        if isinstance(value, dict):
+            status = value
+    except (OSError, ValueError, TypeError):
+        pass
+    app_start = {}
+    try:
+        with open(os.path.join(directory, "market-service-start-status.json"),
+                  "r", encoding="utf-8") as stream:
+            value = json.load(stream)
+        if isinstance(value, dict):
+            app_start = value
+    except (OSError, ValueError, TypeError):
+        pass
+    heartbeat_age = None
+    try:
+        heartbeat_age = max(
+            0.0, time.time() - os.path.getmtime(
+                os.path.join(directory, "market-app-heartbeat")
+            )
+        )
+    except OSError:
+        pass
+    return {
+        "state": _safe_status(status.get("state", "not_recorded"), 48),
+        "detail": _safe_status(status.get("detail", ""), 180),
+        "app_start_state": _safe_status(app_start.get("state", "not_recorded"), 48),
+        "app_start_detail": _safe_status(app_start.get("detail", ""), 220),
+        "heartbeat_age_seconds": heartbeat_age,
+        "status_age_seconds": (
+            max(0.0, time.time() - float(status["updated_at_ms"]) / 1000.0)
+            if isinstance(status.get("updated_at_ms"), (int, float)) else None
+        ),
+    }
 
 
 def _read_only_market_data_health(app):
@@ -812,7 +861,20 @@ def build_engine_health_report_lines(app):
     # This collector is deliberately independent of the paper engine and its
     # emergency/risk gates; expose its own transport and ingestion evidence.
     data = _read_only_market_data_health(app)
+    standby = _background_market_service_health(app)
     lines.extend([
+        "وضعیت سرویس جمع‌آوری پس‌زمینه: " + standby["state"],
+        "جزئیات سرویس جمع‌آوری پس‌زمینه: " + (standby["detail"] or "ثبت نشده"),
+        "نتیجه درخواست شروع سرویس از برنامه: " + standby["app_start_state"],
+        "جزئیات درخواست شروع سرویس: " + (standby["app_start_detail"] or "ثبت نشده"),
+        "عمر آخرین ضربان برنامه (ثانیه): " + (
+            "{:.1f}".format(standby["heartbeat_age_seconds"])
+            if standby["heartbeat_age_seconds"] is not None else "ثبت نشده"
+        ),
+        "عمر آخرین وضعیت سرویس (ثانیه): " + (
+            "{:.1f}".format(standby["status_age_seconds"])
+            if standby["status_age_seconds"] is not None else "ثبت نشده"
+        ),
         "وضعیت پایش فقط داده: " + data["state"],
         "مرحله کارگر فقط داده: " + data["worker_phase"],
         "مسیر اتصال کارگر فقط داده: " + data.get("transport_route", "default_proxy_policy"),

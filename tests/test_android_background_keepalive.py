@@ -1,10 +1,14 @@
+import json
+import os
 import pathlib
+import time
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
 from p4a_hook import before_apk_build
+from ai_diagnostics import _background_market_service_health
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -18,6 +22,37 @@ RENDER_MARKER = """    render(
 
 
 class AndroidBackgroundKeepaliveTests(unittest.TestCase):
+    def test_diagnostics_expose_standby_service_handoff_and_heartbeat(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            status_path = pathlib.Path(temp_dir) / "market-service-status.json"
+            heartbeat_path = pathlib.Path(temp_dir) / "market-app-heartbeat"
+            status_path.write_text(json.dumps({
+                "state": "collecting_after_app_exit",
+                "detail": "",
+                "updated_at_ms": int(time.time() * 1000),
+            }), encoding="utf-8")
+            heartbeat_path.write_text(str(time.time()), encoding="ascii")
+
+            health = _background_market_service_health(
+                SimpleNamespace(user_data_dir=temp_dir)
+            )
+
+            self.assertEqual(health["state"], "collecting_after_app_exit")
+            self.assertEqual(health["detail"], "")
+            self.assertIsNotNone(health["heartbeat_age_seconds"])
+            self.assertLess(health["heartbeat_age_seconds"], 2.0)
+            self.assertIsNotNone(health["status_age_seconds"])
+            self.assertLess(health["status_age_seconds"], 2.0)
+
+    def test_diagnostics_fail_safely_when_standby_status_is_missing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            health = _background_market_service_health(
+                SimpleNamespace(user_data_dir=temp_dir)
+            )
+            self.assertEqual(health["state"], "not_recorded")
+            self.assertIsNone(health["heartbeat_age_seconds"])
+            self.assertIsNone(health["status_age_seconds"])
+
     def test_native_service_is_declared_in_same_app_process(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
         java = (ROOT / "android_src/org/tabdeal/futuresanalyzer/MarketKeepService.java").read_text(encoding="utf-8")
@@ -209,8 +244,52 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("market-service-config.json", source)
         self.assertIn("market-service-stop", source)
         self.assertIn("market-app-heartbeat", source)
+        self.assertIn("market-service-start-status.json", source)
+        self.assertIn('"start_api_accepted"', source)
+        self.assertIn('"start_failed"', source)
         self.assertIn("service_class.start(activity, self.user_data_dir)", source)
         self.assertIn("service_class.stop(activity)", source)
+        self.assertIn("keep_activity.startForegroundService(keep_intent)", source)
+        self.assertIn("keep_activity.startService(keep_intent)", source)
+        self.assertIn("keep_activity.stopService(keep_intent)", source)
+        start = source.index("    def _start_background_market_service")
+        end = source.index("    def on_pause", start)
+        starter = source[start:end]
+        self.assertLess(
+            starter.index("startForegroundService(keep_intent)"),
+            starter.index("service_class.start(activity, self.user_data_dir)"),
+        )
+
+
+    def test_diagnostics_expose_app_side_service_start_result(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            status_path = pathlib.Path(temp_dir) / "market-service-start-status.json"
+            status_path.write_text(json.dumps({
+                "state": "start_failed",
+                "detail": "RuntimeError: foreground service denied",
+                "updated_at_ms": int(time.time() * 1000),
+            }), encoding="utf-8")
+            health = _background_market_service_health(
+                SimpleNamespace(user_data_dir=temp_dir)
+            )
+            self.assertEqual(health["app_start_state"], "start_failed")
+            self.assertIn("foreground service denied", health["app_start_detail"])
+
+    def test_shared_stream_owner_keeps_app_heartbeat_alive(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("    def _start_market_service_heartbeat")
+        end = source.index("    def _stop_market_service_heartbeat", start)
+        heartbeat = source[start:end]
+        self.assertIn("read_only_shared_stream_mode", heartbeat)
+        self.assertIn("auto_trader_thread", heartbeat)
+        self.assertIn("read_only_market_data_thread", heartbeat)
+        self.assertIn("any(owner is not None and owner.is_alive()", heartbeat)
+
+    def test_background_diagnostics_without_storage_path_are_complete(self):
+        health = _background_market_service_health(SimpleNamespace())
+        self.assertEqual(health["state"], "not_available")
+        self.assertEqual(health["app_start_state"], "not_available")
+        self.assertIsNone(health["heartbeat_age_seconds"])
 
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
@@ -249,9 +328,6 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("set_external_candle_consumer(False)", cleanup)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_empty_warmup_scan_refreshes_daily_baseline_only_when_flat(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         start = source.index("                    if not candidates:")
@@ -273,3 +349,7 @@ if __name__ == "__main__":
         self.assertIn("builder_ready=builder_is_ready", branch)
         self.assertIn('"collecting_one_minute_history"', branch)
         self.assertNotIn("builder_ready=True", branch)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.154"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
+APP_VERSION = "1.156"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -5330,6 +5330,30 @@ class FuturesAnalyzerApp(App):
         os.replace(temp_path, config_path)
         return config
 
+    def _write_market_service_start_status(self, state, detail=""):
+        """Persist app-side service startup evidence separately from service-owned status."""
+        base = getattr(self, "user_data_dir", None)
+        if not isinstance(base, str) or not base:
+            return False
+        path = os.path.join(base, "market-service-start-status.json")
+        temp_path = path + ".tmp"
+        payload = {"state": str(state)[:48], "detail": str(detail)[:220],
+                   "updated_at_ms": int(time.time() * 1000), "process_id": os.getpid()}
+        try:
+            os.makedirs(base, exist_ok=True)
+            with open(temp_path, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, sort_keys=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp_path, path)
+            return True
+        except OSError:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+            return False
+
     def _start_market_service_heartbeat(self, heartbeat_path):
         """Heartbeat only while the app's primary market worker is alive."""
         thread = getattr(self, "_market_service_heartbeat_thread", None)
@@ -5341,8 +5365,14 @@ class FuturesAnalyzerApp(App):
         def heartbeat():
             temp_path = heartbeat_path + ".tmp"
             while not stop_event.is_set():
-                owner = getattr(self, "read_only_market_data_thread", None)
-                if owner is None or not owner.is_alive():
+                # The primary socket owner depends on the active monitor mode.
+                # In shared-stream mode the paper worker may own/consume the only
+                # live market stream while the read-only thread is absent.
+                owners = []
+                if getattr(self, "read_only_shared_stream_mode", False):
+                    owners.append(getattr(self, "auto_trader_thread", None))
+                owners.append(getattr(self, "read_only_market_data_thread", None))
+                if not any(owner is not None and owner.is_alive() for owner in owners):
                     try:
                         os.remove(heartbeat_path)
                     except OSError:
@@ -5413,6 +5443,7 @@ class FuturesAnalyzerApp(App):
 
     def _start_background_market_service(self):
         """Start a sticky separate-process standby collector with one shared WS lease."""
+        self._write_market_service_start_status("start_requested")
         try:
             config = self._market_service_config()
             try:
@@ -5424,15 +5455,37 @@ class FuturesAnalyzerApp(App):
             # back after the UI process and its primary worker have recovered.
             self._start_market_service_heartbeat(config["heartbeat_path"])
             if getattr(self, "_background_service_active", False):
+                self._write_market_service_start_status("already_active", "previous_start_succeeded_in_this_process")
                 return True
             from jnius import autoclass
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
             service_class = autoclass("org.tabdeal.futuresanalyzer.ServiceMarketdata")
-            service_class.start(activity, self.user_data_dir)
+            # Start the same-process native foreground service while the Activity
+            # is still visible. This keeps the Kivy process important and holds a
+            # CPU wake lock during screen-off/background use. The separate sticky
+            # Python service remains the recovery collector if this process dies.
+            keep_activity, keep_intent = self._market_keep_service_intent()
+            build = autoclass("android.os.Build")
+            if int(build.VERSION.SDK_INT) >= 26:
+                keep_activity.startForegroundService(keep_intent)
+            else:
+                keep_activity.startService(keep_intent)
+            try:
+                service_class.start(activity, self.user_data_dir)
+            except Exception:
+                keep_activity.stopService(keep_intent)
+                raise
             self._background_service_active = True
             self._background_service_error = None
+            self._write_market_service_start_status(
+                "start_api_accepted",
+                "native_foreground_service_and_python_standby_start_calls_returned",
+            )
             return True
         except Exception as exc:
+            self._write_market_service_start_status(
+                "start_failed", "{}: {}".format(type(exc).__name__, str(exc)[:180])
+            )
             self._stop_market_service_heartbeat(
                 os.path.join(self.user_data_dir, "market-app-heartbeat")
             )
