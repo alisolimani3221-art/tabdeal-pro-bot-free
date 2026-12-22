@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.154"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
+APP_VERSION = "1.155"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -5428,7 +5428,21 @@ class FuturesAnalyzerApp(App):
             from jnius import autoclass
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
             service_class = autoclass("org.tabdeal.futuresanalyzer.ServiceMarketdata")
-            service_class.start(activity, self.user_data_dir)
+            # Start the same-process native foreground service while the Activity
+            # is still visible. This keeps the Kivy process important and holds a
+            # CPU wake lock during screen-off/background use. The separate sticky
+            # Python service remains the recovery collector if this process dies.
+            keep_activity, keep_intent = self._market_keep_service_intent()
+            build = autoclass("android.os.Build")
+            if int(build.VERSION.SDK_INT) >= 26:
+                keep_activity.startForegroundService(keep_intent)
+            else:
+                keep_activity.startService(keep_intent)
+            try:
+                service_class.start(activity, self.user_data_dir)
+            except Exception:
+                keep_activity.stopService(keep_intent)
+                raise
             self._background_service_active = True
             self._background_service_error = None
             return True
