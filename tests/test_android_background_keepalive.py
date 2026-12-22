@@ -259,9 +259,6 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("set_external_candle_consumer(False)", cleanup)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_empty_warmup_scan_refreshes_daily_baseline_only_when_flat(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         start = source.index("                    if not candidates:")
@@ -283,3 +280,7 @@ if __name__ == "__main__":
         self.assertIn("builder_ready=builder_is_ready", branch)
         self.assertIn('"collecting_one_minute_history"', branch)
         self.assertNotIn("builder_ready=True", branch)
+
+
+if __name__ == "__main__":
+    unittest.main()
