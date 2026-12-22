@@ -265,6 +265,8 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertEqual(source.count('autoclass("android.os.Build$VERSION")'), 2)
         self.assertEqual(source.count("build_version.SDK_INT"), 2)
+        self.assertIn("if int(build_version.SDK_INT) >= 26:", source)
+        self.assertIn("if int(build_version.SDK_INT) >= 33:", source)
         self.assertNotIn("build.VERSION.SDK_INT", source)
         self.assertNotIn('autoclass("android.os.Build")', source)
 
