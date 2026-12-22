@@ -22,7 +22,7 @@ services = Marketdata:services/marketdata.py:foreground:sticky:foregroundService
 android.api = 35
 android.minapi = 24
 android.archs = arm64-v8a
-android.numeric_version = 1156
+android.numeric_version = 1157
 android.allow_backup = False
 android.release_artifact = apk
 
