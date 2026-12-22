@@ -76,6 +76,7 @@ on:
       - fix/v1.139-preserve-shared-monitor-on-safety-halt
       - fix/v1.140-recover-internal-stream-halt-as-data-gap
       - fix/exchange-clock-skew-trade-freshness-20261221
+      - fix/android-background-foreground-keepalive-20261222
       - fix/diagnostic-contiguous-candle-count-20261221
       - feature/v1.150-candle-zone-entry-20261218
       - fix/v1.124-preserve-candle-history-after-timestamp-gap
