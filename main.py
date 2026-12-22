@@ -4660,7 +4660,7 @@ class FuturesAnalyzerApp(App):
                         )
                         return
 
-            # Attach to the already-running read-only worker. If its collector
+            # Attach the paper engine to the already-running read-only worker. If its collector
             # continued through an app/activity background interval, its builder
             # is newer than the cache restored when this paper consumer started.
             # Adopt that exact builder before transferring candle ownership; do
