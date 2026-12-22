@@ -261,6 +261,15 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         )
 
 
+    def test_pyjnius_reads_android_sdk_version_from_nested_version_class(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("    def _start_background_market_service")
+        end = source.index("    def on_pause", start)
+        starter = source[start:end]
+        self.assertIn('autoclass("android.os.Build$VERSION")', starter)
+        self.assertIn("build_version.SDK_INT", starter)
+        self.assertNotIn('autoclass("android.os.Build")', starter)
+
     def test_diagnostics_expose_app_side_service_start_result(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             status_path = pathlib.Path(temp_dir) / "market-service-start-status.json"
