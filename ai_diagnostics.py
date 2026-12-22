@@ -305,7 +305,7 @@ def _background_market_service_health(app):
     directory = getattr(app, "user_data_dir", None)
     if not isinstance(directory, str) or not directory:
         return {"state": "not_available", "detail": "user_data_dir_unavailable",
-                "heartbeat_age_seconds": None}
+                "heartbeat_age_seconds": None, "status_age_seconds": None}
     status = {}
     try:
         with open(os.path.join(directory, "market-service-status.json"),
