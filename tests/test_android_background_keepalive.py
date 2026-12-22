@@ -285,6 +285,12 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("read_only_market_data_thread", heartbeat)
         self.assertIn("any(owner is not None and owner.is_alive()", heartbeat)
 
+    def test_background_diagnostics_without_storage_path_are_complete(self):
+        health = _background_market_service_health(SimpleNamespace())
+        self.assertEqual(health["state"], "not_available")
+        self.assertEqual(health["app_start_state"], "not_available")
+        self.assertIsNone(health["heartbeat_age_seconds"])
+
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
         for permission in (
