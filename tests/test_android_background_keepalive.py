@@ -275,6 +275,16 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
             self.assertEqual(health["app_start_state"], "start_failed")
             self.assertIn("foreground service denied", health["app_start_detail"])
 
+    def test_shared_stream_owner_keeps_app_heartbeat_alive(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        start = source.index("    def _start_market_service_heartbeat")
+        end = source.index("    def _stop_market_service_heartbeat", start)
+        heartbeat = source[start:end]
+        self.assertIn("read_only_shared_stream_mode", heartbeat)
+        self.assertIn("auto_trader_thread", heartbeat)
+        self.assertIn("read_only_market_data_thread", heartbeat)
+        self.assertIn("any(owner is not None and owner.is_alive()", heartbeat)
+
     def test_required_android_permissions_are_declared(self):
         spec = (ROOT / "buildozer.spec").read_text(encoding="utf-8")
         for permission in (
