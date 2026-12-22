@@ -5465,8 +5465,8 @@ class FuturesAnalyzerApp(App):
             # CPU wake lock during screen-off/background use. The separate sticky
             # Python service remains the recovery collector if this process dies.
             keep_activity, keep_intent = self._market_keep_service_intent()
-            build = autoclass("android.os.Build")
-            if int(build.VERSION.SDK_INT) >= 26:
+            build_version = autoclass("android.os.Build$VERSION")
+            if int(build_version.SDK_INT) >= 26:
                 keep_activity.startForegroundService(keep_intent)
             else:
                 keep_activity.startService(keep_intent)
