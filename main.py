@@ -4660,10 +4660,31 @@ class FuturesAnalyzerApp(App):
                         )
                         return
 
-            # Attach the paper engine to the already-running read-only worker.
-            # The worker owns TLS, reconnects, ping/pong and the only physical socket.
+            # Attach to the already-running read-only worker. If its collector
+            # continued through an app/activity background interval, its builder
+            # is newer than the cache restored when this paper consumer started.
+            # Adopt that exact builder before transferring candle ownership; do
+            # not interpret the consumer's detached interval as missing market data.
             app = shared_market_worker
             self.auto_ws = app
+            worker_builder = getattr(shared_market_worker, "builder", None)
+            if getattr(worker_builder, "symbol", None) != symbol:
+                raise RuntimeError(
+                    "shared worker candle builder is unavailable for selected symbol"
+                )
+            builder = worker_builder
+            coordinator.adopt_builder(symbol, builder)
+            self.auto_candle_builder = builder
+            self.auto_candle_cache_last_open_time = (
+                builder.closed[-1][0] if builder.closed else None
+            )
+            adopted_status = builder.status()
+            self._update_engine_health(
+                candle_builder_handoff="shared_worker_builder_adopted",
+                candle_count=int(adopted_status.get("contiguous_closed_candles", 0)),
+                retained_closed_candle_count=int(adopted_status.get("closed_candles", 0)),
+                builder_ready=bool(adopted_status.get("ready", False)),
+            )
             # Both consumers may build their own in-memory diagnostics from
             # the same raw frame, but only the engine writes the shared durable
             # candle archive/cache. Defer ownership until every engine setup
