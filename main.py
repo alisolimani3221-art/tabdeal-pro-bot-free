@@ -5365,8 +5365,14 @@ class FuturesAnalyzerApp(App):
         def heartbeat():
             temp_path = heartbeat_path + ".tmp"
             while not stop_event.is_set():
-                owner = getattr(self, "read_only_market_data_thread", None)
-                if owner is None or not owner.is_alive():
+                # The primary socket owner depends on the active monitor mode.
+                # In shared-stream mode the paper worker may own/consume the only
+                # live market stream while the read-only thread is absent.
+                owners = []
+                if getattr(self, "read_only_shared_stream_mode", False):
+                    owners.append(getattr(self, "auto_trader_thread", None))
+                owners.append(getattr(self, "read_only_market_data_thread", None))
+                if not any(owner is not None and owner.is_alive() for owner in owners):
                     try:
                         os.remove(heartbeat_path)
                     except OSError:
