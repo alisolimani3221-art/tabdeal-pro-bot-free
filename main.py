@@ -3943,19 +3943,21 @@ class FuturesAnalyzerApp(App):
                     # Delayed same-minute prints refine OHLCV only. Do not
                     # refresh selected-market liveness or the live price chart.
                     return
-                # Render fresh selected-symbol events independently of candle
-                # readiness; only accepted live marks may refresh this telemetry.
-                live_price = float(parsed["price"])
-                Clock.schedule_once(
-                    lambda _dt, value=live_price: self.update_live_price_chart(value), 0
-                )
-                selected_trade_count = int(
-                    getattr(self, "auto_health", {}).get("selected_symbol_trade_count", 0)
-                ) + 1
-                self._update_engine_health(
-                    selected_symbol_trade_count=selected_trade_count,
-                    last_selected_symbol_trade_at=time.monotonic(),
-                )
+                # Rejected events (duplicate/old sequence or candle order) must
+                # not refresh selected-market liveness or repaint the live mark.
+                # A valid live trade remains usable even while candle warm-up runs.
+                if update.get("accepted"):
+                    live_price = float(parsed["price"])
+                    Clock.schedule_once(
+                        lambda _dt, value=live_price: self.update_live_price_chart(value), 0
+                    )
+                    selected_trade_count = int(
+                        getattr(self, "auto_health", {}).get("selected_symbol_trade_count", 0)
+                    ) + 1
+                    self._update_engine_health(
+                        selected_symbol_trade_count=selected_trade_count,
+                        last_selected_symbol_trade_at=time.monotonic(),
+                    )
                 candle_health = builder.status()
                 rejection_counts = candle_health.get("rejection_reasons", {})
                 self._update_engine_health(
