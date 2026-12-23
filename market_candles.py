@@ -144,7 +144,19 @@ class TradeCandleBuilder:
             # safely into OHLCV only when its sequence is not a replay/older ID.
             # Never rewind the live mark or timestamp for a candle-only event.
             if self.current is not None and bucket == self.current["open_time"]:
-                if sequence is not None and self.last_sequence is not None:
+                if sequence is None:
+                    invalidated = self._invalidate_after_out_of_order()
+                    result = self._reject("out_of_order")
+                    if invalidated:
+                        result.update({
+                            "gap_detected": True,
+                            "risk_gap_detected": False,
+                            "missing_minutes": 0,
+                            "closed_candles": len(self.closed),
+                            "ready": self.is_ready,
+                        })
+                    return result
+                if self.last_sequence is not None:
                     if sequence == self.last_sequence:
                         return self._reject("duplicate_sequence")
                     if sequence < self.last_sequence:
