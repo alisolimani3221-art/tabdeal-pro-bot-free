@@ -13,6 +13,13 @@ from candle_archive import count_closed_candles
 
 
 class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
+    def test_close_origin_starts_unknown_before_any_socket_lifecycle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            self.assertEqual(worker.status()["last_close_origin"], "unknown")
+
     def test_raw_websocket_callback_is_recorded_before_consumer_fanout(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = ReadOnlyMarketDataWorker(
