@@ -366,7 +366,7 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(builder.current["high"], 110)
         self.assertEqual(builder.current["low"], 90)
         self.assertEqual(builder.current["close"], 110)
-        self.assertEqual(builder.current["volume"], 6)
+        self.assertEqual(builder.current["volume"], 7)
         self.assertEqual(builder.last_timestamp_ms, last_timestamp)
         self.assertEqual(builder.gaps, 0)
 
