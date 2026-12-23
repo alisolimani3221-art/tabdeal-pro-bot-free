@@ -139,17 +139,26 @@ class TradeCandleBuilder:
             return self._reject("invalid_fields")
 
         bucket = timestamp - (timestamp % self.interval_ms)
-        if sequence is not None and self.last_sequence is not None:
-            if sequence == self.last_sequence:
-                return self._reject("duplicate_sequence")
-            if sequence < self.last_sequence:
-                return self._reject("older_sequence")
-
         if self.last_timestamp_ms is not None and timestamp < self.last_timestamp_ms:
             # A delayed event inside the still-forming minute can be merged
-            # safely into OHLCV. Do not rewind the live mark or timestamp:
-            # consumers must not use this historical print for position exits.
+            # safely into OHLCV only when its sequence is not a replay/older ID.
+            # Never rewind the live mark or timestamp for a candle-only event.
             if self.current is not None and bucket == self.current["open_time"]:
+                if sequence is not None and self.last_sequence is not None:
+                    if sequence == self.last_sequence:
+                        return self._reject("duplicate_sequence")
+                    if sequence < self.last_sequence:
+                        invalidated = self._invalidate_after_out_of_order()
+                        result = self._reject("out_of_order")
+                        if invalidated:
+                            result.update({
+                                "gap_detected": True,
+                                "risk_gap_detected": False,
+                                "missing_minutes": 0,
+                                "closed_candles": len(self.closed),
+                                "ready": self.is_ready,
+                            })
+                        return result
                 new_volume = self.current["volume"] + quantity
                 if not math.isfinite(new_volume):
                     self.reset_after_gap()
@@ -179,6 +188,11 @@ class TradeCandleBuilder:
                     "ready": self.is_ready,
                 })
             return result
+        if sequence is not None and self.last_sequence is not None:
+            if sequence == self.last_sequence:
+                return self._reject("duplicate_sequence")
+            if sequence < self.last_sequence:
+                return self._reject("older_sequence")
         gap_detected = False
         risk_gap_detected = False
         resume_gap_handled = False
