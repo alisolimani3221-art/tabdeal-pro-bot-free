@@ -3850,7 +3850,9 @@ class FuturesAnalyzerApp(App):
                     secondary_update = coordinator.on_trade(
                         parsed, received_at=time.monotonic()
                     )
-                    if not secondary_update.get("accepted"):
+                    if not secondary_update.get("accepted") or secondary_update.get("candle_only"):
+                        # A delayed same-minute print may refine OHLCV, but it
+                        # is not a live mark and must not enter tick reconciliation.
                         return
                     is_startup_recovered_position = (
                         startup_recovered_open_symbol == event_symbol
@@ -3936,9 +3938,13 @@ class FuturesAnalyzerApp(App):
                         ],
                     )
                     return
-                # Render every fresh selected-symbol trade independently of
-                # candle-builder acceptance/readiness. Duplicate sequence or
-                # candle-order filtering must not freeze the live price chart.
+                update = coordinator.on_trade(parsed, received_at=time.monotonic())
+                if update.get("candle_only"):
+                    # Delayed same-minute prints refine OHLCV only. Do not
+                    # refresh selected-market liveness or the live price chart.
+                    return
+                # Render fresh selected-symbol events independently of candle
+                # readiness; only accepted live marks may refresh this telemetry.
                 live_price = float(parsed["price"])
                 Clock.schedule_once(
                     lambda _dt, value=live_price: self.update_live_price_chart(value), 0
@@ -3950,7 +3956,6 @@ class FuturesAnalyzerApp(App):
                     selected_symbol_trade_count=selected_trade_count,
                     last_selected_symbol_trade_at=time.monotonic(),
                 )
-                update = coordinator.on_trade(parsed, received_at=time.monotonic())
                 candle_health = builder.status()
                 rejection_counts = candle_health.get("rejection_reasons", {})
                 self._update_engine_health(
