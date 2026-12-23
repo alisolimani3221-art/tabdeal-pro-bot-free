@@ -21,7 +21,8 @@ class FakeBuilder:
                 "gap_detected": bool(trade.get("gap_detected")),
                 "risk_gap_detected": bool(trade.get("risk_gap_detected",
                                                        trade.get("gap_detected"))),
-                "missing_minutes": int(trade.get("missing_minutes", 0))}
+                "missing_minutes": int(trade.get("missing_minutes", 0)),
+                "candle_only": bool(trade.get("candle_only"))}
 
     def candles_for_analysis(self):
         return [[60_000, 1, 1, 1, 1, 1]]
@@ -164,6 +165,20 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
                              received_at=11)
         self.assertEqual(calls, [180_000])
         self.assertEqual(coordinator.candidate_snapshots(now=12)[0]["price"], 11)
+
+    def test_candle_only_late_print_does_not_update_live_mark_or_pending_tick(self):
+        coordinator = self.make_coordinator()
+        state = coordinator.states["BTC_USDT"]
+        result = coordinator.on_trade(
+            self.trade("BTC_USDT", price=99, candle_only=True), received_at=10
+        )
+        self.assertTrue(result["accepted"])
+        self.assertTrue(result["candle_only"])
+        self.assertTrue(result["price_update_ignored"])
+        self.assertIsNone(state["last_price"])
+        self.assertIsNone(state["last_trade_monotonic"])
+        self.assertIsNone(state["pending_tick"])
+        self.assertEqual(state["accepted_trades"], 1)
 
     def test_invalid_price_does_not_mutate_candle_builder(self):
         coordinator = self.make_coordinator()
