@@ -89,6 +89,7 @@ class TradeCandleBuilder:
         self.gaps += 1
         self.last_gap_missing_minutes = 0
         self.last_reset_reason = "out_of_order_trade_invalidated_warmup"
+        self._current_sequences = set()
 
         if self.current is not None:
             interrupted_bucket = self.current["open_time"]
