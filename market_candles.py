@@ -180,7 +180,12 @@ class TradeCandleBuilder:
                 self.current["high"] = max(self.current["high"], price)
                 self.current["low"] = min(self.current["low"], price)
                 self.current["volume"] = new_volume
-                if timestamp < self.current["first_timestamp"]:
+                # Older persisted builders may not contain first_timestamp.
+                # Fall back to the bucket start so we preserve their existing open.
+                first_timestamp = self.current.get(
+                    "first_timestamp", self.current["open_time"]
+                )
+                if timestamp < first_timestamp:
                     self.current["first_timestamp"] = timestamp
                     self.current["open"] = price
                 if sequence is not None:
