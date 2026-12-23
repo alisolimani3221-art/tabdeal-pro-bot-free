@@ -370,6 +370,17 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(builder.last_timestamp_ms, last_timestamp)
         self.assertEqual(builder.gaps, 0)
 
+    def test_unsequenced_late_trade_inside_forming_minute_fails_closed(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        for minute in range(100, 126):
+            builder.add_trade(self.trade(minute, second=10, price=100,
+                                         sequence=minute))
+        self.assertTrue(builder.is_ready)
+        late = builder.add_trade(self.trade(125, second=5, price=90))
+        self.assertFalse(late["accepted"])
+        self.assertEqual(late["reason"], "out_of_order")
+        self.assertFalse(builder.is_ready)
+
     def test_late_trade_from_previous_minute_still_invalidates_warmup(self):
         builder = TradeCandleBuilder("BTC_USDT")
         for minute in range(100, 126):
