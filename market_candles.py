@@ -138,7 +138,36 @@ class TradeCandleBuilder:
         except (ValueError, TypeError, OverflowError):
             return self._reject("invalid_fields")
 
+        bucket = timestamp - (timestamp % self.interval_ms)
+        if sequence is not None and self.last_sequence is not None:
+            if sequence == self.last_sequence:
+                return self._reject("duplicate_sequence")
+            if sequence < self.last_sequence:
+                return self._reject("older_sequence")
+
         if self.last_timestamp_ms is not None and timestamp < self.last_timestamp_ms:
+            # A delayed event inside the still-forming minute can be merged
+            # safely into OHLCV. Do not rewind the live mark or timestamp:
+            # consumers must not use this historical print for position exits.
+            if self.current is not None and bucket == self.current["open_time"]:
+                new_volume = self.current["volume"] + quantity
+                if not math.isfinite(new_volume):
+                    self.reset_after_gap()
+                    return self._reject("volume_overflow")
+                self.current["high"] = max(self.current["high"], price)
+                self.current["low"] = min(self.current["low"], price)
+                self.current["volume"] = new_volume
+                if timestamp < self.current["first_timestamp"]:
+                    self.current["first_timestamp"] = timestamp
+                    self.current["open"] = price
+                if sequence is not None:
+                    self.last_sequence = sequence
+                return {
+                    "accepted": True, "gap_detected": False,
+                    "risk_gap_detected": False, "missing_minutes": 0,
+                    "closed_candles": len(self.closed), "ready": self.is_ready,
+                    "candle_only": True,
+                }
             invalidated = self._invalidate_after_out_of_order()
             result = self._reject("out_of_order")
             if invalidated:
@@ -150,13 +179,6 @@ class TradeCandleBuilder:
                     "ready": self.is_ready,
                 })
             return result
-        if sequence is not None and self.last_sequence is not None:
-            if sequence == self.last_sequence:
-                return self._reject("duplicate_sequence")
-            if sequence < self.last_sequence:
-                return self._reject("older_sequence")
-
-        bucket = timestamp - (timestamp % self.interval_ms)
         gap_detected = False
         risk_gap_detected = False
         resume_gap_handled = False
@@ -515,7 +537,7 @@ class TradeCandleBuilder:
     def _new_candle(bucket, price, quantity, timestamp):
         return {"open_time": bucket, "open": price, "high": price,
                 "low": price, "close": price, "volume": quantity,
-                "last_timestamp": timestamp}
+                "first_timestamp": timestamp, "last_timestamp": timestamp}
 
     @staticmethod
     def _update_candle(candle, price, quantity, timestamp):
