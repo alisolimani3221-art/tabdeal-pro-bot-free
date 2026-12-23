@@ -59,6 +59,8 @@ on:
       - fix/diagnostic-contiguous-candle-count-20261221
       - fix/android-background-foreground-keepalive-20261222
       - fix/background-candle-builder-handoff-20261223
+      - fix/late-trades-same-candle-20261223
+      - fix/background-candle-builder-handoff-20261223
   push:
     branches:
       - fix/v1.123-position-subscription-diagnostics
