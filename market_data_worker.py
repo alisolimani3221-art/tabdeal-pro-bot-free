@@ -238,6 +238,7 @@ class ReadOnlyMarketDataWorker:
             "worker_exit_at_ms": None,
             "last_close_code": None,
             "last_close_reason": "",
+            "last_close_origin": "unknown",
             "last_disconnect_at_ms": None,
             "last_connected_at_ms": None,
             "last_reconnect_delay_seconds": None,
@@ -716,10 +717,16 @@ class ReadOnlyMarketDataWorker:
                 # websocket-client may deliver callbacks on different threads; a
                 # late on_message must never refresh trade freshness after on_close.
                 self._mark_socket_closing(socket_state)
+                close_origin = (
+                    "local_stop" if self.stop_event.is_set()
+                    else "peer_close_frame" if code is not None
+                    else "transport_closed_without_close_frame"
+                )
                 self._publish(
                     websocket_connected=False,
                     last_close_code=code,
                     last_close_reason=close_reason,
+                    last_close_origin=close_origin,
                     last_disconnect_at_ms=int(time.time() * 1000),
                 )
                 self._notify_stream_event(
