@@ -3835,10 +3835,10 @@ class FuturesAnalyzerApp(App):
                 if event_symbol not in subscription_symbols:
                     return
                 event_timestamp_ms = parsed.get("timestamp_ms")
-                if isinstance(event_timestamp_ms, int) and not isinstance(event_timestamp_ms, bool):
-                    # Never let another symbol's faster clock finalize this market's
-                    # forming candle. Each symbol advances only its own event-time watermark.
-                    finalize_market_candles(event_timestamp_ms, event_symbol)
+                # Ingest this symbol's event before advancing its candle watermark.
+                # add_trade() must see delayed same-bucket prints while the candle is
+                # still forming; finalizing first can turn a valid candle-only update
+                # into late_after_finalization and break the contiguous warm-up.
                 if event_symbol != symbol:
                     counts = dict(
                         getattr(self, "auto_health", {}).get(
@@ -3850,6 +3850,8 @@ class FuturesAnalyzerApp(App):
                     secondary_update = coordinator.on_trade(
                         parsed, received_at=time.monotonic()
                     )
+                    if secondary_update.get("accepted") and isinstance(event_timestamp_ms, int) and not isinstance(event_timestamp_ms, bool):
+                        finalize_market_candles(event_timestamp_ms, event_symbol)
                     if not secondary_update.get("accepted") or secondary_update.get("candle_only"):
                         # A delayed same-minute print may refine OHLCV, but it
                         # is not a live mark and must not enter tick reconciliation.
@@ -3939,6 +3941,8 @@ class FuturesAnalyzerApp(App):
                     )
                     return
                 update = coordinator.on_trade(parsed, received_at=time.monotonic())
+                if update.get("accepted") and isinstance(event_timestamp_ms, int) and not isinstance(event_timestamp_ms, bool):
+                    finalize_market_candles(event_timestamp_ms, event_symbol)
                 if update.get("candle_only"):
                     # Delayed same-minute prints refine OHLCV only. Do not
                     # refresh selected-market liveness or the live price chart.
