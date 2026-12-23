@@ -32,15 +32,20 @@ class TradeCandleBuilderTests(unittest.TestCase):
     def test_rejects_out_of_order_and_duplicate_sequence(self):
         builder = TradeCandleBuilder("BTC_USDT")
         self.assertTrue(builder.add_trade(self.trade(100, 20, sequence=9))["accepted"])
-        late = builder.add_trade(self.trade(100, 10, sequence=10))
-        self.assertEqual(late["reason"], "out_of_order")
-        self.assertTrue(late["gap_detected"])
-        self.assertFalse(late["risk_gap_detected"])
+        late_same_minute = builder.add_trade(self.trade(100, 10, sequence=10))
+        self.assertTrue(late_same_minute["accepted"])
+        self.assertTrue(late_same_minute["candle_only"])
+        self.assertFalse(late_same_minute["gap_detected"])
+        self.assertIsNotNone(builder.current)
+        duplicate = builder.add_trade(self.trade(100, 30, sequence=10))
+        self.assertEqual(duplicate["reason"], "duplicate_sequence")
+        late_previous_minute = builder.add_trade(self.trade(99, 50, sequence=11))
+        self.assertEqual(late_previous_minute["reason"], "out_of_order")
+        self.assertTrue(late_previous_minute["gap_detected"])
+        self.assertFalse(late_previous_minute["risk_gap_detected"])
         self.assertIsNone(builder.current)
         self.assertEqual(builder.status()["last_reset_reason"],
                          "out_of_order_trade_invalidated_warmup")
-        duplicate = builder.add_trade(self.trade(100, 30, sequence=9))
-        self.assertEqual(duplicate["reason"], "duplicate_sequence")
 
     def test_out_of_order_trade_invalidates_analysis_but_retains_verified_history(self):
         builder = TradeCandleBuilder("BTC_USDT")
