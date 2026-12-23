@@ -1,8 +1,10 @@
 """Conservative one-minute candle builder for normalized Tabdeal trade events.
 
 Only validated last-trade events belong here. Order-book prices must never be
-passed as trades. A timestamp gap or out-of-order event invalidates warm-up so
-technical indicators cannot silently span missing market data.
+passed as trades. A timestamp gap or an unsequenced/older-bucket out-of-order event invalidates
+warm-up so technical indicators cannot silently span missing market data. A
+sequenced late print in the still-forming minute may refine OHLCV without
+rewinding the live price mark.
 """
 import math
 import re
