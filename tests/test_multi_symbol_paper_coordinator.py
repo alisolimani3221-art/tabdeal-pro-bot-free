@@ -400,6 +400,35 @@ class MultiSymbolPaperCoordinatorTests(unittest.TestCase):
         self.assertEqual(engine.gaps, [("BTC_USDT", 10)])
         self.assertIsNone(engine.position)
 
+    def test_adopt_live_worker_builder_preserves_background_candles(self):
+        coordinator = self.make_coordinator()
+        state = coordinator.states["BTC_USDT"]
+        state["last_trade_monotonic"] = 10
+        state["last_price"] = 10
+        state["latest_technical"] = {"symbol": "BTC_USDT"}
+        state["last_analysis_signature"] = 60_000
+        state["pending_tick"] = {"symbol": "BTC_USDT"}
+
+        # Simulate the read-only collector continuing to update its own builder
+        # while the paper consumer is detached, then being attached again.
+        worker_builder = FakeBuilder("BTC_USDT")
+        worker_builder.closed.append((120_000, 1, 1, 1, 1, 1))
+        status = coordinator.adopt_builder("BTC_USDT", worker_builder)
+
+        self.assertIs(coordinator.states["BTC_USDT"]["builder"], worker_builder)
+        self.assertEqual(len(worker_builder.closed), 2)
+        self.assertEqual(status["symbol"], "BTC_USDT")
+        self.assertIsNone(state["last_trade_monotonic"])
+        self.assertIsNone(state["last_price"])
+        self.assertIsNone(state["latest_technical"])
+        self.assertIsNone(state["last_analysis_signature"])
+        self.assertIsNone(state["pending_tick"])
+
+    def test_adopt_builder_rejects_wrong_symbol(self):
+        coordinator = self.make_coordinator()
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            coordinator.adopt_builder("BTC_USDT", FakeBuilder("ETH_USDT"))
+
     def test_reconnect_invalidates_every_symbol_snapshot(self):
         coordinator = self.make_coordinator()
         for symbol in coordinator.symbols:

@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.156"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
+APP_VERSION = "1.158"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -4660,10 +4660,31 @@ class FuturesAnalyzerApp(App):
                         )
                         return
 
-            # Attach the paper engine to the already-running read-only worker.
-            # The worker owns TLS, reconnects, ping/pong and the only physical socket.
+            # Attach the paper engine to the already-running read-only worker. If its collector
+            # continued through an app/activity background interval, its builder
+            # is newer than the cache restored when this paper consumer started.
+            # Adopt that exact builder before transferring candle ownership; do
+            # not interpret the consumer's detached interval as missing market data.
             app = shared_market_worker
             self.auto_ws = app
+            worker_builder = getattr(shared_market_worker, "builder", None)
+            if getattr(worker_builder, "symbol", None) != symbol:
+                raise RuntimeError(
+                    "shared worker candle builder is unavailable for selected symbol"
+                )
+            builder = worker_builder
+            coordinator.adopt_builder(symbol, builder)
+            self.auto_candle_builder = builder
+            self.auto_candle_cache_last_open_time = (
+                builder.closed[-1][0] if builder.closed else None
+            )
+            adopted_status = builder.status()
+            self._update_engine_health(
+                candle_builder_handoff="shared_worker_builder_adopted",
+                candle_count=int(adopted_status.get("contiguous_closed_candles", 0)),
+                retained_closed_candle_count=int(adopted_status.get("closed_candles", 0)),
+                builder_ready=bool(adopted_status.get("ready", False)),
+            )
             # Both consumers may build their own in-memory diagnostics from
             # the same raw frame, but only the engine writes the shared durable
             # candle archive/cache. Defer ownership until every engine setup
@@ -5465,8 +5486,8 @@ class FuturesAnalyzerApp(App):
             # CPU wake lock during screen-off/background use. The separate sticky
             # Python service remains the recovery collector if this process dies.
             keep_activity, keep_intent = self._market_keep_service_intent()
-            build = autoclass("android.os.Build")
-            if int(build.VERSION.SDK_INT) >= 26:
+            build_version = autoclass("android.os.Build$VERSION")
+            if int(build_version.SDK_INT) >= 26:
                 keep_activity.startForegroundService(keep_intent)
             else:
                 keep_activity.startService(keep_intent)
@@ -5697,8 +5718,8 @@ class FuturesAnalyzerApp(App):
             self._stop_background_market_service()
         try:
             from jnius import autoclass
-            build = autoclass("android.os.Build")
-            if int(build.VERSION.SDK_INT) >= 33:
+            build_version = autoclass("android.os.Build$VERSION")
+            if int(build_version.SDK_INT) >= 33:
                 from android.permissions import request_permissions
                 request_permissions(["android.permission.POST_NOTIFICATIONS"])
         except Exception:

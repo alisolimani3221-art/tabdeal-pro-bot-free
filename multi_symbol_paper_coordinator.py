@@ -315,6 +315,35 @@ class MultiSymbolPaperCoordinator:
                 state["last_analysis_signature"] = None
                 state["pending_tick"] = None
 
+    def adopt_builder(self, symbol, builder):
+        """Adopt the live worker-owned builder when a paper consumer restarts.
+
+        The read-only worker may have continued collecting and persisting candles
+        while the paper consumer was detached. Reusing its exact builder avoids
+        comparing a stale app-restored cache with a newer live stream and
+        incorrectly declaring the entire background interval a data gap.
+        """
+        if not isinstance(symbol, str) or symbol not in self.states:
+            raise ValueError("symbol must be a subscribed market")
+        if getattr(builder, "symbol", None) != symbol:
+            raise ValueError("builder symbol does not match the subscribed market")
+        for name in ("add_trade", "finalize_due", "candles_for_analysis",
+                     "status", "reset_after_reconnect"):
+            if not callable(getattr(builder, name, None)):
+                raise ValueError("builder is missing required method: " + name)
+        with self.lock:
+            state = self.states[symbol]
+            state["builder"] = builder
+            # A new consumer must rebuild its transient analysis/tick state
+            # from the first fresh event; the candle history itself is retained.
+            state["last_trade_monotonic"] = None
+            state["last_price"] = None
+            state["latest_technical"] = None
+            state["last_analysis_signature"] = None
+            state["last_analysis_error"] = None
+            state["pending_tick"] = None
+        return builder.status()
+
     def status(self, now=None):
         try:
             current = time.monotonic() if now is None else float(now)
