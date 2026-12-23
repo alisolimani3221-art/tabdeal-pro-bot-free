@@ -339,6 +339,41 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(status["history_clear_count"], 0)
         self.assertEqual(status["last_reset_reason"], "reconnect_partial_bucket_discarded_history_retained")
 
+    def test_late_trade_inside_forming_minute_refines_ohlcv_without_invalidating_warmup(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        for minute in range(100, 126):
+            builder.add_trade(self.trade(minute, second=10, price=100))
+        self.assertTrue(builder.is_ready)
+        current = builder.current
+        self.assertEqual(current["open_time"], 125 * 60_000)
+        builder.add_trade(self.trade(125, second=30, price=110, quantity=2))
+        last_timestamp = builder.last_timestamp_ms
+
+        late = builder.add_trade(self.trade(125, second=5, price=90, quantity=3))
+        self.assertTrue(late["accepted"])
+        self.assertTrue(late["candle_only"])
+        self.assertFalse(late["gap_detected"])
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.current["open"], 90)
+        self.assertEqual(builder.current["high"], 110)
+        self.assertEqual(builder.current["low"], 90)
+        self.assertEqual(builder.current["close"], 110)
+        self.assertEqual(builder.current["volume"], 6)
+        self.assertEqual(builder.last_timestamp_ms, last_timestamp)
+        self.assertEqual(builder.gaps, 0)
+
+    def test_late_trade_from_previous_minute_still_invalidates_warmup(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        for minute in range(100, 126):
+            builder.add_trade(self.trade(minute, second=10, price=100))
+        self.assertTrue(builder.is_ready)
+        late = builder.add_trade(self.trade(124, second=50, price=99))
+        self.assertFalse(late["accepted"])
+        self.assertEqual(late["reason"], "out_of_order")
+        self.assertFalse(builder.is_ready)
+        self.assertEqual(builder.status()["last_reset_reason"],
+                         "out_of_order_trade_invalidated_warmup")
+
     def test_reconnect_rejects_replayed_older_tick_before_resuming_same_minute(self):
         builder = TradeCandleBuilder("BTC_USDT")
         for minute in range(100, 125):
