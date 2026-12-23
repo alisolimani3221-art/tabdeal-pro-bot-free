@@ -347,14 +347,17 @@ class TradeCandleBuilderTests(unittest.TestCase):
     def test_late_trade_inside_forming_minute_refines_ohlcv_without_invalidating_warmup(self):
         builder = TradeCandleBuilder("BTC_USDT")
         for minute in range(100, 126):
-            builder.add_trade(self.trade(minute, second=10, price=100))
+            builder.add_trade(self.trade(minute, second=10, price=100,
+                                         sequence=minute))
         self.assertTrue(builder.is_ready)
         current = builder.current
         self.assertEqual(current["open_time"], 125 * 60_000)
-        builder.add_trade(self.trade(125, second=30, price=110, quantity=2))
+        builder.add_trade(self.trade(125, second=30, price=110, quantity=2,
+                                     sequence=126))
         last_timestamp = builder.last_timestamp_ms
 
-        late = builder.add_trade(self.trade(125, second=5, price=90, quantity=3))
+        late = builder.add_trade(self.trade(125, second=5, price=90, quantity=3,
+                                             sequence=127))
         self.assertTrue(late["accepted"])
         self.assertTrue(late["candle_only"])
         self.assertFalse(late["gap_detected"])
