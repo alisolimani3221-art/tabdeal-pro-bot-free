@@ -78,6 +78,7 @@ on:
       - fix/exchange-clock-skew-trade-freshness-20261221
       - fix/android-background-foreground-keepalive-20261222
       - fix/late-trades-same-candle-20261223
+      - fix/btc-ingest-before-finalize-20261223
       - fix/diagnostic-contiguous-candle-count-20261221
       - feature/v1.150-candle-zone-entry-20261218
       - fix/v1.124-preserve-candle-history-after-timestamp-gap
