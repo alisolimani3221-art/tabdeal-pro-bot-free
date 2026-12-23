@@ -58,6 +58,7 @@ on:
       - fix/exchange-clock-skew-trade-freshness-20261221
       - fix/diagnostic-contiguous-candle-count-20261221
       - fix/android-background-foreground-keepalive-20261222
+      - fix/btc-ingest-before-finalize-20261223
   push:
     branches:
       - fix/v1.123-position-subscription-diagnostics
