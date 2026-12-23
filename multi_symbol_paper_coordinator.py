@@ -114,6 +114,12 @@ class MultiSymbolPaperCoordinator:
                         "reason": update.get("reason", "builder_rejected")}
 
             state["accepted_trades"] += 1
+            if update.get("candle_only"):
+                # Delayed same-minute prints refine OHLCV but are not live
+                # marks and must never reach tick-level position reconciliation.
+                return {"accepted": True, "symbol": symbol, "ready": bool(
+                    state["builder"].is_ready), "candle_only": True,
+                    "price_update_ignored": True}
             state["last_trade_monotonic"] = now
             state["last_price"] = price
             # Only this exact event may reach tick-level position reconciliation.
