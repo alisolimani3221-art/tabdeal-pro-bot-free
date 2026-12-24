@@ -334,6 +334,24 @@ def _background_market_service_health(app):
         )
     except OSError:
         pass
+    telemetry = {
+        "worker_phase": _safe_status(status.get("worker_phase", "unknown"), 80),
+        "websocket_connected": bool(status.get("websocket_connected", False)),
+        "received_messages": int(status.get("received_messages", 0) or 0),
+        "valid_market_trades": int(status.get("valid_market_trades", 0) or 0),
+        "valid_broadcast_trades": int(status.get("valid_broadcast_trades", 0) or 0),
+        "last_message_received_at_ms": status.get("last_message_received_at_ms"),
+        "last_valid_trade_at_ms": status.get("last_valid_trade_at_ms"),
+        "last_valid_broadcast_trade_at_ms": status.get("last_valid_broadcast_trade_at_ms"),
+        "closed_candles": int(status.get("closed_candles", 0) or 0),
+        "durable_candle_count": int(status.get("durable_candle_count", 0) or 0),
+        "connection_attempts": int(status.get("connection_attempts", 0) or 0),
+        "successful_connections": int(status.get("successful_connections", 0) or 0),
+        "last_error": _safe_status(status.get("last_error", ""), 180),
+        "last_close_code": status.get("last_close_code"),
+        "last_close_reason": _safe_status(status.get("last_close_reason", ""), 180),
+        "last_close_origin": _safe_status(status.get("last_close_origin", "unknown"), 48),
+    }
     return {
         "state": _safe_status(status.get("state", "not_recorded"), 48),
         "detail": _safe_status(status.get("detail", ""), 180),
@@ -344,6 +362,7 @@ def _background_market_service_health(app):
             max(0.0, time.time() - float(status["updated_at_ms"]) / 1000.0)
             if isinstance(status.get("updated_at_ms"), (int, float)) else None
         ),
+        **telemetry,
     }
 
 
@@ -868,6 +887,13 @@ def build_engine_health_report_lines(app):
     lines.extend([
         "وضعیت سرویس جمع‌آوری پس‌زمینه: " + standby["state"],
         "جزئیات سرویس جمع‌آوری پس‌زمینه: " + (standby["detail"] or "ثبت نشده"),
+        "مرحله واقعی کارگر سرویس: " + standby["worker_phase"],
+        "اتصال WebSocket سرویس: " + str(standby["websocket_connected"]),
+        "پیام‌های دریافتی سرویس: " + str(standby["received_messages"]),
+        "معاملات معتبر دریافت‌شده توسط سرویس: " + str(standby["valid_market_trades"]),
+        "کندل‌های بسته‌شده سرویس: " + str(standby["closed_candles"]),
+        "کندل‌های ذخیره‌شده سرویس: " + str(standby["durable_candle_count"]),
+        "آخرین خطای سرویس: " + (standby["last_error"] or "ندارد"),
         "نتیجه درخواست شروع سرویس از برنامه: " + standby["app_start_state"],
         "جزئیات درخواست شروع سرویس: " + (standby["app_start_detail"] or "ثبت نشده"),
         "عمر آخرین ضربان برنامه (ثانیه): " + (
