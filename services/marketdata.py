@@ -66,15 +66,29 @@ def _heartbeat_is_fresh(path):
         return False
 
 
-def _write_status(directory, state, detail=""):
+def _write_status(directory, state, detail="", telemetry=None):
     path = os.path.join(directory, "market-service-status.json")
     temp = path + ".tmp"
     payload = {
-        "state": str(state)[:40],
+        "state": str(state)[:48],
         "detail": str(detail)[:180],
         "updated_at_ms": int(time.time() * 1000),
         "process_id": os.getpid(),
     }
+    if isinstance(telemetry, dict):
+        allowed = (
+            "worker_phase", "websocket_connected", "received_messages",
+            "valid_market_trades", "valid_broadcast_trades",
+            "last_message_received_at_ms", "last_valid_trade_at_ms",
+            "last_valid_broadcast_trade_at_ms", "closed_candles",
+            "durable_candle_count", "connection_attempts",
+            "successful_connections", "last_error", "last_close_code",
+            "last_close_reason", "last_close_origin",
+        )
+        for key in allowed:
+            value = telemetry.get(key)
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                payload[key] = value if not isinstance(value, str) else value[:180]
     try:
         with open(temp, "w", encoding="utf-8") as stream:
             json.dump(payload, stream, sort_keys=True)
@@ -112,7 +126,7 @@ def _release_wake_lock(lock):
         pass
 
 
-def _make_worker(config):
+def _make_worker(config, on_health=None):
     symbol = str(config["symbol"]).upper()
     builder = TradeCandleBuilder(symbol, max_candles=2000)
     try:
@@ -126,7 +140,8 @@ def _make_worker(config):
         # Keep collection read-only; a bad archive must not create synthetic bars.
         pass
     worker = ReadOnlyMarketDataWorker(
-        symbol, config["archive_path"], cache_path=config["cache_path"]
+        symbol, config["archive_path"], cache_path=config["cache_path"],
+        on_health=on_health,
     )
     worker.builder = builder
     worker.sync_builder_snapshot()
@@ -162,8 +177,25 @@ def main():
                 lease = None
                 continue
 
-            worker = _make_worker(config)
-            _write_status(directory, "collecting_after_app_exit")
+            last_status_write = {"at": 0.0, "state": ""}
+
+            def publish_worker_health(health):
+                now = time.monotonic()
+                connected = bool(health.get("websocket_connected"))
+                trades = int(health.get("valid_market_trades", 0) or 0)
+                if not connected:
+                    state = "collector_reconnecting"
+                elif trades > 0:
+                    state = "collecting_market_data"
+                else:
+                    state = "connected_waiting_for_trade"
+                if state != last_status_write["state"] or now - last_status_write["at"] >= 5.0:
+                    _write_status(directory, state, telemetry=health)
+                    last_status_write["at"] = now
+                    last_status_write["state"] = state
+
+            worker = _make_worker(config, on_health=publish_worker_health)
+            _write_status(directory, "collector_connecting", telemetry=worker.status())
 
             def watch_app():
                 while not stop_event.wait(POLL_SECONDS):
