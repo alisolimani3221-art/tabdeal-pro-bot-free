@@ -27,8 +27,15 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
             status_path = pathlib.Path(temp_dir) / "market-service-status.json"
             heartbeat_path = pathlib.Path(temp_dir) / "market-app-heartbeat"
             status_path.write_text(json.dumps({
-                "state": "collecting_after_app_exit",
+                "state": "collecting_market_data",
                 "detail": "",
+                "worker_phase": "connected",
+                "websocket_connected": True,
+                "received_messages": 42,
+                "valid_market_trades": 39,
+                "closed_candles": 8,
+                "durable_candle_count": 8,
+                "last_error": "",
                 "updated_at_ms": int(time.time() * 1000),
             }), encoding="utf-8")
             heartbeat_path.write_text(str(time.time()), encoding="ascii")
@@ -37,8 +44,14 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
                 SimpleNamespace(user_data_dir=temp_dir)
             )
 
-            self.assertEqual(health["state"], "collecting_after_app_exit")
+            self.assertEqual(health["state"], "collecting_market_data")
             self.assertEqual(health["detail"], "")
+            self.assertTrue(health["websocket_connected"])
+            self.assertEqual(health["worker_phase"], "connected")
+            self.assertEqual(health["received_messages"], 42)
+            self.assertEqual(health["valid_market_trades"], 39)
+            self.assertEqual(health["closed_candles"], 8)
+            self.assertEqual(health["durable_candle_count"], 8)
             self.assertIsNotNone(health["heartbeat_age_seconds"])
             self.assertLess(health["heartbeat_age_seconds"], 2.0)
             self.assertIsNotNone(health["status_age_seconds"])
