@@ -44,6 +44,17 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
             self.assertIsNotNone(health["status_age_seconds"])
             self.assertLess(health["status_age_seconds"], 2.0)
 
+    def test_standby_service_reports_real_socket_and_trade_health(self):
+        source = (ROOT / "services/marketdata.py").read_text(encoding="utf-8")
+        self.assertIn("on_health=on_health", source)
+        self.assertIn('"collector_connecting"', source)
+        self.assertIn('"collector_reconnecting"', source)
+        self.assertIn('"connected_waiting_for_trade"', source)
+        self.assertIn('"collecting_market_data"', source)
+        self.assertIn('"last_valid_trade_at_ms"', source)
+        self.assertIn('"received_messages"', source)
+        self.assertIn('"valid_market_trades"', source)
+
     def test_diagnostics_fail_safely_when_standby_status_is_missing(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             health = _background_market_service_health(
