@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.159"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
+APP_VERSION = "1.163"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -4084,7 +4084,7 @@ class FuturesAnalyzerApp(App):
                             "علت ردها: {} | اتصال‌مجدد: {} | حذف کندل ناقص: {} | "
                             "پاک‌سازی تاریخچهٔ تحلیلی: {} | آخرین علت بازنشانی: {}. "
                             "آرشیو با شکاف داده پاک نمی‌شود؛ تحلیل فقط از تاریخچهٔ پیوسته استفاده می‌کند."
-                        ).format(durable_total, stream_status["closed_candles"],
+                        ).format(durable_total, stream_status["contiguous_closed_candles"],
                                  received_messages, valid_messages,
                                  stream_status["rejected_trades"], stream_status["gaps"],
                                  ",".join("{}={}".format(k, v) for k, v in

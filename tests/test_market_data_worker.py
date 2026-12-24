@@ -13,6 +13,13 @@ from candle_archive import count_closed_candles
 
 
 class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
+    def test_close_origin_starts_unknown_before_any_socket_lifecycle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3")
+            )
+            self.assertEqual(worker.status()["last_close_origin"], "unknown")
+
     def test_raw_websocket_callback_is_recorded_before_consumer_fanout(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = ReadOnlyMarketDataWorker(
@@ -518,6 +525,63 @@ class ReadOnlyMarketDataWorkerTests(unittest.TestCase):
             self.assertGreater(status["last_disconnect_at_ms"], 0)
             self.assertEqual(status["successful_connections"], 1)
             self.assertEqual(status["connection_attempts"], 1)
+
+    def test_peer_graceful_close_reconnects_without_stopping_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop_event = threading.Event()
+            second_opened = threading.Event()
+            instances = []
+
+            class RotatingWebSocketApp:
+                def __init__(self, url, on_open, on_close, **kwargs):
+                    self.on_open = on_open
+                    self.on_close = on_close
+                    self.instance_number = len(instances) + 1
+                    instances.append(self)
+
+                def run_forever(self, **kwargs):
+                    self.on_open(self)
+                    if self.instance_number == 1:
+                        self.on_close(self, 1000, "please reconnect")
+                        return
+                    second_opened.set()
+                    while not stop_event.wait(0.01):
+                        pass
+
+                def send(self, message):
+                    return None
+
+                def close(self):
+                    stop_event.set()
+
+            worker = ReadOnlyMarketDataWorker(
+                "BTC_USDT", str(Path(directory) / "candles.sqlite3"),
+                stop_event=stop_event,
+                websocket_app_factory=RotatingWebSocketApp,
+                handshake_timeout=1.0,
+            )
+            thread = threading.Thread(target=worker.run, daemon=True)
+            with patch("market_data_worker.reconnect_backoff_after_session", return_value=0.05):
+                with patch.dict("sys.modules", {
+                    "websocket": SimpleNamespace(WebSocketApp=RotatingWebSocketApp)
+                }):
+                    thread.start()
+                    self.assertTrue(
+                        second_opened.wait(2.0),
+                        "worker did not reconnect after peer close code 1000",
+                    )
+                    worker.stop()
+                    thread.join(timeout=2.0)
+
+            self.assertFalse(thread.is_alive(), "worker did not stop cleanly")
+            status = worker.status()
+            self.assertEqual(len(instances), 2)
+            self.assertEqual(status["connection_attempts"], 2)
+            self.assertEqual(status["successful_connections"], 2)
+            self.assertEqual(status["last_close_code"], 1000)
+            self.assertEqual(status["last_close_reason"], "please reconnect")
+            self.assertEqual(status["last_close_origin"], "peer_close_frame")
+            self.assertEqual(status["worker_exit_reason"], "manual_stop")
 
     def test_websocket_ping_and_pong_are_reported_as_transport_health(self):
         with tempfile.TemporaryDirectory() as directory:

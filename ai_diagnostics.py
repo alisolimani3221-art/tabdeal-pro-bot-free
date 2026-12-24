@@ -12,7 +12,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.159"
+APP_VERSION = "1.163"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -43,7 +43,7 @@ HEALTH_KEYS = (
     "websocket_ping_received", "websocket_pong_received",
     "last_ping_received_at_ms", "last_pong_received_at_ms",
     "valid_market_trades", "last_valid_trade_at_ms", "last_socket_error",
-    "last_close_code", "last_close_reason", "last_disconnect_at_ms",
+    "last_close_code", "last_close_reason", "last_close_origin", "last_disconnect_at_ms",
     "last_connected_at_ms", "last_reconnect_delay_seconds",
     "connection_attempts", "successful_connections",
     "persisted_position_checkpoint_age_seconds",
@@ -306,7 +306,15 @@ def _background_market_service_health(app):
     if not isinstance(directory, str) or not directory:
         return {"state": "not_available", "detail": "user_data_dir_unavailable",
                 "app_start_state": "not_available", "app_start_detail": "",
-                "heartbeat_age_seconds": None, "status_age_seconds": None}
+                "heartbeat_age_seconds": None, "status_age_seconds": None,
+                "worker_phase": "unknown", "websocket_connected": False,
+                "received_messages": 0, "valid_market_trades": 0,
+                "valid_broadcast_trades": 0, "last_message_received_at_ms": None,
+                "last_valid_trade_at_ms": None, "last_valid_broadcast_trade_at_ms": None,
+                "closed_candles": 0, "durable_candle_count": 0,
+                "connection_attempts": 0, "successful_connections": 0,
+                "last_error": "", "last_close_code": None,
+                "last_close_reason": "", "last_close_origin": "unknown"}
     status = {}
     try:
         with open(os.path.join(directory, "market-service-status.json"),
@@ -334,6 +342,24 @@ def _background_market_service_health(app):
         )
     except OSError:
         pass
+    telemetry = {
+        "worker_phase": _safe_status(status.get("worker_phase", "unknown"), 80),
+        "websocket_connected": bool(status.get("websocket_connected", False)),
+        "received_messages": int(status.get("received_messages", 0) or 0),
+        "valid_market_trades": int(status.get("valid_market_trades", 0) or 0),
+        "valid_broadcast_trades": int(status.get("valid_broadcast_trades", 0) or 0),
+        "last_message_received_at_ms": status.get("last_message_received_at_ms"),
+        "last_valid_trade_at_ms": status.get("last_valid_trade_at_ms"),
+        "last_valid_broadcast_trade_at_ms": status.get("last_valid_broadcast_trade_at_ms"),
+        "closed_candles": int(status.get("closed_candles", 0) or 0),
+        "durable_candle_count": int(status.get("durable_candle_count", 0) or 0),
+        "connection_attempts": int(status.get("connection_attempts", 0) or 0),
+        "successful_connections": int(status.get("successful_connections", 0) or 0),
+        "last_error": _safe_status(status.get("last_error", ""), 180),
+        "last_close_code": status.get("last_close_code"),
+        "last_close_reason": _safe_status(status.get("last_close_reason", ""), 180),
+        "last_close_origin": _safe_status(status.get("last_close_origin", "unknown"), 48),
+    }
     return {
         "state": _safe_status(status.get("state", "not_recorded"), 48),
         "detail": _safe_status(status.get("detail", ""), 180),
@@ -344,6 +370,7 @@ def _background_market_service_health(app):
             max(0.0, time.time() - float(status["updated_at_ms"]) / 1000.0)
             if isinstance(status.get("updated_at_ms"), (int, float)) else None
         ),
+        **telemetry,
     }
 
 
@@ -405,6 +432,7 @@ def _read_only_market_data_health(app):
             "last_disconnect_at_ms": engine_health.get("last_disconnect_at_ms"),
             "last_close_code": engine_health.get("last_close_code"),
             "last_close_reason": _safe_status(engine_health.get("last_close_reason", ""), 160),
+            "last_close_origin": engine_health.get("last_close_origin", "unknown"),
             "last_reconnect_delay_seconds": engine_health.get("last_reconnect_delay_seconds"),
             "websocket_ping_received": engine_health.get("websocket_ping_received", 0),
             "websocket_pong_received": engine_health.get("websocket_pong_received", 0),
@@ -436,6 +464,7 @@ def _read_only_market_data_health(app):
             "tls_verify_message": engine_health.get("tls_verify_message", ""),
             "last_close_code": engine_health.get("last_close_code"),
             "last_close_reason": _safe_status(engine_health.get("last_close_reason", ""), 160),
+            "last_close_origin": engine_health.get("last_close_origin", "unknown"),
             "last_disconnect_at_ms": engine_health.get("last_disconnect_at_ms"),
             "last_connected_at_ms": engine_health.get("last_connected_at_ms"),
             "last_reconnect_delay_seconds": engine_health.get("last_reconnect_delay_seconds"),
@@ -496,7 +525,7 @@ def _read_only_market_data_health(app):
             "durable_candle_count": 0,
             "last_error": "",
             "last_socket_error": "", "last_close_code": None,
-            "last_close_reason": "", "last_disconnect_at_ms": None,
+            "last_close_reason": "", "last_close_origin": "unknown", "last_disconnect_at_ms": None,
             "last_connected_at_ms": None, "last_reconnect_delay_seconds": None,
             "connection_attempts": 0, "successful_connections": 0,
             "builder_gaps": 0, "builder_reconnect_count": 0,
@@ -573,6 +602,7 @@ def _read_only_market_data_health(app):
         "last_socket_error": _safe_status(snapshot.get("last_socket_error", ""), 240),
         "last_close_code": snapshot.get("last_close_code"),
         "last_close_reason": _safe_status(snapshot.get("last_close_reason", ""), 160),
+        "last_close_origin": snapshot.get("last_close_origin", "unknown"),
         "last_disconnect_at_ms": snapshot.get("last_disconnect_at_ms"),
         "last_connected_at_ms": snapshot.get("last_connected_at_ms"),
         "last_reconnect_delay_seconds": snapshot.get("last_reconnect_delay_seconds"),
@@ -865,6 +895,13 @@ def build_engine_health_report_lines(app):
     lines.extend([
         "وضعیت سرویس جمع‌آوری پس‌زمینه: " + standby["state"],
         "جزئیات سرویس جمع‌آوری پس‌زمینه: " + (standby["detail"] or "ثبت نشده"),
+        "مرحله واقعی کارگر سرویس: " + standby["worker_phase"],
+        "اتصال WebSocket سرویس: " + str(standby["websocket_connected"]),
+        "پیام‌های دریافتی سرویس: " + str(standby["received_messages"]),
+        "معاملات معتبر دریافت‌شده توسط سرویس: " + str(standby["valid_market_trades"]),
+        "کندل‌های بسته‌شده سرویس: " + str(standby["closed_candles"]),
+        "کندل‌های ذخیره‌شده سرویس: " + str(standby["durable_candle_count"]),
+        "آخرین خطای سرویس: " + (standby["last_error"] or "ندارد"),
         "نتیجه درخواست شروع سرویس از برنامه: " + standby["app_start_state"],
         "جزئیات درخواست شروع سرویس: " + (standby["app_start_detail"] or "ثبت نشده"),
         "عمر آخرین ضربان برنامه (ثانیه): " + (
@@ -931,6 +968,7 @@ def build_engine_health_report_lines(app):
         "اتصال‌های موفق کارگر: " + str(data["successful_connections"]),
         "آخرین کد بسته‌شدن WebSocket: " + str(data["last_close_code"] if data["last_close_code"] is not None else "ثبت نشده"),
         "علت آخرین بسته‌شدن WebSocket: " + (data["last_close_reason"] or "ثبت نشده"),
+        "مبدأ بسته‌شدن WebSocket: " + str(data.get("last_close_origin", "unknown")),
         "آخرین خطای سوکت: " + (data["last_socket_error"] or "ندارد"),
         "زمان آخرین قطع اتصال (میلی‌ثانیه): " + str(data["last_disconnect_at_ms"] if data["last_disconnect_at_ms"] is not None else "ثبت نشده"),
         "زمان آخرین اتصال موفق (میلی‌ثانیه): " + str(data["last_connected_at_ms"] if data["last_connected_at_ms"] is not None else "ثبت نشده"),
