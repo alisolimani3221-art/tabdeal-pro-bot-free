@@ -306,7 +306,15 @@ def _background_market_service_health(app):
     if not isinstance(directory, str) or not directory:
         return {"state": "not_available", "detail": "user_data_dir_unavailable",
                 "app_start_state": "not_available", "app_start_detail": "",
-                "heartbeat_age_seconds": None, "status_age_seconds": None}
+                "heartbeat_age_seconds": None, "status_age_seconds": None,
+                "worker_phase": "unknown", "websocket_connected": False,
+                "received_messages": 0, "valid_market_trades": 0,
+                "valid_broadcast_trades": 0, "last_message_received_at_ms": None,
+                "last_valid_trade_at_ms": None, "last_valid_broadcast_trade_at_ms": None,
+                "closed_candles": 0, "durable_candle_count": 0,
+                "connection_attempts": 0, "successful_connections": 0,
+                "last_error": "", "last_close_code": None,
+                "last_close_reason": "", "last_close_origin": "unknown"}
     status = {}
     try:
         with open(os.path.join(directory, "market-service-status.json"),
