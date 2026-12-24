@@ -4084,7 +4084,7 @@ class FuturesAnalyzerApp(App):
                             "علت ردها: {} | اتصال‌مجدد: {} | حذف کندل ناقص: {} | "
                             "پاک‌سازی تاریخچهٔ تحلیلی: {} | آخرین علت بازنشانی: {}. "
                             "آرشیو با شکاف داده پاک نمی‌شود؛ تحلیل فقط از تاریخچهٔ پیوسته استفاده می‌کند."
-                        ).format(durable_total, stream_status["closed_candles"],
+                        ).format(durable_total, stream_status["contiguous_closed_candles"],
                                  received_messages, valid_messages,
                                  stream_status["rejected_trades"], stream_status["gaps"],
                                  ",".join("{}={}".format(k, v) for k, v in
