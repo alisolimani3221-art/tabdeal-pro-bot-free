@@ -12,7 +12,7 @@
 - Accepts only a JSON `trade` envelope with an explicit BTC_USDT symbol, positive finite price/quantity, a valid timestamp, and a fresh event-time window.
 - The first/reconnected minute is partial and never stored as a complete candle. Missing-minute boundaries break continuity; readiness uses only the newest contiguous stored candles.
 - OHLC is ordered by event timestamp, not arrival order. Duplicate sequence IDs in the active candle are rejected.
-- Socket rotates after 10 minutes; Cron triggers every 5 minutes to wake/check the Durable Object. Reconnects use capped exponential backoff with jitter.
+- The upstream socket is proactively rotated every 10 minutes as an operational safeguard; this is not a claimed Cloudflare WebSocket lifetime limit. A 5-minute Cron trigger wakes/checks the Durable Object. Reconnects use capped exponential backoff with jitter. A minute is marked complete only when the stream was already connected before that minute began; reconnects inside a minute cannot certify it.
 - SQLite stores complete OHLCV rows; the forming candle is persisted separately. No historical candles are fabricated or backfilled.
 
 ## Local checks
