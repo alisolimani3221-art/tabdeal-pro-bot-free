@@ -31,7 +31,10 @@ jobs:
           echo "=== HEALTH ==="
           curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/health?gh_run=${GITHUB_RUN_ID}" | tee health.json
           echo
-          echo "=== DIAGNOSTICS ==="\n          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/diagnostics?gh_run=${GITHUB_RUN_ID}" | tee diagnostics.json\n          echo\n          echo "=== READINESS ==="
+          echo "=== DIAGNOSTICS ==="
+          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/diagnostics?gh_run=${GITHUB_RUN_ID}" | tee diagnostics.json
+          echo
+          echo "=== READINESS ==="
           curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/readiness?gh_run=${GITHUB_RUN_ID}" | tee readiness.json
           echo
           echo "=== CANDLES (limit=30) ==="
@@ -44,6 +47,7 @@ jobs:
           name: staging-diagnostics-${{ github.run_id }}
           path: |
             health.json
+            diagnostics.json
             readiness.json
             candles.json
           if-no-files-found: warn
