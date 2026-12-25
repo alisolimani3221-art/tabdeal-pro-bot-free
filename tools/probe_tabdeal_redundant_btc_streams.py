@@ -20,7 +20,7 @@ SYMBOL = "BTC_USDT"
 
 def probe_two_streams(timeout_seconds=900):
     if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 30 <= timeout_seconds <= 1200:
-        raise ValueError("timeout_seconds must be an integer from 30 to 300")
+        raise ValueError("timeout_seconds must be an integer from 30 to 1200")
 
     lock = threading.Lock()
     state = {
