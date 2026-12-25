@@ -225,6 +225,10 @@ test('alarm diagnostics count and timestamp survive reconstruction', async () =>
   const { ctx } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
   await object.restorePromise;
+  // Keep the alarm on the healthy-socket path so Node 22 never opens a real network socket.
+  object.socket = { close() {} };
+  object.connected = true;
+  object.lastAcceptedTradeMs = Date.now();
   await object.alarm();
   await new Promise((resolve) => setImmediate(resolve));
 
