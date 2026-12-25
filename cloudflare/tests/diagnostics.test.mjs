@@ -7,7 +7,7 @@ test("diagnosis identifies abnormal websocket close without inventing its networ
     socket_diagnostics: { last_close_code: 1006, last_close_reason: "", last_disconnect_cause: "upstream_close" } });
   assert.equal(result.code, "abnormal_websocket_close");
   assert.equal(result.certainty, "high");
-  assert.match(result.recommended_action, /علت شبکه‌ای دقیق را ثابت نمی‌کند/);
+  assert.match(result.recommended_action, /نه علت شبکه‌ای دقیق را/);
 });
 
 test("diagnosis identifies invalid payloads when messages arrive but trades are rejected", () => {
