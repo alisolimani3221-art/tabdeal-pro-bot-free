@@ -24,7 +24,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     )`);
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
-    this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = crypto.randomUUID();
+    this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
     this.messageQueue = Promise.resolve();
     this.restorePromise = ctx.storage.get("current_candle").then((saved) => {
       if (saved && typeof saved === "object") {
@@ -77,7 +77,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
       socket.addEventListener("open", () => {
         if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
-        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
+        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now(); this.sessionId = crypto.randomUUID();
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
         this.ctx.storage.setAlarm(Date.now() + ROTATE_AFTER_MS);
       });
@@ -133,7 +133,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (!trade.ok) return;
     const bucket = Math.floor(trade.timestamp_ms / INTERVAL_MS) * INTERVAL_MS;
     if (!this.current) {
-      this.current = newCandle(trade, true);
+      this.current = { ...newCandle(trade, true), source_session: this.sessionId };
       await this.ctx.storage.put("current_candle", this.current);
       this.lastAcceptedTradeMs = trade.timestamp_ms; return;
     }
@@ -145,7 +145,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       const nextMinuteCanBeComplete = canCertifyCompleteMinute(previous, bucket, this.connectionOpenedAtMs);
       if (bucket === previous.open_time_ms + INTERVAL_MS) { if (!previous.partial) this.persistComplete(previous); }
       else this.lastError = "market_data_gap_detected";
-      this.current = newCandle(trade, !nextMinuteCanBeComplete);
+      this.current = { ...newCandle(trade, !nextMinuteCanBeComplete), source_session: this.sessionId };
     }
     this.lastAcceptedTradeMs = trade.timestamp_ms;
     await this.ctx.storage.put("current_candle", this.current);
@@ -157,7 +157,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
        last_trade_time_ms, source_session, status)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete')`, candle.open_time_ms, candle.open,
       candle.high, candle.low, candle.close, candle.volume, candle.first_trade_time_ms,
-      candle.last_trade_time_ms, this.sessionId);
+      candle.last_trade_time_ms, candle.source_session || this.sessionId || "unknown");
     this.sql.exec("DELETE FROM candles WHERE open_time_ms < ?", Date.now() - 30 * 24 * 60 * 60_000);
   }
 }
