@@ -1,4 +1,5 @@
 import { SYMBOL, INTERVAL_MS, parseTradeMessage, newCandle, applyTradeToCandle, contiguousTailCount, canCertifyCompleteMinute } from "./market.js";
+import { diagnoseStream } from "./diagnostics.js";
 
 const UPSTREAM_URL = "wss://api1.tabdeal.org/special_margin/broadcast/";
 const BASE_BACKOFF_MS = 5_000;
@@ -28,7 +29,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.messageQueue = Promise.resolve();
     this.diagnostics = { last_open_time_ms: null, last_close_time_ms: null, last_close_code: null,
       last_close_reason: null, last_close_was_clean: null, last_disconnect_cause: null,
-      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null };
+      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null };
     this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics")]).then(([saved, diagnostics]) => {
       if (saved && typeof saved === "object") {
         this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
@@ -45,6 +46,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     const url = new URL(request.url);
     if (url.pathname === "/tick") { this.ensureConnected(); return json({ ok: true, state: this.connected ? "connected" : this.connecting ? "connecting" : "reconnecting" }); }
     if (url.pathname === "/health") return json(this.health());
+    if (url.pathname === "/diagnostics") { const health = this.health(); return json({ ...health, diagnosis: diagnoseStream(health) }); }
     if (url.pathname === "/readiness") return json(this.readiness());
     if (url.pathname === "/candles") {
       const limit = Math.max(1, Math.min(MAX_LIMIT, Number(url.searchParams.get("limit") || 100)));
