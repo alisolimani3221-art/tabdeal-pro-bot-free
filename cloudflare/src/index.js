@@ -106,20 +106,32 @@ export class BtcCandleDurableObject {
     try {
       const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
       socket.addEventListener("open", () => {
+        if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
         this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
         this.ctx.storage.setAlarm(Date.now() + ROTATE_AFTER_MS);
       });
       socket.addEventListener("message", (event) => {
+        if (this.socket !== socket) return;
         this.messageQueue = this.messageQueue.then(() => this.onMessage(event.data)).catch(() => { this.lastError = "trade_persist_failed"; });
       });
-      socket.addEventListener("error", () => { this.lastError = "upstream_websocket_error"; });
-      socket.addEventListener("close", () => {
-        this.connected = false; this.connecting = false;
-        if (this.current) { this.current.partial = true; this.ctx.storage.put("current_candle", this.current); }
-        if (!this.manualRotation) this.scheduleReconnect();
+      socket.addEventListener("error", () => {
+        if (this.socket === socket) this.lastError = "upstream_websocket_error";
       });
+      socket.addEventListener("close", () => this.handleSocketClose(socket));
     } catch (error) { this.connecting = false; this.lastError = `websocket_constructor:${error?.name || "Error"}`; this.scheduleReconnect(); }
+  }
+
+  handleSocketClose(socket) {
+    // Ignore late events from a socket already replaced by a reconnect/rotation.
+    if (this.socket !== socket) return;
+    this.connected = false;
+    this.connecting = false;
+    if (this.current) {
+      this.current.partial = true;
+      this.ctx.storage.put("current_candle", this.current);
+    }
+    if (!this.manualRotation) this.scheduleReconnect();
   }
 
   scheduleReconnect() {
