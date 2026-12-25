@@ -5,6 +5,7 @@ const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
 const REQUIRED_CANDLES = 23;
 const MAX_LIMIT = 500;
+const KEEPALIVE_ALARM_MS = 60_000;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -77,6 +78,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       socket.addEventListener("open", () => {
         if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
         this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now(); this.sessionId = crypto.randomUUID();
+        this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
       });
       socket.addEventListener("message", (event) => this.queueSocketMessage(socket, event.data));
@@ -116,8 +118,27 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
 
   async alarm() {
     await this.restorePromise;
-    // Alarms are reserved for reconnect backoff. A healthy stream is kept alive
-    // by the 5-minute Cron tick; rotating it would create an artificial candle gap.
+    if (this.connected && this.socket) {
+      const tradeAge = Number.isSafeInteger(this.lastAcceptedTradeMs) ? Date.now() - this.lastAcceptedTradeMs : Infinity;
+      if (tradeAge <= 30_000) {
+        // Standard outbound WebSockets do not hibernate. A one-minute durable alarm
+        // wakes the object before Cloudflare's 70-140s idle eviction window.
+        this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
+        return;
+      }
+      this.lastError = "upstream_trade_timeout";
+      const staleSocket = this.socket;
+      this.socket = null;
+      this.connected = false;
+      this.connecting = false;
+      if (this.current) {
+        this.current.partial = true;
+        await this.ctx.storage.put("current_candle", this.current);
+      }
+      try { staleSocket.close(1011, "stale_upstream"); } catch {}
+      this.scheduleReconnect();
+      return;
+    }
     this.ensureConnected();
   }
 
