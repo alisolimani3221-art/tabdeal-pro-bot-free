@@ -13,9 +13,6 @@ class_name = "BtcCandleDurableObject"
 type = "durable-object"
 storage = "sqlite"
 
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["BtcCandleDurableObject"]
 
 [observability]
 enabled = true
