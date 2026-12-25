@@ -102,7 +102,7 @@ test('readiness rejects a 23-row history containing a minute gap', async () => {
   const { ctx } = makeContext();
   const now = Date.now();
   const rows = Array.from({ length: 23 }, (_, i) => ({ open_time_ms: now - (22 - i) * 60_000 }));
-  rows[8] = { open_time_ms: rows[7].open_time_ms + 120_000 };
+  for (let i = 8; i < rows.length; i++) rows[i] = { open_time_ms: rows[i].open_time_ms + 60_000 };
   ctx.storage.sql.exec = () => ({ toArray: () => rows });
   const object = new BtcCandleDurableObject(ctx, {});
   await object.restorePromise;
@@ -110,5 +110,5 @@ test('readiness rejects a 23-row history containing a minute gap', async () => {
   object.current = { partial: false };
   object.lastAcceptedTradeMs = now;
   assert.equal(object.readiness().ready, false);
-  assert.equal(object.readiness().contiguous_closed_candles, 14);
+  assert.equal(object.readiness().contiguous_closed_candles, 15);
 });
