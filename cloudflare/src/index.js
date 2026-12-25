@@ -21,7 +21,7 @@ export default {
     if (url.pathname === `/v1/markets/${SYMBOL}/candles`) {
       if (url.searchParams.get("interval") !== "1m") return json({ error: "unsupported_interval", supported: ["1m"] }, 400);
       const rawLimit = url.searchParams.get("limit") ?? "100";
-      if (!/^\\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      if (!/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
       const limit = Number(rawLimit);
       if (limit < 1 || limit > MAX_LIMIT) return json({ error: "limit_out_of_range", max: MAX_LIMIT }, 400);
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
@@ -51,6 +51,7 @@ export class BtcCandleDurableObject {
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.sessionId = crypto.randomUUID();
+    this.messageQueue = Promise.resolve();
     this.restorePromise = ctx.storage.get("current_candle").then((saved) => {
       if (saved && typeof saved === "object") this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
     });
@@ -100,7 +101,9 @@ export class BtcCandleDurableObject {
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
         this.ctx.storage.setAlarm(Date.now() + ROTATE_AFTER_MS);
       });
-      socket.addEventListener("message", (event) => { this.onMessage(event.data).catch(() => { this.lastError = "trade_persist_failed"; }); });
+      socket.addEventListener("message", (event) => {
+        this.messageQueue = this.messageQueue.then(() => this.onMessage(event.data)).catch(() => { this.lastError = "trade_persist_failed"; });
+      });
       socket.addEventListener("error", () => { this.lastError = "upstream_websocket_error"; });
       socket.addEventListener("close", () => {
         this.connected = false; this.connecting = false;
@@ -158,5 +161,6 @@ export class BtcCandleDurableObject {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete')`, candle.open_time_ms, candle.open,
       candle.high, candle.low, candle.close, candle.volume, candle.first_trade_time_ms,
       candle.last_trade_time_ms, this.sessionId);
+    this.sql.exec("DELETE FROM candles WHERE open_time_ms < ?", Date.now() - 30 * 24 * 60 * 60_000);
   }
 }
