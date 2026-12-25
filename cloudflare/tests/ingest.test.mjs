@@ -83,7 +83,7 @@ test('readiness requires 23 contiguous closed candles, a live socket, and a fres
   const { ctx } = makeContext();
   const now = Date.now();
   const rows = Array.from({ length: 23 }, (_, i) => ({ open_time_ms: now - (22 - i) * 60_000 }));
-  ctx.storage.sql.exec = () => ({ toArray: () => rows });
+  ctx.storage.sql.exec = () => ({ toArray: () => rows.slice().reverse() });
   const object = new BtcCandleDurableObject(ctx, {});
   await object.restorePromise;
   object.connected = true;
@@ -103,7 +103,7 @@ test('readiness rejects a 23-row history containing a minute gap', async () => {
   const now = Date.now();
   const rows = Array.from({ length: 23 }, (_, i) => ({ open_time_ms: now - (22 - i) * 60_000 }));
   for (let i = 8; i < rows.length; i++) rows[i] = { open_time_ms: rows[i].open_time_ms + 60_000 };
-  ctx.storage.sql.exec = () => ({ toArray: () => rows });
+  ctx.storage.sql.exec = () => ({ toArray: () => rows.slice().reverse() });
   const object = new BtcCandleDurableObject(ctx, {});
   await object.restorePromise;
   object.connected = true;
