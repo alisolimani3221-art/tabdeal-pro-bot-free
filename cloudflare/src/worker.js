@@ -91,6 +91,41 @@ function sourceReady(health, now = Date.now()) {
   });
 }
 
+function diagnoseRedundantStreams(health, now = Date.now()) {
+  const ready = sourceReady(health, now);
+  const names = STREAMS.filter((name) => health.streams[name].upstream === "connected");
+  if (ready.length === 2) {
+    return {
+      code: "redundant_streams_healthy",
+      title: "هر دو جریان مستقل دادهٔ تازه و معتبر دریافت می‌کنند",
+      certainty: "high",
+      evidence: ["جریان اصلی و پشتیبان هر دو متصل‌اند.", "آخرین معامله هر دو جریان تازه است.", "کندل جاری هر دو جریان کامل و قابل اتکا علامت‌گذاری شده است."],
+      recommended_action: "جمع‌آوری ادامه یابد؛ در صورت بروز اختلاف کندل‌ها، دقیقهٔ متعارض از آمادگی حذف شود."
+    };
+  }
+  if (ready.length === 1) {
+    const active = ready[0];
+    const other = active === "primary" ? "backup" : "primary";
+    return {
+      code: "redundancy_degraded",
+      title: "فقط یک جریان آماده است؛ دریافت داده ادامه دارد اما افزونگی کاهش یافته است",
+      certainty: "high",
+      evidence: ["جریان آماده: " + active, "وضعیت جریان دیگر: " + health.streams[other].upstream],
+      recommended_action: "جریان سالم را قطع نکنید؛ علت اختلال جریان دوم را از تشخیص مستقل همان جریان بررسی کنید."
+    };
+  }
+  return {
+    code: "no_ready_stream",
+    title: "هیچ‌یک از دو جریان در حال حاضر شرایط آمادگی را ندارد",
+    certainty: names.length ? "medium" : "high",
+    evidence: STREAMS.map((name) => {
+      const diagnosis = health.stream_diagnoses[name];
+      return name + ": " + (diagnosis?.title || health.streams[name].upstream);
+    }),
+    recommended_action: "علت هر جریان جداگانه بررسی شود؛ تا دریافت ۲۳ کندل پیوسته و معاملهٔ تازه، readiness فعال نشود."
+  };
+}
+
 export default {
   async fetch(request, env) {
     if (request.method !== "GET") {
@@ -105,7 +140,7 @@ export default {
       if (!STREAMS.some((name) => results[name].ok)) return json({ error: "all_streams_unavailable", streams: results }, 503);
       const health = aggregateHealth(results);
       return url.pathname === "/diagnostics"
-        ? json({ ...health, diagnosis: diagnoseStream(health), redundant_streams: true })
+        ? json({ ...health, diagnosis: diagnoseRedundantStreams(health), redundant_streams: true })
         : json({ ...health, redundant_streams: true });
     }
     if (url.pathname === `/v1/markets/${SYMBOL}/candles`) {
