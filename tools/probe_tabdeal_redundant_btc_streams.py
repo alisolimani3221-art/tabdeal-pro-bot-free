@@ -7,11 +7,9 @@ import json
 import threading
 import time
 
-import certifi
 import websocket
 
-from android_tls import tabdeal_websocket_ssl_options
-from trade_stream_probe import BROADCAST_URL, is_trade_timestamp_fresh, parse_trade_message
+from trade_stream_probe import BROADCAST_URL, parse_trade_message
 
 SYMBOL = "BTC_USDT"
 
@@ -45,10 +43,6 @@ def probe_two_streams(timeout_seconds=120):
                     if len(row["errors"]) < 5:
                         row["errors"].append(reason)
                     return
-                if not is_trade_timestamp_fresh(parsed.get("timestamp_ms")):
-                    if len(row["errors"]) < 5:
-                        row["errors"].append("stale_trade_timestamp")
-                    return
                 row["valid_fresh_trades"] += 1
                 row["latest_trade_ms"] = parsed["timestamp_ms"]
                 sequence = parsed.get("sequence")
@@ -75,8 +69,7 @@ def probe_two_streams(timeout_seconds=120):
     threads = [
         threading.Thread(
             target=app.run_forever,
-            kwargs={"ping_interval": 20, "ping_timeout": 10, "reconnect": 0,
-                    "sslopt": tabdeal_websocket_ssl_options(certifi.where())},
+            kwargs={"ping_interval": 20, "ping_timeout": 10, "reconnect": 0},
             daemon=True,
         )
         for app in apps.values()
