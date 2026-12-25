@@ -18,15 +18,15 @@ from trade_stream_probe import BROADCAST_URL, parse_trade_message
 SYMBOL = "BTC_USDT"
 
 
-def probe_two_streams(timeout_seconds=120):
-    if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 30 <= timeout_seconds <= 300:
+def probe_two_streams(timeout_seconds=900):
+    if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 30 <= timeout_seconds <= 1200:
         raise ValueError("timeout_seconds must be an integer from 30 to 300")
 
     lock = threading.Lock()
     state = {
         name: {"connected": False, "messages": 0, "valid_fresh_trades": 0,
                "sequence_missing": 0, "sequences": set(), "latest_trade_ms": None,
-               "errors": []}
+               "close_events": 0, "last_close_code": None, "errors": []}
         for name in ("stream_a", "stream_b")
     }
     apps = {}
@@ -60,12 +60,18 @@ def probe_two_streams(timeout_seconds=120):
                 if len(state[name]["errors"]) < 5:
                     state[name]["errors"].append("websocket_error:" + type(error).__name__)
 
-        return on_open, on_message, on_error
+        def on_close(_app, code, _reason):
+            with lock:
+                state[name]["close_events"] += 1
+                state[name]["last_close_code"] = code
+
+        return on_open, on_message, on_error, on_close
 
     for name in state:
-        on_open, on_message, on_error = make_callbacks(name)
+        on_open, on_message, on_error, on_close = make_callbacks(name)
         apps[name] = websocket.WebSocketApp(
-            BROADCAST_URL, on_open=on_open, on_message=on_message, on_error=on_error
+            BROADCAST_URL, on_open=on_open, on_message=on_message,
+            on_error=on_error, on_close=on_close
         )
 
     previous_timeout = websocket.getdefaulttimeout()
@@ -96,6 +102,11 @@ def probe_two_streams(timeout_seconds=120):
     with lock:
         a, b = state["stream_a"], state["stream_b"]
         overlap = len(a["sequences"] & b["sequences"])
+        fresh_at_end = {
+            name: row["latest_trade_ms"] is not None and
+            0 <= int(time.time() * 1000) - row["latest_trade_ms"] <= 30_000
+            for name, row in state.items()
+        }
         output = {
             "symbol": SYMBOL,
             "elapsed_seconds": round(time.monotonic() - started, 2),
@@ -110,20 +121,24 @@ def probe_two_streams(timeout_seconds=120):
                         max(0, int(time.time() * 1000) - row["latest_trade_ms"])
                         if row["latest_trade_ms"] is not None else None
                     ),
+                    "close_events": row["close_events"],
+                    "last_close_code": row["last_close_code"],
                     "diagnostic_samples": row["errors"],
                 }
                 for name, row in state.items()
             },
             "shared_sequence_count": overlap,
+            "fresh_at_end": fresh_at_end,
             "both_streams_received_fresh_trades": (
                 a["connected"] and b["connected"]
                 and a["valid_fresh_trades"] >= 3 and b["valid_fresh_trades"] >= 3
+                and fresh_at_end["stream_a"] and fresh_at_end["stream_b"]
             ),
             "sequence_based_overlap_observed": overlap > 0,
             "safe_to_design_sequence_deduplication": (
                 a["valid_fresh_trades"] >= 3 and b["valid_fresh_trades"] >= 3
                 and a["sequence_missing"] == 0 and b["sequence_missing"] == 0
-                and overlap > 0
+                and overlap > 0 and fresh_at_end["stream_a"] and fresh_at_end["stream_b"]
             ),
         }
     return output
