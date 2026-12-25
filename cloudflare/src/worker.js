@@ -61,10 +61,23 @@ async function readMergedCandles(env, limit) {
   const results = await readBoth(env, `/candles?limit=${limit}`);
   const available = STREAMS.filter((name) => results[name].ok);
   if (!available.length) return { ok: false, results };
-  const merged = mergeCandleSets(
+  const allMerged = mergeCandleSets(
     results.primary.ok ? results.primary.data.candles : [],
     results.backup.ok ? results.backup.data.candles : []
   );
+  const candles = allMerged.candles.slice(-limit);
+  let contiguous = candles.length ? 1 : 0;
+  for (let i = candles.length - 1; i > 0; i--) {
+    if (candles[i].open_time_ms - candles[i - 1].open_time_ms !== 60_000) break;
+    contiguous += 1;
+  }
+  const firstReturnedTime = candles.length ? candles[0].open_time_ms : Infinity;
+  const merged = {
+    ...allMerged,
+    candles,
+    conflicts: allMerged.conflicts.filter((row) => row.open_time_ms >= firstReturnedTime),
+    contiguous_closed_candles: contiguous
+  };
   return { ok: true, merged, results };
 }
 
