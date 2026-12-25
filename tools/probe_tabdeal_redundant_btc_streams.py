@@ -4,10 +4,14 @@ Only aggregate diagnostics are printed. No prices, sizes, account data, or
 credentials are recorded; no order endpoint is called.
 """
 import json
+import os
+import sys
 import threading
 import time
 
 import websocket
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from trade_stream_probe import BROADCAST_URL, parse_trade_message
 
