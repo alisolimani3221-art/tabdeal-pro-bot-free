@@ -47,6 +47,36 @@ class TradeCandleBuilderTests(unittest.TestCase):
         self.assertEqual(builder.status()["last_reset_reason"],
                          "out_of_order_trade_invalidated_warmup")
 
+    def test_delayed_distinct_older_sequence_in_same_minute_does_not_restart_warmup(self):
+        builder = TradeCandleBuilder("BTC_USDT")
+        for minute in range(100, 125):
+            builder.add_trade(self.trade(minute, second=10, sequence=minute * 10))
+        self.assertTrue(builder.is_ready)
+
+        # Advance the current minute, then deliver a distinct older sequence
+        # from that same minute. It must refine OHLCV, not invalidate the chain.
+        latest = builder.add_trade(self.trade(124, second=40, price=110,
+                                              quantity=2, sequence=1242))
+        self.assertTrue(latest["accepted"])
+        late = builder.add_trade(self.trade(124, second=5, price=90,
+                                             quantity=3, sequence=1241))
+        self.assertTrue(late["accepted"])
+        self.assertTrue(late["candle_only"])
+        self.assertFalse(late["gap_detected"])
+        self.assertTrue(builder.is_ready)
+        self.assertEqual(builder.last_sequence, 1242)
+        self.assertEqual(builder.current["open"], 90.0)
+        self.assertEqual(builder.current["high"], 110.0)
+        self.assertEqual(builder.current["low"], 90.0)
+        self.assertEqual(builder.current["close"], 110.0)
+        self.assertEqual(builder.current["volume"], 7.0)
+
+        replay = builder.add_trade(self.trade(124, second=6, price=91,
+                                               quantity=3, sequence=1241))
+        self.assertFalse(replay["accepted"])
+        self.assertEqual(replay["reason"], "duplicate_sequence")
+        self.assertTrue(builder.is_ready)
+
     def test_out_of_order_trade_invalidates_analysis_but_retains_verified_history(self):
         builder = TradeCandleBuilder("BTC_USDT")
         for minute in range(100, 125):

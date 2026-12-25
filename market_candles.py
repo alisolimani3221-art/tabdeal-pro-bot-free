@@ -33,6 +33,9 @@ class TradeCandleBuilder:
         self.current = None
         self.last_timestamp_ms = None
         self.last_sequence = None
+        # Track sequence IDs within the active minute so delayed, distinct
+        # prints can refine OHLCV without moving the stream sequence backwards.
+        self._current_sequences = set()
         self.rejected = 0
         self.rejection_reasons = {}
         self.gaps = 0
@@ -86,6 +89,7 @@ class TradeCandleBuilder:
         self.gaps += 1
         self.last_gap_missing_minutes = 0
         self.last_reset_reason = "out_of_order_trade_invalidated_warmup"
+        self._current_sequences = set()
 
         if self.current is not None:
             interrupted_bucket = self.current["open_time"]
@@ -158,21 +162,11 @@ class TradeCandleBuilder:
                             "ready": self.is_ready,
                         })
                     return result
-                if self.last_sequence is not None:
-                    if sequence == self.last_sequence:
-                        return self._reject("duplicate_sequence")
-                    if sequence < self.last_sequence:
-                        invalidated = self._invalidate_after_out_of_order()
-                        result = self._reject("out_of_order")
-                        if invalidated:
-                            result.update({
-                                "gap_detected": True,
-                                "risk_gap_detected": False,
-                                "missing_minutes": 0,
-                                "closed_candles": len(self.closed),
-                                "ready": self.is_ready,
-                            })
-                        return result
+                # A lower sequence can still be a legitimate delayed print
+                # from this same forming minute. Deduplicate within the bucket,
+                # but never rewind the global sequence watermark.
+                if sequence in self._current_sequences:
+                    return self._reject("duplicate_sequence")
                 new_volume = self.current["volume"] + quantity
                 if not math.isfinite(new_volume):
                     self.reset_after_gap()
@@ -189,7 +183,9 @@ class TradeCandleBuilder:
                     self.current["first_timestamp"] = timestamp
                     self.current["open"] = price
                 if sequence is not None:
-                    self.last_sequence = sequence
+                    self._current_sequences.add(sequence)
+                    if self.last_sequence is None or sequence > self.last_sequence:
+                        self.last_sequence = sequence
                 return {
                     "accepted": True, "gap_detected": False,
                     "risk_gap_detected": False, "missing_minutes": 0,
@@ -207,6 +203,8 @@ class TradeCandleBuilder:
                     "ready": self.is_ready,
                 })
             return result
+        if sequence is not None and sequence in self._current_sequences:
+            return self._reject("duplicate_sequence")
         if sequence is not None and self.last_sequence is not None:
             if sequence == self.last_sequence:
                 return self._reject("duplicate_sequence")
@@ -302,6 +300,7 @@ class TradeCandleBuilder:
             self._resume_last_timestamp_ms = None
             resume_gap_handled = True
         if self.current is None:
+            self._current_sequences = set()
             if self.closed:
                 last_closed_bucket = self.closed[-1][0]
                 if bucket <= last_closed_bucket:
@@ -417,10 +416,12 @@ class TradeCandleBuilder:
                 self.last_reset_reason = "timestamp_gap_history_retained"
                 self.discard_next_close = False
             self.current = self._new_candle(bucket, price, quantity, timestamp)
+            self._current_sequences = {sequence} if sequence is not None else set()
 
         self.last_timestamp_ms = timestamp
         if sequence is not None:
             self.last_sequence = sequence
+            self._current_sequences.add(sequence)
         return {"accepted": True, "gap_detected": gap_detected,
                 "risk_gap_detected": risk_gap_detected,
                 "missing_minutes": (self.last_gap_missing_minutes if gap_detected else 0),
@@ -449,6 +450,7 @@ class TradeCandleBuilder:
         row = self._as_row(self.current)
         self.closed.append(row)
         self.current = None
+        self._current_sequences = set()
         return {"finalized": True, "reason": "watermark_passed",
                 "closed_open_time": row[0], "closed_candles": len(self.closed)}
 
@@ -475,6 +477,7 @@ class TradeCandleBuilder:
         self.current = None
         self.last_timestamp_ms = None
         self.last_sequence = None
+        self._current_sequences = set()
         # A cache contains only fully closed candles. If the first live trade
         # arrives in the immediately following minute, its forming candle is
         # valid alongside that history; do not discard it and erase the cache.
@@ -546,6 +549,7 @@ class TradeCandleBuilder:
         self.current = None
         self.last_timestamp_ms = None
         self.last_sequence = None
+        self._current_sequences = set()
 
     def reset_after_gap(self):
         """Discard all history after a confirmed data gap."""
@@ -553,6 +557,7 @@ class TradeCandleBuilder:
         self.current = None
         self.last_timestamp_ms = None
         self.last_sequence = None
+        self._current_sequences = set()
         self._resume_bucket = None
         self._resume_last_timestamp_ms = None
         self._reconnect_warmup_pending = False
