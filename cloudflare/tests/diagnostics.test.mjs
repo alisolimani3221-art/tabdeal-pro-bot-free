@@ -30,3 +30,13 @@ test("diagnosis does not claim an exact cause when evidence is missing", () => {
   assert.equal(result.code, "insufficient_evidence");
   assert.equal(result.certainty, "low");
 });
+
+
+test("diagnosis detects a replaced session without a recorded close event", () => {
+  const result = diagnoseStream({ upstream: "connected", reconnect_failures: 0,
+    last_accepted_trade_time_ms: Date.now(), socket_diagnostics: {
+      previous_session_missing_close: true, previous_session_id: "old-session", last_session_id: "new-session" } });
+  assert.equal(result.code, "previous_session_lost_without_close_event");
+  assert.equal(result.certainty, "high");
+  assert.match(result.recommended_action, /قابل اثبات نیست/);
+});
