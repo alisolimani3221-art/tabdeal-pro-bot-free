@@ -1,4 +1,5 @@
 name: Cloudflare staging health monitor
+# Read-only monitor: manual, workflow-update, and five-minute scheduled snapshots.
 
 on:
   workflow_dispatch:
