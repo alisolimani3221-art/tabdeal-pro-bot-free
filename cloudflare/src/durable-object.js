@@ -224,7 +224,26 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       await this.ctx.storage.put("current_candle", this.current);
       this.lastAcceptedTradeMs = trade.timestamp_ms; return;
     }
-    if (bucket < this.current.open_time_ms) return;
+    if (bucket < this.current.open_time_ms) {
+      // A valid trade can arrive up to 30 seconds late and belong to the
+      // immediately previous minute. Correct an already-certified row rather
+      // than silently losing its volume/OHLC; never invent a missing candle.
+      const rows = this.sql.exec(
+        "SELECT open_time_ms, open, high, low, close, volume, first_trade_time_ms, last_trade_time_ms, source_session FROM candles WHERE open_time_ms = ?",
+        bucket
+      ).toArray();
+      const stored = rows[0];
+      if (!stored) return;
+      const corrected = { ...stored, partial: false, sequences: [] };
+      applyTradeToCandle(corrected, trade);
+      this.sql.exec(
+        "UPDATE candles SET open = ?, high = ?, low = ?, close = ?, volume = ?, first_trade_time_ms = ?, last_trade_time_ms = ? WHERE open_time_ms = ?",
+        corrected.open, corrected.high, corrected.low, corrected.close, corrected.volume,
+        corrected.first_trade_time_ms, corrected.last_trade_time_ms, bucket
+      );
+      this.lastAcceptedTradeMs = Math.max(this.lastAcceptedTradeMs || 0, trade.timestamp_ms);
+      return;
+    }
     if (bucket === this.current.open_time_ms) {
       const result = applyTradeToCandle(this.current, trade); if (!result.accepted) return;
     } else {
@@ -234,7 +253,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       else this.lastError = "market_data_gap_detected";
       this.current = { ...newCandle(trade, !nextMinuteCanBeComplete), source_session: this.sessionId };
     }
-    this.lastAcceptedTradeMs = trade.timestamp_ms;
+    this.lastAcceptedTradeMs = Math.max(this.lastAcceptedTradeMs || 0, trade.timestamp_ms);
     await this.ctx.storage.put("current_candle", this.current);
   }
 
