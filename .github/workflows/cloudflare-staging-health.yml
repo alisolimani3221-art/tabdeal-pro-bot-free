@@ -2,6 +2,11 @@ name: Cloudflare staging health monitor
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/cloudflare-staging-health.yml"
   schedule:
     - cron: "*/5 * * * *"
 
