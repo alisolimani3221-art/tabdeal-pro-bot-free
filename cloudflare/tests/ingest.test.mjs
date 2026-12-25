@@ -64,3 +64,17 @@ test('late close from a replaced socket cannot mark the active socket disconnect
   assert.equal(object.connecting, false);
   assert.equal(object.failures, 0);
 });
+
+test('queued messages from a superseded socket are discarded when processed', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const oldSocket = {};
+  const activeSocket = {};
+  object.socket = activeSocket;
+  let processed = 0;
+  object.onMessage = async () => { processed += 1; };
+  object.queueSocketMessage(oldSocket, trade(1_800_000_000_000, '90000'));
+  await object.messageQueue;
+  assert.equal(processed, 0);
+});
