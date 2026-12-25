@@ -16,7 +16,7 @@
 - SQLite stores complete OHLCV rows; the forming candle is persisted separately. No historical candles are fabricated or backfilled.
 
 ## Local checks
-Run `npm install`, `npm run check`, and `npm test` from this directory. A GitHub Actions workflow runs the checks on pushes and pull requests.
+Run `npm install`, `npm run check`, and `npm test` from this directory. A GitHub Actions workflow runs syntax checks, unit tests, and a Wrangler deploy dry-run on pushes and pull requests.
 
 ## Deployment gate
 No Cloudflare deployment or existing Worker replacement has been performed. Before Android integration, validate the Durable Object runtime/migration, deploy to a separate staging Worker, and run a read-only live BTC_USDT soak test. Production deployment requires separate explicit approval.
