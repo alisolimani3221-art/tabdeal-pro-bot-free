@@ -112,3 +112,24 @@ test('readiness rejects a 23-row history containing a minute gap', async () => {
   assert.equal(object.readiness().ready, false);
   assert.equal(object.readiness().contiguous_closed_candles, 15);
 });
+
+
+test('first public read starts the upstream WebSocket without waiting for Cron', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  let constructed = 0;
+  globalThis.WebSocket = class {
+    constructor(url) { this.url = url; constructed += 1; }
+    addEventListener() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    const response = await object.fetch(new Request('https://do.internal/health'));
+    assert.equal(response.status, 200);
+    assert.equal(constructed, 1);
+    assert.equal(object.connecting, true);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});
