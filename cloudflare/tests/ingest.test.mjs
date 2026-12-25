@@ -198,3 +198,38 @@ test('keepalive alarm reconnects when the upstream trade stream is stale', async
   assert.equal(object.current.partial, true);
   assert.equal(alarms.length, 1);
 });
+
+test('socket close diagnostics persist across Durable Object reconstruction', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+
+  object.handleSocketClose(socket, { code: 1006, reason: 'network reset', wasClean: false });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const restored = new BtcCandleDurableObject(ctx, {});
+  await restored.restorePromise;
+  const health = restored.health();
+  assert.equal(health.socket_diagnostics.last_close_code, 1006);
+  assert.equal(health.socket_diagnostics.last_close_reason, 'network reset');
+  assert.equal(health.socket_diagnostics.last_close_was_clean, false);
+  assert.equal(health.socket_diagnostics.last_disconnect_cause, 'upstream_close');
+  assert.ok(Number.isSafeInteger(health.socket_diagnostics.last_close_time_ms));
+});
+
+test('alarm diagnostics count and timestamp survive reconstruction', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  await object.alarm();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const restored = new BtcCandleDurableObject(ctx, {});
+  await restored.restorePromise;
+  assert.equal(restored.diagnostics.alarm_count, 1);
+  assert.ok(Number.isSafeInteger(restored.diagnostics.last_alarm_time_ms));
+});
