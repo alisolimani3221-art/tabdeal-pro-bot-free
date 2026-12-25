@@ -44,7 +44,7 @@ test('diagnostics are served from the stable health route for a live DO instance
   assert.equal(response.status, 200);
   assert.deepEqual(forwarded, ['https://do.internal/health', 'https://do.internal/health']);
   const result = await response.json();
-  assert.equal(result.diagnosis.code, 'stream_healthy');
+  assert.equal(result.diagnosis.code, 'redundant_streams_healthy');
   assert.equal(result.trading_enabled, false);
 });
 
