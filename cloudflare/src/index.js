@@ -134,9 +134,9 @@ export class BtcCandleDurableObject {
     this.ensureConnected();
   }
 
-  async onMessage(data) {
+  async onMessage(data, now = Date.now()) {
     if (typeof data !== "string") return;
-    const trade = parseTradeMessage(data);
+    const trade = parseTradeMessage(data, { now });
     if (!trade.ok) return;
     const bucket = Math.floor(trade.timestamp_ms / INTERVAL_MS) * INTERVAL_MS;
     if (!this.current) {
