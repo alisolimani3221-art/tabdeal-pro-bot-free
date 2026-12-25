@@ -26,11 +26,15 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
     this.messageQueue = Promise.resolve();
-    this.restorePromise = ctx.storage.get("current_candle").then((saved) => {
+    this.diagnostics = { last_open_time_ms: null, last_close_time_ms: null, last_close_code: null,
+      last_close_reason: null, last_close_was_clean: null, last_disconnect_cause: null,
+      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null };
+    this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics")]).then(([saved, diagnostics]) => {
       if (saved && typeof saved === "object") {
         this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
         this.lastAcceptedTradeMs = Number.isSafeInteger(saved.last_trade_time_ms) ? saved.last_trade_time_ms : null;
       }
+      if (diagnostics && typeof diagnostics === "object") this.diagnostics = { ...this.diagnostics, ...diagnostics };
     });
   }
 
@@ -57,7 +61,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       symbol: SYMBOL, upstream: this.connected ? "connected" : this.connecting ? "connecting" : "disconnected",
       last_accepted_trade_time_ms: this.lastAcceptedTradeMs, last_error: this.lastError,
       reconnect_failures: this.failures, current_candle_partial: this.current ? Boolean(this.current.partial) : null,
-      server_time_ms: Date.now() };
+      socket_diagnostics: { ...this.diagnostics }, server_time_ms: Date.now() };
   }
 
   readiness() {
@@ -78,15 +82,23 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       socket.addEventListener("open", () => {
         if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
         this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now(); this.sessionId = crypto.randomUUID();
+        this.saveDiagnostics({ last_open_time_ms: this.connectionOpenedAtMs, last_session_id: this.sessionId, last_disconnect_cause: null });
         this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
       });
       socket.addEventListener("message", (event) => this.queueSocketMessage(socket, event.data));
       socket.addEventListener("error", () => {
-        if (this.socket === socket) this.lastError = "upstream_websocket_error";
+        if (this.socket === socket) {
+          this.lastError = "upstream_websocket_error";
+          this.saveDiagnostics({ last_disconnect_cause: "websocket_error" });
+        }
       });
-      socket.addEventListener("close", () => this.handleSocketClose(socket));
-    } catch (error) { this.connecting = false; this.lastError = `websocket_constructor:${error?.name || "Error"}`; this.scheduleReconnect(); }
+      socket.addEventListener("close", (event) => this.handleSocketClose(socket, event));
+    } catch (error) {
+      this.connecting = false; this.lastError = `websocket_constructor:${error?.name || "Error"}`;
+      this.saveDiagnostics({ last_disconnect_cause: "websocket_constructor_error" });
+      this.scheduleReconnect();
+    }
   }
 
   queueSocketMessage(socket, data) {
@@ -97,11 +109,25 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     }).catch(() => { this.lastError = "trade_persist_failed"; });
   }
 
-  handleSocketClose(socket) {
+  saveDiagnostics(patch) {
+    this.diagnostics = { ...this.diagnostics, ...patch };
+    this.ctx.storage.put("socket_diagnostics", this.diagnostics).catch(() => {
+      this.lastError = "diagnostics_persist_failed";
+    });
+  }
+
+  handleSocketClose(socket, event = {}) {
     // Ignore late events from a socket already replaced by a reconnect/rotation.
     if (this.socket !== socket) return;
     this.connected = false;
     this.connecting = false;
+    this.saveDiagnostics({
+      last_close_time_ms: Date.now(),
+      last_close_code: Number.isInteger(event.code) ? event.code : null,
+      last_close_reason: typeof event.reason === "string" ? event.reason.slice(0, 160) : null,
+      last_close_was_clean: typeof event.wasClean === "boolean" ? event.wasClean : null,
+      last_disconnect_cause: this.manualRotation ? "manual_rotation" : "upstream_close"
+    });
     if (this.current) {
       this.current.partial = true;
       this.ctx.storage.put("current_candle", this.current);
@@ -118,6 +144,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
 
   async alarm() {
     await this.restorePromise;
+    this.saveDiagnostics({ last_alarm_time_ms: Date.now(), alarm_count: this.diagnostics.alarm_count + 1 });
     if (this.connected && this.socket) {
       const tradeAge = Number.isSafeInteger(this.lastAcceptedTradeMs) ? Date.now() - this.lastAcceptedTradeMs : Infinity;
       if (tradeAge <= 30_000) {
@@ -127,6 +154,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         return;
       }
       this.lastError = "upstream_trade_timeout";
+      this.saveDiagnostics({ last_disconnect_cause: "keepalive_trade_timeout" });
       const staleSocket = this.socket;
       this.socket = null;
       this.connected = false;
