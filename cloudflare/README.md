@@ -4,7 +4,7 @@
 
 ## Endpoints
 - Public endpoints are read-only and accept `GET` requests only; other methods return HTTP 405.
-- `GET /health` — upstream connection and last accepted trade status.
+- `GET /health` — upstream connection and last accepted trade status.\n- `GET /diagnostics` — evidence-based fault classification, certainty level, observed evidence, and recommended next action.
 - `GET /v1/markets/BTC_USDT/candles?interval=1m&limit=100` — complete candles in ascending UTC order (limit 1–500).
 - `GET /v1/markets/BTC_USDT/readiness` — newest uninterrupted run of complete candles and the 23-candle readiness gate.
 
@@ -16,7 +16,7 @@
 - A healthy upstream socket is not forcibly rotated: doing so would deliberately discard a forming minute and prevent the 23-candle contiguous readiness gate from being reached. The standard WebSocket API used here does not support DO hibernation. A 5-minute Cron trigger invokes the Durable Object and renews its in-memory activity; Cloudflare documents that each outbound connection or later I/O operation can extend the object's in-memory lifetime, with a 15-minute protection window per operation ([lifecycle documentation](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)). Reconnect alarms are used only after a connection failure and use capped exponential backoff with jitter. A minute is marked complete only when the stream was already connected before that minute began; reconnects inside a minute cannot certify it.
 - SQLite stores complete OHLCV rows; the forming candle is persisted separately. No historical candles are fabricated or backfilled.
 
-## Local checks
+## Root-cause diagnostics\n- The diagnostics endpoint distinguishes observed facts (for example WebSocket close code 1006, constructor failure, rejected payload reason, or a fresh stream) from uncertain hypotheses. It reports a certainty level and supporting evidence rather than claiming a precise network cause when the upstream provides no such evidence.\n- Message counters and the latest payload-validation rejection reason help distinguish a silent upstream from messages arriving in an unexpected format.\n\n## Local checks
 Run `npm install`, `npm run check`, and `npm test` from this directory. A GitHub Actions workflow runs syntax checks, unit tests, and a Wrangler deploy dry-run on pushes and pull requests.
 
 ## Staging deployment gate
