@@ -1,4 +1,5 @@
 import { SYMBOL } from "./market.js";
+import { diagnoseStream } from "./diagnostics.js";
 
 const MAX_LIMIT = 500;
 function json(data, status = 200) {
@@ -14,15 +15,23 @@ export default {
       });
     }
     const url = new URL(request.url);
-    if (url.pathname === "/health" || url.pathname === "/diagnostics") {
+    if (url.pathname === "/health") {
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
-      const endpoint = url.pathname === "/health" ? "health" : "diagnostics";
-      return env.BTC_CANDLES.get(id).fetch(`https://do.internal/${endpoint}`);
+      return env.BTC_CANDLES.get(id).fetch("https://do.internal/health");
+    }
+    if (url.pathname === "/diagnostics") {
+      // Diagnose from the stable health route so an already-running older DO
+      // instance does not need to be interrupted just to expose new diagnostics.
+      const id = env.BTC_CANDLES.idFromName(SYMBOL);
+      const response = await env.BTC_CANDLES.get(id).fetch("https://do.internal/health");
+      if (!response.ok) return response;
+      const health = await response.json();
+      return json({ ...health, diagnosis: diagnoseStream(health) });
     }
     if (url.pathname === `/v1/markets/${SYMBOL}/candles`) {
       if (url.searchParams.get("interval") !== "1m") return json({ error: "unsupported_interval", supported: ["1m"] }, 400);
       const rawLimit = url.searchParams.get("limit") ?? "100";
-      if (!/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      if (!/^\\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
       const limit = Number(rawLimit);
       if (limit < 1 || limit > MAX_LIMIT) return json({ error: "limit_out_of_range", max: MAX_LIMIT }, 400);
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
