@@ -27,6 +27,38 @@ const trade = (timestamp, price) => JSON.stringify({
   trade: { symbol: 'BTC_USDT', price, amount: '0.01', updated: timestamp }
 });
 
+
+test('invalid message counters are persisted immediately and restored after reconstruction', async () => {
+  const { ctx } = makeContext();
+  const first = new BtcCandleDurableObject(ctx, {});
+  await first.restorePromise;
+  first.sessionId = 'session-test';
+  await first.onMessage(JSON.stringify({ trade: { symbol: 'BTC_USDT', price: 0, amount: '0.01', updated: '2026-12-25T10:00:00Z' } }), Date.now());
+  const restored = new BtcCandleDurableObject(ctx, {});
+  await restored.restorePromise;
+  const health = restored.health();
+  assert.equal(health.socket_diagnostics.invalid_message_count, 1);
+  assert.equal(health.socket_diagnostics.last_invalid_message_reason, 'invalid_price_or_quantity');
+  assert.ok(Number.isSafeInteger(health.socket_diagnostics.diagnostics_persisted_at_ms));
+});
+
+test('message counter snapshots persist on a bounded ten-second cadence', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const initialPersistedAt = object.diagnostics.diagnostics_persisted_at_ms;
+  object.diagnostics.message_count = 9;
+  object.diagnostics.last_message_time_ms = initialPersistedAt + 9_000;
+  object.queueSocketMessage = undefined;
+  object.diagnostics.message_count += 1;
+  const snapshotAt = initialPersistedAt + 10_000;
+  await object.saveDiagnostics({ diagnostics_persisted_at_ms: snapshotAt });
+  const restored = new BtcCandleDurableObject(ctx, {});
+  await restored.restorePromise;
+  assert.equal(restored.diagnostics.message_count, 10);
+  assert.equal(restored.diagnostics.diagnostics_persisted_at_ms, snapshotAt);
+});
+
 test('reconnect mid-minute cannot certify that partial minute, but next fully observed minute can', async () => {
   const { ctx, inserted } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
