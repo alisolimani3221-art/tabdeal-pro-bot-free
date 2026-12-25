@@ -3,6 +3,7 @@
 Only aggregate diagnostics are printed. No prices, sizes, account data, or
 credentials are recorded; no order endpoint is called.
 """
+import hashlib
 import json
 import os
 import sys
@@ -25,7 +26,9 @@ def probe_two_streams(timeout_seconds=900):
     lock = threading.Lock()
     state = {
         name: {"connected": False, "messages": 0, "valid_fresh_trades": 0,
-               "sequence_missing": 0, "sequences": set(), "latest_trade_ms": None,
+               "sequence_missing": 0, "sequences": {}, "duplicate_sequence_messages": 0,
+               "sequence_payload_conflicts": 0, "sequence_order_regressions": 0,
+               "last_sequence": None, "latest_trade_ms": None,
                "close_events": 0, "last_close_code": None, "errors": []}
         for name in ("stream_a", "stream_b")
     }
@@ -53,7 +56,18 @@ def probe_two_streams(timeout_seconds=900):
                 if sequence is None:
                     row["sequence_missing"] += 1
                 else:
-                    row["sequences"].add(sequence)
+                    signature_text = str(parsed["timestamp_ms"]) + "|" + format(parsed["price"], ".16g") + "|" + format(parsed["quantity"], ".16g")
+                    signature = hashlib.sha256(signature_text.encode()).hexdigest()
+                    previous = row["sequences"].get(sequence)
+                    if previous is not None:
+                        row["duplicate_sequence_messages"] += 1
+                        if previous != signature:
+                            row["sequence_payload_conflicts"] += 1
+                    else:
+                        row["sequences"][sequence] = signature
+                    if row["last_sequence"] is not None and sequence < row["last_sequence"]:
+                        row["sequence_order_regressions"] += 1
+                    row["last_sequence"] = sequence
 
         def on_error(_app, error):
             with lock:
@@ -101,7 +115,12 @@ def probe_two_streams(timeout_seconds=900):
 
     with lock:
         a, b = state["stream_a"], state["stream_b"]
-        overlap = len(a["sequences"] & b["sequences"])
+        shared = set(a["sequences"]) & set(b["sequences"])
+        overlap = len(shared)
+        cross_stream_conflicts = sum(
+            1 for sequence in shared
+            if a["sequences"][sequence] != b["sequences"][sequence]
+        )
         fresh_at_end = {
             name: row["latest_trade_ms"] is not None and
             0 <= int(time.time() * 1000) - row["latest_trade_ms"] <= 30_000
@@ -117,6 +136,9 @@ def probe_two_streams(timeout_seconds=900):
                     "valid_fresh_trades": row["valid_fresh_trades"],
                     "sequence_missing": row["sequence_missing"],
                     "distinct_sequence_count": len(row["sequences"]),
+                    "duplicate_sequence_messages": row["duplicate_sequence_messages"],
+                    "sequence_payload_conflicts": row["sequence_payload_conflicts"],
+                    "sequence_order_regressions": row["sequence_order_regressions"],
                     "latest_trade_age_ms": (
                         max(0, int(time.time() * 1000) - row["latest_trade_ms"])
                         if row["latest_trade_ms"] is not None else None
@@ -128,6 +150,8 @@ def probe_two_streams(timeout_seconds=900):
                 for name, row in state.items()
             },
             "shared_sequence_count": overlap,
+            "cross_stream_payload_conflicts": cross_stream_conflicts,
+            "shared_sequence_payloads_match": cross_stream_conflicts == 0,
             "fresh_at_end": fresh_at_end,
             "both_streams_received_fresh_trades": (
                 a["connected"] and b["connected"]
@@ -138,7 +162,9 @@ def probe_two_streams(timeout_seconds=900):
             "safe_to_design_sequence_deduplication": (
                 a["valid_fresh_trades"] >= 3 and b["valid_fresh_trades"] >= 3
                 and a["sequence_missing"] == 0 and b["sequence_missing"] == 0
-                and overlap > 0 and fresh_at_end["stream_a"] and fresh_at_end["stream_b"]
+                and overlap > 0 and cross_stream_conflicts == 0
+                and a["sequence_payload_conflicts"] == 0 and b["sequence_payload_conflicts"] == 0
+                and fresh_at_end["stream_a"] and fresh_at_end["stream_b"]
             ),
         }
     return output
