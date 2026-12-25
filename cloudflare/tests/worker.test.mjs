@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "../src/worker.js";
+
+function candle(open_time_ms, overrides = {}) {
+  return { open_time_ms, open: 100, high: 105, low: 98, close: 103, volume: 2,
+    first_trade_time_ms: open_time_ms + 1_000, last_trade_time_ms: open_time_ms + 58_000,
+    source_session: "session", status: "complete", ...overrides };
+}
+
+function environment(primary, backup) {
+  const values = { BTC_USDT: primary, "BTC_USDT:backup": backup };
+  return { BTC_CANDLES: {
+    idFromName: (name) => name,
+    get: (id) => ({ fetch: async (request) => {
+      const url = new URL(request);
+      const value = values[id];
+      if (url.pathname === "/health") return Response.json(value.health);
+      if (url.pathname === "/candles") return Response.json({ candles: value.candles });
+      return Response.json({ ok: true });
+    } })
+  } };
+}
+
+function healthy(now = Date.now()) {
+  return { upstream: "connected", last_accepted_trade_time_ms: now - 1_000,
+    reconnect_failures: 0, current_candle_partial: false, last_error: null,
+    socket_diagnostics: {} };
+}
+
+test("public candles fail over to backup and never sum duplicate volumes", async () => {
+  const t = 1_800_000_000_000;
+  const env = environment(
+    { health: healthy(), candles: [candle(t), candle(t + 120_000)] },
+    { health: healthy(), candles: [candle(t), candle(t + 60_000)] }
+  );
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/candles?interval=1m&limit=100"
+  ), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.candles.length, 3);
+  assert.equal(body.candles[0].volume, 2);
+  assert.equal(body.candles[0].selected_source, "corroborated");
+  assert.equal(body.candles[1].selected_source, "backup");
+});
+
+test("readiness uses contiguous merged candles and at least one fresh complete source", async () => {
+  const now = Date.now();
+  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const primaryRows = Array.from({ length: 12 }, (_, i) => candle(t + i * 120_000));
+  const backupRows = Array.from({ length: 11 }, (_, i) => candle(t + (i * 2 + 1) * 60_000));
+  const env = environment(
+    { health: healthy(now), candles: primaryRows },
+    { health: { ...healthy(now), upstream: "disconnected" }, candles: backupRows }
+  );
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/readiness"
+  ), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.contiguous_closed_candles, 23);
+  assert.equal(body.ready, true);
+  assert.deepEqual(body.ready_sources, ["primary"]);
+});
+
+test("readiness stays blocked when every stream is stale or disconnected", async () => {
+  const t = 1_800_000_000_000;
+  const rows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
+  const stale = { ...healthy(), upstream: "disconnected" };
+  const env = environment({ health: stale, candles: rows }, { health: stale, candles: rows });
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/readiness"
+  ), env);
+  const body = await response.json();
+  assert.equal(body.contiguous_closed_candles, 23);
+  assert.equal(body.ready, false);
+  assert.deepEqual(body.ready_sources, []);
+});
+
+test("health exposes both streams while retaining the read-only contract", async () => {
+  const env = environment({ health: healthy(), candles: [] },
+    { health: { ...healthy(), upstream: "disconnected" }, candles: [] });
+  const response = await worker.fetch(new Request("https://worker.test/health"), env);
+  const body = await response.json();
+  assert.equal(body.upstream, "connected");
+  assert.equal(body.redundant_streams, true);
+  assert.equal(body.trading_enabled, false);
+  assert.equal(body.streams.primary.upstream, "connected");
+  assert.equal(body.streams.backup.upstream, "disconnected");
+});
+
+test("non-GET requests remain rejected", async () => {
+  let touched = false;
+  const env = { BTC_CANDLES: { idFromName() { touched = true; }, get() { touched = true; } } };
+  const response = await worker.fetch(new Request("https://worker.test/health", { method: "POST" }), env);
+  assert.equal(response.status, 405);
+  assert.equal(touched, false);
+});
