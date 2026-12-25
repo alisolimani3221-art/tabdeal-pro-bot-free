@@ -8,7 +8,7 @@
 - `GET /v1/markets/BTC_USDT/readiness` — newest uninterrupted run of complete candles and the 23-candle readiness gate.
 
 ## Data correctness
-- Connects to `wss://api1.tabdeal.org/special_margin/broadcast/` and sends the plain-text symbol `BTC_USDT` after opening, matching the public Tabdeal SDK helper.
+- Connects to `wss://api1.tabdeal.org/special_margin/broadcast/` and sends the plain-text symbol `BTC_USDT` after opening, matching the plain-text subscription format used by the repository's validated Android probe.
 - Accepts only a JSON `trade` envelope with an explicit BTC_USDT symbol, positive finite price/quantity, a valid timestamp, and a fresh event-time window.
 - The first/reconnected minute is partial and never stored as a complete candle. Missing-minute boundaries break continuity; readiness uses only the newest contiguous stored candles.
 - OHLC is ordered by event timestamp, not arrival order. Duplicate sequence IDs in the active candle are rejected.
