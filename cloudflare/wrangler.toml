@@ -9,6 +9,10 @@ crons = ["*/5 * * * *"]
 name = "BTC_CANDLES"
 class_name = "BtcCandleDurableObject"
 
+[exports.BtcCandleDurableObject]
+type = "durable-object"
+storage = "sqlite"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["BtcCandleDurableObject"]
