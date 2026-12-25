@@ -74,6 +74,7 @@ def probe_two_streams(timeout_seconds=900):
                         if seen_buckets:
                             row["cross_minute_sequence_reuses"] += 1
                             if any(value != signature for value in seen_buckets.values()):
+                                row["sequence_payload_conflicts"] += 1
                                 row["cross_minute_payload_conflicts"] += 1
                         seen_buckets[bucket_ms] = signature
                     if row["last_sequence"] is not None and sequence < row["last_sequence"]:
