@@ -21,8 +21,9 @@ function nearlyEqual(a, b) {
 }
 
 function sameCandle(a, b) {
-  return ["open", "high", "low", "close", "volume",
-    "first_trade_time_ms", "last_trade_time_ms"].every((key) => nearlyEqual(a[key], b[key]));
+  return ["open", "high", "low", "close", "volume"].every((key) => nearlyEqual(a[key], b[key])) &&
+    a.first_trade_time_ms === b.first_trade_time_ms &&
+    a.last_trade_time_ms === b.last_trade_time_ms;
 }
 
 /**
