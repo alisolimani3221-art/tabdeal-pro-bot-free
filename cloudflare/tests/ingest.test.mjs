@@ -84,6 +84,44 @@ test('reconnect mid-minute cannot certify that partial minute, but next fully ob
   assert.equal(inserted[0][0], minute + 120_000);
 });
 
+
+test('late valid trade corrects an existing completed prior-minute candle without moving freshness backward', async () => {
+  const { ctx } = makeContext();
+  const minute = 1_800_000_000_000;
+  const stored = {
+    open_time_ms: minute, open: 100, high: 105, low: 99, close: 104, volume: 2,
+    first_trade_time_ms: minute + 1_000, last_trade_time_ms: minute + 50_000,
+    source_session: 'session-old'
+  };
+  let updateArgs = null;
+  ctx.storage.sql.exec = (query, ...args) => {
+    if (query.startsWith('SELECT open_time_ms')) return { toArray: () => [{ ...stored }] };
+    if (query.startsWith('UPDATE candles SET')) { updateArgs = args; return { toArray: () => [] }; }
+    return { toArray: () => [] };
+  };
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  object.current = {
+    open_time_ms: minute + 60_000, open: 110, high: 110, low: 110, close: 110, volume: 1,
+    first_trade_time_ms: minute + 61_000, last_trade_time_ms: minute + 61_000,
+    partial: false, sequences: [], source_session: 'session-new'
+  };
+  object.lastAcceptedTradeMs = minute + 61_000;
+  const lateTimestamp = minute + 55_000;
+  await object.onMessage(trade(lateTimestamp, '107'), lateTimestamp + 1_000);
+
+  assert.ok(updateArgs);
+  assert.equal(updateArgs[0], 107); // open is unchanged; close advances by event time
+  assert.equal(updateArgs[1], 107); // high
+  assert.equal(updateArgs[2], 99);  // low
+  assert.equal(updateArgs[3], 107); // close
+  assert.equal(updateArgs[4], 2.01); // volume
+  assert.equal(updateArgs[5], minute + 1_000);
+  assert.equal(updateArgs[6], lateTimestamp);
+  assert.equal(updateArgs[7], minute);
+  assert.equal(object.lastAcceptedTradeMs, minute + 61_000);
+});
+
 test('late close from a replaced socket cannot mark the active socket disconnected', async () => {
   const { ctx } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
