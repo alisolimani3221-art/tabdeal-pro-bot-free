@@ -194,6 +194,7 @@ def probe_two_streams(timeout_seconds=900):
                 and a["sequence_missing"] == 0 and b["sequence_missing"] == 0
                 and overlap > 0 and cross_stream_conflicts == 0
                 and a["sequence_payload_conflicts"] == 0 and b["sequence_payload_conflicts"] == 0
+                and a["cross_minute_sequence_reuses"] == 0 and b["cross_minute_sequence_reuses"] == 0
                 and fresh_at_end["stream_a"] and fresh_at_end["stream_b"]
             ),
         }
