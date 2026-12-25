@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BtcCandleDurableObject } from '../src/index.js';
+
+function makeContext() {
+  const saved = new Map();
+  const inserted = [];
+  const ctx = {
+    storage: {
+      sql: {
+        exec(query, ...args) {
+          if (query.startsWith('INSERT OR REPLACE INTO candles')) inserted.push(args);
+          return { toArray: () => [] };
+        }
+      },
+      async get(key) { return saved.get(key); },
+      async put(key, value) { saved.set(key, structuredClone(value)); },
+      setAlarm() {}
+    }
+  };
+  return { ctx, inserted };
+}
+const trade = (timestamp, price) => JSON.stringify({
+  trade: { symbol: 'BTC_USDT', price, amount: '0.01', updated: timestamp }
+});
+
+test('reconnect mid-minute cannot certify that partial minute, but next fully observed minute can', async () => {
+  const { ctx, inserted } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const minute = 1_800_000_000_000;
+  object.connectionOpenedAtMs = minute + 20_000;
+  await object.onMessage(trade(minute + 30_000, '90000'), minute + 30_000);
+  assert.equal(object.current.partial, true);
+
+  // Simulate a disconnect and a reconnect after the next minute has already begun.
+  object.connectionOpenedAtMs = minute + 60_000 + 5_000;
+  await object.onMessage(trade(minute + 60_000 + 10_000, '90010'), minute + 60_000 + 10_000);
+  assert.equal(object.current.partial, true);
+
+  await object.onMessage(trade(minute + 120_000 + 10_000, '90020'), minute + 120_000 + 10_000);
+  assert.equal(object.current.partial, false);
+
+  await object.onMessage(trade(minute + 180_000 + 10_000, '90030'), minute + 180_000 + 10_000);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0][0], minute + 120_000);
+});
