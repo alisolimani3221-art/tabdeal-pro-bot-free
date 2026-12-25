@@ -13,9 +13,9 @@ function positiveNumber(value) {
 function timestampMs(value, now = Date.now()) {
   if (typeof value === "boolean" || value === null || value === undefined) return null;
   let stamp;
-  if (typeof value === "string" && !/^\\d+(?:\\.\\d+)?$/.test(value.trim())) {
+  if (typeof value === "string" && !/^\d+(?:\.\d+)?$/.test(value.trim())) {
     const parsed = Date.parse(value);
-    if (!Number.isFinite(parsed) || !/(Z|[+-]\\d{2}:?\\d{2})$/i.test(value.trim())) return null;
+    if (!Number.isFinite(parsed) || !/(Z|[+-]\d{2}:?\d{2})$/i.test(value.trim())) return null;
     stamp = parsed;
   } else {
     const n = positiveNumber(value);
