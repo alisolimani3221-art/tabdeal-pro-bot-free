@@ -32,6 +32,16 @@ test("diagnosis does not claim an exact cause when evidence is missing", () => {
 });
 
 
+test("diagnosis identifies a confirmed Durable Object instance restart", () => {
+  const result = diagnoseStream({ upstream: "connected", reconnect_failures: 0,
+    last_accepted_trade_time_ms: Date.now(), socket_diagnostics: {
+      instance_restart_detected: true, previous_instance_id: "old-instance",
+      instance_id: "new-instance", instance_boot_count: 2 } });
+  assert.equal(result.code, "durable_object_instance_restarted");
+  assert.equal(result.certainty, "high");
+  assert.match(result.recommended_action, /علت دقیق راه‌اندازی مجدد/);
+});
+
 test("diagnosis detects a replaced session without a recorded close event", () => {
   const result = diagnoseStream({ upstream: "connected", reconnect_failures: 0,
     last_accepted_trade_time_ms: Date.now(), socket_diagnostics: {
