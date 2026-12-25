@@ -111,7 +111,7 @@ test('late valid trade corrects an existing completed prior-minute candle withou
   await object.onMessage(trade(lateTimestamp, '107'), lateTimestamp + 1_000);
 
   assert.ok(updateArgs);
-  assert.equal(updateArgs[0], 107); // open is unchanged; close advances by event time
+  assert.equal(updateArgs[0], 100); // open is unchanged
   assert.equal(updateArgs[1], 107); // high
   assert.equal(updateArgs[2], 99);  // low
   assert.equal(updateArgs[3], 107); // close
