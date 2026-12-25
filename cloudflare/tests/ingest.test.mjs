@@ -45,3 +45,22 @@ test('reconnect mid-minute cannot certify that partial minute, but next fully ob
   assert.equal(inserted.length, 1);
   assert.equal(inserted[0][0], minute + 120_000);
 });
+
+test('late close from a replaced socket cannot mark the active socket disconnected', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const oldSocket = {};
+  const activeSocket = {};
+  object.socket = activeSocket;
+  object.connected = true;
+  object.connecting = false;
+  object.failures = 0;
+
+  object.handleSocketClose(oldSocket);
+
+  assert.equal(object.socket, activeSocket);
+  assert.equal(object.connected, true);
+  assert.equal(object.connecting, false);
+  assert.equal(object.failures, 0);
+});
