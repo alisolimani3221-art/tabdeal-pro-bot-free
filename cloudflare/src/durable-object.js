@@ -1,7 +1,6 @@
 import { SYMBOL, INTERVAL_MS, parseTradeMessage, newCandle, applyTradeToCandle, contiguousTailCount, canCertifyCompleteMinute } from "./market.js";
 
 const UPSTREAM_URL = "wss://api1.tabdeal.org/special_margin/broadcast/";
-const ROTATE_AFTER_MS = 10 * 60_000;
 const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
 const REQUIRED_CANDLES = 23;
@@ -79,7 +78,6 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
         this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now(); this.sessionId = crypto.randomUUID();
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
-        this.ctx.storage.setAlarm(Date.now() + ROTATE_AFTER_MS);
       });
       socket.addEventListener("message", (event) => this.queueSocketMessage(socket, event.data));
       socket.addEventListener("error", () => {
@@ -118,12 +116,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
 
   async alarm() {
     await this.restorePromise;
-    if (this.socket && (this.connected || this.connecting)) {
-      this.manualRotation = true; this.socket.close(1000, "scheduled_rotation"); this.socket = null;
-      this.connected = false; this.connecting = false;
-      if (this.current) { this.current.partial = true; await this.ctx.storage.put("current_candle", this.current); }
-      this.ctx.storage.setAlarm(Date.now() + 1_000); return;
-    }
+    // Alarms are reserved for reconnect backoff. A healthy stream is kept alive
+    // by the 5-minute Cron tick; rotating it would create an artificial candle gap.
     this.ensureConnected();
   }
 
