@@ -115,7 +115,7 @@ test("merged candle API enforces the requested result limit", async () => {
 
 test("aggregate diagnostics report degraded redundancy when only one stream is ready", async () => {
   const env = environment(
-    { health: { ...healthy(), upstream: "disconnected", current_candle_partial: true }, candles: [] },
+    { health: { ...healthy(), upstream: "disconnected", reconnect_failures: 2, current_candle_partial: true }, candles: [] },
     { health: healthy(), candles: [] }
   );
   const response = await worker.fetch(new Request("https://worker.test/diagnostics"), env);
