@@ -107,6 +107,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     // Re-check ownership when the queued callback runs, not only when the event arrives.
     this.messageQueue = this.messageQueue.then(() => {
       if (this.socket !== socket) return;
+      this.diagnostics.last_message_time_ms = Date.now();
+      this.diagnostics.message_count += 1;
       return this.onMessage(data);
     }).catch(() => { this.lastError = "trade_persist_failed"; });
   }
@@ -175,7 +177,11 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   async onMessage(data, now = Date.now()) {
     if (typeof data !== "string") return;
     const trade = parseTradeMessage(data, { now });
-    if (!trade.ok) return;
+    if (!trade.ok) {
+      this.diagnostics.invalid_message_count += 1;
+      this.diagnostics.last_invalid_message_reason = trade.reason;
+      return;
+    }
     const bucket = Math.floor(trade.timestamp_ms / INTERVAL_MS) * INTERVAL_MS;
     if (!this.current) {
       this.current = { ...newCandle(trade, true), source_session: this.sessionId };
