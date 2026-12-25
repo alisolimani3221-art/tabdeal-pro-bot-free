@@ -47,10 +47,10 @@ test("conflicting copies are quarantined and break readiness continuity", () => 
 test("partial and malformed candles are rejected", () => {
   const t = 1_800_000_000_000;
   const result = mergeCandleSets(
-    [candle(t, { status: "partial" }), candle(t + 60_000, { volume: 0 })],
-    [null, candle(t + 120_000)]
+    [candle(t, { status: "partial" }), candle(t + 60_000, { volume: 0 }), candle(t + 120_000 + 1, {})],
+    [null, candle(t + 180_000)]
   );
-  assert.equal(result.rejected.primary, 2);
+  assert.equal(result.rejected.primary, 3);
   assert.equal(result.rejected.backup, 1);
   assert.equal(result.candles.length, 1);
   assert.equal(result.contiguous_closed_candles, 1);
