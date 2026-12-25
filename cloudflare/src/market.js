@@ -66,13 +66,18 @@ export function newCandle(trade, partial = false) {
 }
 
 export function applyTradeToCandle(candle, trade) {
-  if (trade.sequence !== null && candle.sequences.includes(trade.sequence)) return { accepted: false, reason: "duplicate_sequence" };
+  // Tabdeal's observed sequence values are not unique per trade within a minute:
+  // a 15-minute dual-stream probe found same-sequence/different-payload collisions.
+  // Keep sequence as diagnostic metadata only; never discard a trade by sequence.
   candle.high = Math.max(candle.high, trade.price);
   candle.low = Math.min(candle.low, trade.price);
   candle.volume += trade.quantity;
   if (trade.timestamp_ms < candle.first_trade_time_ms) { candle.first_trade_time_ms = trade.timestamp_ms; candle.open = trade.price; }
   if (trade.timestamp_ms >= candle.last_trade_time_ms) { candle.last_trade_time_ms = trade.timestamp_ms; candle.close = trade.price; }
-  if (trade.sequence !== null) { candle.sequences.push(trade.sequence); if (candle.sequences.length > 512) candle.sequences.shift(); }
+  if (trade.sequence !== null && !candle.sequences.includes(trade.sequence)) {
+    candle.sequences.push(trade.sequence);
+    if (candle.sequences.length > 512) candle.sequences.shift();
+  }
   return { accepted: true };
 }
 
