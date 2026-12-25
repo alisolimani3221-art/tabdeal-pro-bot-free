@@ -1,0 +1,31 @@
+name: Read-only dual Tabdeal BTC stream probe
+
+on:
+  push:
+    branches:
+      - cloudflare-diagnostics-durable-counters-20261225
+    paths:
+      - "tools/probe_tabdeal_redundant_btc_streams.py"
+      - ".github/workflows/tabdeal-redundant-stream-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tabdeal-redundant-stream-probe
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install read-only probe dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compare two independent BTC_USDT subscriptions
+        run: python tools/probe_tabdeal_redundant_btc_streams.py
