@@ -136,3 +136,40 @@ test("aggregate diagnostics identify both streams as healthy only when both are 
   assert.equal(body.diagnosis.code, "redundant_streams_healthy");
   assert.equal(body.diagnosis.certainty, "high");
 });
+
+test("backup keeps readiness available during primary Durable Object fetch failure and recovers redundancy", async () => {
+  const now = Date.now();
+  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const rows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
+  let primaryAvailable = false;
+  const values = {
+    BTC_USDT: { health: healthy(now), candles: rows },
+    "BTC_USDT:backup": { health: healthy(now), candles: rows }
+  };
+  const env = { BTC_CANDLES: {
+    idFromName: (name) => name,
+    get: (id) => ({ fetch: async (request) => {
+      if (id === "BTC_USDT" && !primaryAvailable) throw new Error("simulated_primary_fetch_failure");
+      const url = new URL(request);
+      const value = values[id];
+      if (url.pathname === "/health") return Response.json(value.health);
+      if (url.pathname === "/candles") return Response.json({ candles: value.candles });
+      return Response.json({ ok: true });
+    } })
+  } };
+
+  const readiness = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/readiness"
+  ), env);
+  const duringFailure = await readiness.json();
+  assert.equal(duringFailure.ready, true);
+  assert.deepEqual(duringFailure.ready_sources, ["backup"]);
+  assert.equal(duringFailure.contiguous_closed_candles, 23);
+
+  primaryAvailable = true;
+  const diagnostics = await worker.fetch(new Request("https://worker.test/diagnostics"), env);
+  const afterRecovery = await diagnostics.json();
+  assert.equal(afterRecovery.diagnosis.code, "redundant_streams_healthy");
+  assert.equal(afterRecovery.streams.primary.upstream, "connected");
+  assert.equal(afterRecovery.streams.backup.upstream, "connected");
+});
