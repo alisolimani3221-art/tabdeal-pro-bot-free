@@ -1,4 +1,4 @@
-import { SYMBOL, INTERVAL_MS, parseTradeMessage, newCandle, applyTradeToCandle, contiguousTailCount } from "./market.js";
+import { SYMBOL, INTERVAL_MS, parseTradeMessage, newCandle, applyTradeToCandle, contiguousTailCount, canCertifyCompleteMinute } from "./market.js";
 
 const UPSTREAM_URL = "wss://api1.tabdeal.org/special_margin/broadcast/";
 const ROTATE_AFTER_MS = 10 * 60_000;
@@ -50,7 +50,7 @@ export class BtcCandleDurableObject {
     )`);
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
-    this.lastError = null; this.sessionId = crypto.randomUUID();
+    this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = crypto.randomUUID();
     this.messageQueue = Promise.resolve();
     this.restorePromise = ctx.storage.get("current_candle").then((saved) => {
       if (saved && typeof saved === "object") {
@@ -100,7 +100,7 @@ export class BtcCandleDurableObject {
     try {
       const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
       socket.addEventListener("open", () => {
-        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null;
+        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
         this.ctx.storage.setAlarm(Date.now() + ROTATE_AFTER_MS);
       });
