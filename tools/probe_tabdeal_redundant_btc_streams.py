@@ -27,7 +27,9 @@ def probe_two_streams(timeout_seconds=900):
     state = {
         name: {"connected": False, "messages": 0, "valid_fresh_trades": 0,
                "sequence_missing": 0, "sequences": {}, "duplicate_sequence_messages": 0,
-               "sequence_payload_conflicts": 0, "sequence_order_regressions": 0,
+               "sequence_payload_conflicts": 0, "same_minute_sequence_payload_conflicts": 0,
+               "same_minute_same_payload_duplicates": 0, "cross_minute_sequence_reuses": 0,
+               "cross_minute_payload_conflicts": 0, "sequence_order_regressions": 0,
                "last_sequence": None, "latest_trade_ms": None,
                "close_events": 0, "last_close_code": None, "errors": []}
         for name in ("stream_a", "stream_b")
@@ -58,13 +60,22 @@ def probe_two_streams(timeout_seconds=900):
                 else:
                     signature_text = str(parsed["timestamp_ms"]) + "|" + format(parsed["price"], ".16g") + "|" + format(parsed["quantity"], ".16g")
                     signature = hashlib.sha256(signature_text.encode()).hexdigest()
-                    previous = row["sequences"].get(sequence)
+                    bucket_ms = (parsed["timestamp_ms"] // 60_000) * 60_000
+                    seen_buckets = row["sequences"].setdefault(sequence, {})
+                    previous = seen_buckets.get(bucket_ms)
                     if previous is not None:
                         row["duplicate_sequence_messages"] += 1
                         if previous != signature:
                             row["sequence_payload_conflicts"] += 1
+                            row["same_minute_sequence_payload_conflicts"] += 1
+                        else:
+                            row["same_minute_same_payload_duplicates"] += 1
                     else:
-                        row["sequences"][sequence] = signature
+                        if seen_buckets:
+                            row["cross_minute_sequence_reuses"] += 1
+                            if any(value != signature for value in seen_buckets.values()):
+                                row["cross_minute_payload_conflicts"] += 1
+                        seen_buckets[bucket_ms] = signature
                     if row["last_sequence"] is not None and sequence < row["last_sequence"]:
                         row["sequence_order_regressions"] += 1
                     row["last_sequence"] = sequence
@@ -117,9 +128,14 @@ def probe_two_streams(timeout_seconds=900):
         a, b = state["stream_a"], state["stream_b"]
         shared = set(a["sequences"]) & set(b["sequences"])
         overlap = len(shared)
+        shared_pairs = [
+            (sequence, bucket_ms)
+            for sequence in shared
+            for bucket_ms in set(a["sequences"][sequence]) & set(b["sequences"][sequence])
+        ]
         cross_stream_conflicts = sum(
-            1 for sequence in shared
-            if a["sequences"][sequence] != b["sequences"][sequence]
+            1 for sequence, bucket_ms in shared_pairs
+            if a["sequences"][sequence][bucket_ms] != b["sequences"][sequence][bucket_ms]
         )
         fresh_at_end = {
             name: row["latest_trade_ms"] is not None and
@@ -138,6 +154,10 @@ def probe_two_streams(timeout_seconds=900):
                     "distinct_sequence_count": len(row["sequences"]),
                     "duplicate_sequence_messages": row["duplicate_sequence_messages"],
                     "sequence_payload_conflicts": row["sequence_payload_conflicts"],
+                    "same_minute_sequence_payload_conflicts": row["same_minute_sequence_payload_conflicts"],
+                    "same_minute_same_payload_duplicates": row["same_minute_same_payload_duplicates"],
+                    "cross_minute_sequence_reuses": row["cross_minute_sequence_reuses"],
+                    "cross_minute_payload_conflicts": row["cross_minute_payload_conflicts"],
                     "sequence_order_regressions": row["sequence_order_regressions"],
                     "latest_trade_age_ms": (
                         max(0, int(time.time() * 1000) - row["latest_trade_ms"])
@@ -159,7 +179,15 @@ def probe_two_streams(timeout_seconds=900):
                 and fresh_at_end["stream_a"] and fresh_at_end["stream_b"]
             ),
             "sequence_based_overlap_observed": overlap > 0,
-            "safe_to_design_sequence_deduplication": (
+            "same_minute_sequence_deduplication_consistent_in_sample": (
+                a["valid_fresh_trades"] >= 3 and b["valid_fresh_trades"] >= 3
+                and a["sequence_missing"] == 0 and b["sequence_missing"] == 0
+                and overlap > 0 and cross_stream_conflicts == 0
+                and a["same_minute_sequence_payload_conflicts"] == 0
+                and b["same_minute_sequence_payload_conflicts"] == 0
+                and fresh_at_end["stream_a"] and fresh_at_end["stream_b"]
+            ),
+            "global_sequence_identity_consistent_in_sample": (
                 a["valid_fresh_trades"] >= 3 and b["valid_fresh_trades"] >= 3
                 and a["sequence_missing"] == 0 and b["sequence_missing"] == 0
                 and overlap > 0 and cross_stream_conflicts == 0
