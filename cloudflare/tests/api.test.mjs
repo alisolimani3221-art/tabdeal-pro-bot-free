@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker from '../src/index.js';
+import worker from '../src/worker.js';
 
 test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal((await worker.fetch(new Request('https://worker.invalid/nope'), {})).status, 404);
