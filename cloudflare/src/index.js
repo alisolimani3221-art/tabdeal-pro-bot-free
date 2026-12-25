@@ -13,6 +13,12 @@ function json(data, status = 200) {
 
 export default {
   async fetch(request, env) {
+    if (request.method !== "GET") {
+      return new Response(JSON.stringify({ error: "method_not_allowed", allowed: ["GET"] }), {
+        status: 405,
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "allow": "GET" },
+      });
+    }
     const url = new URL(request.url);
     if (url.pathname === "/health") {
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
