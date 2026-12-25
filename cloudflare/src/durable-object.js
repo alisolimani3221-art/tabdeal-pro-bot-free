@@ -1,0 +1,151 @@
+export function createBtcCandleDurableObjectClass(DurableObjectBase) {
+  return class BtcCandleDurableObject extends DurableObjectBase {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx = ctx; this.env = env; this.sql = ctx.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS candles (
+      open_time_ms INTEGER PRIMARY KEY, open REAL NOT NULL, high REAL NOT NULL,
+      low REAL NOT NULL, close REAL NOT NULL, volume REAL NOT NULL,
+      first_trade_time_ms INTEGER NOT NULL, last_trade_time_ms INTEGER NOT NULL,
+      source_session TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('complete'))
+    )`);
+    this.current = null; this.socket = null; this.connected = false; this.connecting = false;
+    this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
+    this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = crypto.randomUUID();
+    this.messageQueue = Promise.resolve();
+    this.restorePromise = ctx.storage.get("current_candle").then((saved) => {
+      if (saved && typeof saved === "object") {
+        this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
+        this.lastAcceptedTradeMs = Number.isSafeInteger(saved.last_trade_time_ms) ? saved.last_trade_time_ms : null;
+      }
+    });
+  }
+
+  async fetch(request) {
+    await this.restorePromise;
+    // Any public read request also starts the upstream stream; do not wait for the next Cron tick.
+    this.ensureConnected();
+    const url = new URL(request.url);
+    if (url.pathname === "/tick") { this.ensureConnected(); return json({ ok: true, state: this.connected ? "connected" : this.connecting ? "connecting" : "reconnecting" }); }
+    if (url.pathname === "/health") return json(this.health());
+    if (url.pathname === "/readiness") return json(this.readiness());
+    if (url.pathname === "/candles") {
+      const limit = Math.max(1, Math.min(MAX_LIMIT, Number(url.searchParams.get("limit") || 100)));
+      const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
+        first_trade_time_ms, last_trade_time_ms, source_session, status
+        FROM candles ORDER BY open_time_ms DESC LIMIT ?`, limit).toArray();
+      return json({ symbol: SYMBOL, interval: "1m", ordering: "ascending", candles: rows.reverse() });
+    }
+    return json({ error: "not_found" }, 404);
+  }
+
+  health() {
+    return { service: "tabdeal-btc-candle-ingest", mode: "read_only", trading_enabled: false,
+      symbol: SYMBOL, upstream: this.connected ? "connected" : this.connecting ? "connecting" : "disconnected",
+      last_accepted_trade_time_ms: this.lastAcceptedTradeMs, last_error: this.lastError,
+      reconnect_failures: this.failures, current_candle_partial: this.current ? Boolean(this.current.partial) : null,
+      server_time_ms: Date.now() };
+  }
+
+  readiness() {
+    const rows = this.sql.exec("SELECT open_time_ms FROM candles ORDER BY open_time_ms DESC LIMIT 23").toArray().reverse();
+    const contiguous = contiguousTailCount(rows);
+    return { symbol: SYMBOL, interval: "1m", required_closed_candles: REQUIRED_CANDLES,
+      contiguous_closed_candles: contiguous,
+      ready: contiguous >= REQUIRED_CANDLES && this.connected && Boolean(this.current) && !this.current.partial && Number.isSafeInteger(this.lastAcceptedTradeMs) && Date.now() - this.lastAcceptedTradeMs <= 30_000,
+      upstream_connected: this.connected, last_accepted_trade_time_ms: this.lastAcceptedTradeMs, current_candle_partial: this.current ? Boolean(this.current.partial) : null,
+      last_closed_open_time_ms: rows.length ? rows[rows.length - 1].open_time_ms : null };
+  }
+
+  ensureConnected() {
+    if (this.connected || this.connecting) return;
+    this.connecting = true; this.manualRotation = false;
+    try {
+      const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
+      socket.addEventListener("open", () => {
+        if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
+        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
+        try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
+        this.ctx.storage.setAlarm(Date.now() + ROTATE_AFTER_MS);
+      });
+      socket.addEventListener("message", (event) => this.queueSocketMessage(socket, event.data));
+      socket.addEventListener("error", () => {
+        if (this.socket === socket) this.lastError = "upstream_websocket_error";
+      });
+      socket.addEventListener("close", () => this.handleSocketClose(socket));
+    } catch (error) { this.connecting = false; this.lastError = `websocket_constructor:${error?.name || "Error"}`; this.scheduleReconnect(); }
+  }
+
+  queueSocketMessage(socket, data) {
+    // Re-check ownership when the queued callback runs, not only when the event arrives.
+    this.messageQueue = this.messageQueue.then(() => {
+      if (this.socket !== socket) return;
+      return this.onMessage(data);
+    }).catch(() => { this.lastError = "trade_persist_failed"; });
+  }
+
+  handleSocketClose(socket) {
+    // Ignore late events from a socket already replaced by a reconnect/rotation.
+    if (this.socket !== socket) return;
+    this.connected = false;
+    this.connecting = false;
+    if (this.current) {
+      this.current.partial = true;
+      this.ctx.storage.put("current_candle", this.current);
+    }
+    if (!this.manualRotation) this.scheduleReconnect();
+  }
+
+  scheduleReconnect() {
+    this.failures = Math.min(this.failures + 1, 10);
+    const base = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * (2 ** (this.failures - 1)));
+    const jitter = Math.floor(Math.random() * Math.min(5_000, base / 4));
+    this.ctx.storage.setAlarm(Date.now() + base + jitter);
+  }
+
+  async alarm() {
+    await this.restorePromise;
+    if (this.socket && (this.connected || this.connecting)) {
+      this.manualRotation = true; this.socket.close(1000, "scheduled_rotation"); this.socket = null;
+      this.connected = false; this.connecting = false;
+      if (this.current) { this.current.partial = true; await this.ctx.storage.put("current_candle", this.current); }
+      this.ctx.storage.setAlarm(Date.now() + 1_000); return;
+    }
+    this.ensureConnected();
+  }
+
+  async onMessage(data, now = Date.now()) {
+    if (typeof data !== "string") return;
+    const trade = parseTradeMessage(data, { now });
+    if (!trade.ok) return;
+    const bucket = Math.floor(trade.timestamp_ms / INTERVAL_MS) * INTERVAL_MS;
+    if (!this.current) {
+      this.current = newCandle(trade, true);
+      await this.ctx.storage.put("current_candle", this.current);
+      this.lastAcceptedTradeMs = trade.timestamp_ms; return;
+    }
+    if (bucket < this.current.open_time_ms) return;
+    if (bucket === this.current.open_time_ms) {
+      const result = applyTradeToCandle(this.current, trade); if (!result.accepted) return;
+    } else {
+      const previous = this.current;
+      const nextMinuteCanBeComplete = canCertifyCompleteMinute(previous, bucket, this.connectionOpenedAtMs);
+      if (bucket === previous.open_time_ms + INTERVAL_MS) { if (!previous.partial) this.persistComplete(previous); }
+      else this.lastError = "market_data_gap_detected";
+      this.current = newCandle(trade, !nextMinuteCanBeComplete);
+    }
+    this.lastAcceptedTradeMs = trade.timestamp_ms;
+    await this.ctx.storage.put("current_candle", this.current);
+  }
+
+  persistComplete(candle) {
+    this.sql.exec(`INSERT OR REPLACE INTO candles
+      (open_time_ms, open, high, low, close, volume, first_trade_time_ms,
+       last_trade_time_ms, source_session, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete')`, candle.open_time_ms, candle.open,
+      candle.high, candle.low, candle.close, candle.volume, candle.first_trade_time_ms,
+      candle.last_trade_time_ms, this.sessionId);
+    this.sql.exec("DELETE FROM candles WHERE open_time_ms < ?", Date.now() - 30 * 24 * 60 * 60_000);
+  }
+}
+}
