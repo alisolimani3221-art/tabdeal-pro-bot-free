@@ -1,3 +1,16 @@
+import { SYMBOL, INTERVAL_MS, parseTradeMessage, newCandle, applyTradeToCandle, contiguousTailCount, canCertifyCompleteMinute } from "./market.js";
+
+const UPSTREAM_URL = "wss://api1.tabdeal.org/special_margin/broadcast/";
+const ROTATE_AFTER_MS = 10 * 60_000;
+const BASE_BACKOFF_MS = 5_000;
+const MAX_BACKOFF_MS = 5 * 60_000;
+const REQUIRED_CANDLES = 23;
+const MAX_LIMIT = 500;
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+}
+
 export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   return class BtcCandleDurableObject extends DurableObjectBase {
   constructor(ctx, env) {
