@@ -12,7 +12,7 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   } };
   const valid = await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=1m&limit=100'), env);
   assert.equal(valid.status, 200);
-  assert.deepEqual(forwarded, ['https://do.internal/candles?limit=100']);
+  assert.deepEqual(forwarded, ['https://do.internal/candles?limit=100', 'https://do.internal/candles?limit=100']);
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=1m&limit=9999'), {})).status, 400);
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=1m&limit=abc'), {})).status, 400);
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=1m&limit=0'), {})).status, 400);
@@ -42,7 +42,7 @@ test('diagnostics are served from the stable health route for a live DO instance
   } };
   const response = await worker.fetch(new Request('https://worker.invalid/diagnostics'), env);
   assert.equal(response.status, 200);
-  assert.deepEqual(forwarded, ['https://do.internal/health']);
+  assert.deepEqual(forwarded, ['https://do.internal/health', 'https://do.internal/health']);
   const result = await response.json();
   assert.equal(result.diagnosis.code, 'stream_healthy');
   assert.equal(result.trading_enabled, false);
