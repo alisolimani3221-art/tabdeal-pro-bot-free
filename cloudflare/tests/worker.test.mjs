@@ -112,3 +112,27 @@ test("merged candle API enforces the requested result limit", async () => {
   assert.equal(body.candles.length, 1);
   assert.equal(body.candles[0].open_time_ms, t + 120_000);
 });
+
+test("aggregate diagnostics report degraded redundancy when only one stream is ready", async () => {
+  const env = environment(
+    { health: { ...healthy(), upstream: "disconnected", current_candle_partial: true }, candles: [] },
+    { health: healthy(), candles: [] }
+  );
+  const response = await worker.fetch(new Request("https://worker.test/diagnostics"), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.diagnosis.code, "redundancy_degraded");
+  assert.deepEqual(body.stream_diagnoses.primary.code, "reconnect_failing");
+  assert.deepEqual(body.stream_diagnoses.backup.code, "stream_healthy");
+});
+
+test("aggregate diagnostics identify both streams as healthy only when both are ready", async () => {
+  const env = environment(
+    { health: healthy(), candles: [] },
+    { health: healthy(), candles: [] }
+  );
+  const response = await worker.fetch(new Request("https://worker.test/diagnostics"), env);
+  const body = await response.json();
+  assert.equal(body.diagnosis.code, "redundant_streams_healthy");
+  assert.equal(body.diagnosis.certainty, "high");
+});
