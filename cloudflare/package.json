@@ -1,0 +1,7 @@
+{
+  "name": "tabdeal-btc-candle-worker",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test tests/*.test.mjs", "check": "node --check src/index.js && node --check src/market.js" },
+  "devDependencies": { "wrangler": "^4.0.0" }
+}
