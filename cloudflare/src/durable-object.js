@@ -83,8 +83,16 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
       socket.addEventListener("open", () => {
         if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
-        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now(); this.sessionId = crypto.randomUUID();
-        this.saveDiagnostics({ last_open_time_ms: this.connectionOpenedAtMs, last_session_id: this.sessionId, last_disconnect_cause: null });
+        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
+        const previousSessionId = this.diagnostics.last_session_id;
+        const previousOpen = this.diagnostics.last_open_time_ms;
+        const previousClose = this.diagnostics.last_close_time_ms;
+        const previousSessionMissingClose = Boolean(previousSessionId && previousOpen && (!previousClose || previousClose < previousOpen));
+        this.sessionId = crypto.randomUUID();
+        this.saveDiagnostics({ last_open_time_ms: this.connectionOpenedAtMs, last_session_id: this.sessionId,
+          previous_session_id: previousSessionId || null,
+          previous_session_missing_close: previousSessionMissingClose,
+          last_disconnect_cause: null });
         this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
       });
