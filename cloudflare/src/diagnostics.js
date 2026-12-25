@@ -36,6 +36,11 @@ export function diagnoseStream(health, now = Date.now()) {
       certainty: "medium", evidence: [`تعداد شکست‌های متوالی: ${health.reconnect_failures}`, `آخرین خطا: ${health.last_error || "ثبت نشده"}`],
       recommended_action: "جزئیات آخرین خطای اتصال و پاسخ/دسترس‌پذیری میزبان بالادستی بررسی شود." };
   }
+  if (health.upstream === "connected" && d.previous_session_missing_close === true && tradeAge !== null && tradeAge <= 30_000) {
+    return { code: "previous_session_lost_without_close_event", title: "نشست قبلی بدون رویداد بسته‌شدن جایگزین شده است",
+      certainty: "high", evidence: [`شناسه نشست قبلی: ${d.previous_session_id || "نامشخص"}`, `شناسه نشست فعلی: ${d.last_session_id || "نامشخص"}`, "برای نشست قبلی رویداد close ثبت نشده است."],
+      recommended_action: "اتصال فعلی فعال است؛ برای تعیین علت خاموشی نشست قبلی، رخدادهای چرخه عمر Durable Object و لاگ‌های Cloudflare در همان بازه بررسی شوند. علت شبکه‌ای از این شواهد به‌تنهایی قابل اثبات نیست." };
+  }
   if (health.upstream === "connected" && tradeAge !== null && tradeAge <= 30_000) {
     return { code: "stream_healthy", title: "جریان معامله تازه و فعال است",
       certainty: "high", evidence: [`آخرین معامله ${Math.round(tradeAge / 1000)} ثانیه قبل دریافت شده است.`],
