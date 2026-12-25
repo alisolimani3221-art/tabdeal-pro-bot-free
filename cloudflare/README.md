@@ -3,6 +3,7 @@
 **Implementation status:** first read-only Worker/SQLite Durable Object implementation committed on an isolated branch. It has passed local JavaScript syntax checks and unit tests; Cloudflare runtime validation, staging deployment, and live-stream soak testing are still pending.
 
 ## Endpoints
+- Public endpoints are read-only and accept `GET` requests only; other methods return HTTP 405.
 - `GET /health` — upstream connection and last accepted trade status.
 - `GET /v1/markets/BTC_USDT/candles?interval=1m&limit=100` — complete candles in ascending UTC order (limit 1–500).
 - `GET /v1/markets/BTC_USDT/readiness` — newest uninterrupted run of complete candles and the 23-candle readiness gate.
