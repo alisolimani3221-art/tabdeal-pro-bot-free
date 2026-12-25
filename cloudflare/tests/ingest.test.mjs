@@ -7,6 +7,7 @@ const BtcCandleDurableObject = createBtcCandleDurableObjectClass(TestDurableObje
 function makeContext() {
   const saved = new Map();
   const inserted = [];
+  const alarms = [];
   const ctx = {
     storage: {
       sql: {
@@ -17,10 +18,10 @@ function makeContext() {
       },
       async get(key) { return saved.get(key); },
       async put(key, value) { saved.set(key, structuredClone(value)); },
-      setAlarm() {}
+      setAlarm(timestamp) { alarms.push(timestamp); }
     }
   };
-  return { ctx, inserted };
+  return { ctx, inserted, alarms };
 }
 const trade = (timestamp, price) => JSON.stringify({
   trade: { symbol: 'BTC_USDT', price, amount: '0.01', updated: timestamp }
@@ -158,8 +159,8 @@ test('completed candle keeps the WebSocket session that produced its trades', as
 });
 
 
-test('a reconnect alarm does not rotate a healthy upstream WebSocket', async () => {
-  const { ctx } = makeContext();
+test('keepalive alarm preserves a fresh upstream socket and schedules the next wake', async () => {
+  const { ctx, alarms } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
   await object.restorePromise;
   let closeCalls = 0;
@@ -167,10 +168,33 @@ test('a reconnect alarm does not rotate a healthy upstream WebSocket', async () 
   object.socket = activeSocket;
   object.connected = true;
   object.connecting = false;
+  object.lastAcceptedTradeMs = Date.now();
 
   await object.alarm();
 
   assert.equal(closeCalls, 0);
   assert.equal(object.socket, activeSocket);
   assert.equal(object.connected, true);
+  assert.equal(alarms.length, 1);
+  assert.ok(alarms[0] > Date.now());
+});
+
+test('keepalive alarm reconnects when the upstream trade stream is stale', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  let closeCalls = 0;
+  object.socket = { close() { closeCalls += 1; } };
+  object.connected = true;
+  object.connecting = false;
+  object.lastAcceptedTradeMs = Date.now() - 31_000;
+  object.current = { partial: false };
+
+  await object.alarm();
+
+  assert.equal(closeCalls, 1);
+  assert.equal(object.socket, null);
+  assert.equal(object.connected, false);
+  assert.equal(object.current.partial, true);
+  assert.equal(alarms.length, 1);
 });
