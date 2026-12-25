@@ -97,3 +97,18 @@ test("non-GET requests remain rejected", async () => {
   assert.equal(response.status, 405);
   assert.equal(touched, false);
 });
+
+test("merged candle API enforces the requested result limit", async () => {
+  const t = 1_800_000_000_000;
+  const env = environment(
+    { health: healthy(), candles: [candle(t), candle(t + 120_000)] },
+    { health: healthy(), candles: [candle(t + 60_000)] }
+  );
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/candles?interval=1m&limit=1"
+  ), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.candles.length, 1);
+  assert.equal(body.candles[0].open_time_ms, t + 120_000);
+});
