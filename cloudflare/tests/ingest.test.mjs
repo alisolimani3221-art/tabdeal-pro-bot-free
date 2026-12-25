@@ -46,17 +46,20 @@ test('message counter snapshots persist on a bounded ten-second cadence', async 
   const { ctx } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
   await object.restorePromise;
-  const initialPersistedAt = object.diagnostics.diagnostics_persisted_at_ms;
-  object.diagnostics.message_count = 9;
-  object.diagnostics.last_message_time_ms = initialPersistedAt + 9_000;
-  object.queueSocketMessage = undefined;
-  object.diagnostics.message_count += 1;
-  const snapshotAt = initialPersistedAt + 10_000;
-  await object.saveDiagnostics({ diagnostics_persisted_at_ms: snapshotAt });
+  const oldSnapshot = Date.now() - 11_000;
+  object.diagnostics.diagnostics_persisted_at_ms = oldSnapshot;
+  await object.saveDiagnostics({ diagnostics_persisted_at_ms: oldSnapshot });
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.sessionId = 'session-cadence';
+  object.connectionOpenedAtMs = Date.now() - 60_000;
+  object.queueSocketMessage(socket, trade(Date.now(), '90000'));
+  await object.messageQueue;
   const restored = new BtcCandleDurableObject(ctx, {});
   await restored.restorePromise;
-  assert.equal(restored.diagnostics.message_count, 10);
-  assert.equal(restored.diagnostics.diagnostics_persisted_at_ms, snapshotAt);
+  assert.equal(restored.diagnostics.message_count, 1);
+  assert.ok(restored.diagnostics.diagnostics_persisted_at_ms >= oldSnapshot + 10_000);
 });
 
 test('reconnect mid-minute cannot certify that partial minute, but next fully observed minute can', async () => {
