@@ -221,6 +221,22 @@ test('socket close diagnostics persist across Durable Object reconstruction', as
   assert.ok(Number.isSafeInteger(health.socket_diagnostics.last_close_time_ms));
 });
 
+test('Durable Object reconstruction is detected and counted from persisted instance metadata', async () => {
+  const { ctx } = makeContext();
+  const first = new BtcCandleDurableObject(ctx, {});
+  await first.restorePromise;
+  const firstId = first.instanceId;
+  assert.equal(first.diagnostics.instance_boot_count, 1);
+  assert.equal(first.diagnostics.instance_restart_detected, false);
+
+  const second = new BtcCandleDurableObject(ctx, {});
+  await second.restorePromise;
+  assert.notEqual(second.instanceId, firstId);
+  assert.equal(second.diagnostics.previous_instance_id, firstId);
+  assert.equal(second.diagnostics.instance_boot_count, 2);
+  assert.equal(second.diagnostics.instance_restart_detected, true);
+});
+
 test('alarm diagnostics count and timestamp survive reconstruction', async () => {
   const { ctx } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
