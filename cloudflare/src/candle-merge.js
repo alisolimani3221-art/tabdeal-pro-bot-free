@@ -6,8 +6,9 @@ const REQUIRED_FIELDS = [
 function validCompleteCandle(row) {
   if (!row || row.status !== "complete") return false;
   if (!REQUIRED_FIELDS.every((key) => Number.isFinite(row[key]))) return false;
-  if (row.open_time_ms <= 0 || row.first_trade_time_ms < row.open_time_ms ||
-      row.last_trade_time_ms < row.first_trade_time_ms ||
+  if (!Number.isSafeInteger(row.open_time_ms) || row.open_time_ms <= 0 || row.open_time_ms % 60_000 !== 0 ||
+      !Number.isSafeInteger(row.first_trade_time_ms) || !Number.isSafeInteger(row.last_trade_time_ms) ||
+      row.first_trade_time_ms < row.open_time_ms || row.last_trade_time_ms < row.first_trade_time_ms ||
       row.last_trade_time_ms >= row.open_time_ms + 60_000) return false;
   if (row.open <= 0 || row.high <= 0 || row.low <= 0 || row.close <= 0 || row.volume <= 0) return false;
   return row.high >= Math.max(row.open, row.close, row.low) &&
