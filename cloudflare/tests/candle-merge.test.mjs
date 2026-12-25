@@ -55,3 +55,13 @@ test("partial and malformed candles are rejected", () => {
   assert.equal(result.candles.length, 1);
   assert.equal(result.contiguous_closed_candles, 1);
 });
+
+test("event-time disagreement is quarantined exactly, not hidden by price tolerance", () => {
+  const t = 1_800_000_000_000;
+  const result = mergeCandleSets(
+    [candle(t)],
+    [candle(t, { first_trade_time_ms: t + 1_001 })]
+  );
+  assert.equal(result.candles.length, 0);
+  assert.equal(result.conflicts.length, 1);
+});
