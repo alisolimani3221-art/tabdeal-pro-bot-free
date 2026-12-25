@@ -100,7 +100,7 @@ export class BtcCandleDurableObject {
     try {
       const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
       socket.addEventListener("open", () => {
-        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
+        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now(); this.connectionOpenedAtMs = Date.now();
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
         this.ctx.storage.setAlarm(Date.now() + ROTATE_AFTER_MS);
       });
@@ -149,9 +149,10 @@ export class BtcCandleDurableObject {
       const result = applyTradeToCandle(this.current, trade); if (!result.accepted) return;
     } else {
       const previous = this.current;
+      const nextMinuteCanBeComplete = canCertifyCompleteMinute(previous, bucket, this.connectionOpenedAtMs);
       if (bucket === previous.open_time_ms + INTERVAL_MS) { if (!previous.partial) this.persistComplete(previous); }
       else this.lastError = "market_data_gap_detected";
-      this.current = newCandle(trade, bucket === previous.open_time_ms + INTERVAL_MS ? false : true);
+      this.current = newCandle(trade, !nextMinuteCanBeComplete);
     }
     this.lastAcceptedTradeMs = trade.timestamp_ms;
     await this.ctx.storage.put("current_candle", this.current);
