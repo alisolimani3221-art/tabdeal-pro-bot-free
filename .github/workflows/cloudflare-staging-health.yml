@@ -1,0 +1,44 @@
+name: Cloudflare staging health monitor
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/5 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-staging-health-monitor
+  cancel-in-progress: true
+
+jobs:
+  inspect-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read public staging health
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
+          echo "=== HEALTH ==="
+          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/health?gh_run=${GITHUB_RUN_ID}" | tee health.json
+          echo
+          echo "=== READINESS ==="
+          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/readiness?gh_run=${GITHUB_RUN_ID}" | tee readiness.json
+          echo
+          echo "=== CANDLES (limit=30) ==="
+          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/candles?interval=1m&limit=30&gh_run=${GITHUB_RUN_ID}" | tee candles.json
+          echo
+      - name: Upload read-only diagnostic snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-diagnostics-${{ github.run_id }}
+          path: |
+            health.json
+            readiness.json
+            candles.json
+          if-no-files-found: warn
+          retention-days: 7
