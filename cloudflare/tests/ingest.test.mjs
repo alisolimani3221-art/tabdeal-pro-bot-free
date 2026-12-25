@@ -156,3 +156,21 @@ test('completed candle keeps the WebSocket session that produced its trades', as
   assert.equal(inserted[0][8], 'session-A');
   assert.equal(object.current.source_session, 'session-B');
 });
+
+
+test('a reconnect alarm does not rotate a healthy upstream WebSocket', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  let closeCalls = 0;
+  const activeSocket = { close() { closeCalls += 1; } };
+  object.socket = activeSocket;
+  object.connected = true;
+  object.connecting = false;
+
+  await object.alarm();
+
+  assert.equal(closeCalls, 0);
+  assert.equal(object.socket, activeSocket);
+  assert.equal(object.connected, true);
+});
