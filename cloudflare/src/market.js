@@ -76,6 +76,13 @@ export function applyTradeToCandle(candle, trade) {
   return { accepted: true };
 }
 
+export function canCertifyCompleteMinute(previous, nextBucketMs, connectionOpenedAtMs) {
+  return Boolean(previous) &&
+    nextBucketMs === previous.open_time_ms + INTERVAL_MS &&
+    Number.isFinite(connectionOpenedAtMs) &&
+    connectionOpenedAtMs < nextBucketMs;
+}
+
 export function contiguousTailCount(rows) {
   if (!rows.length) return 0;
   let count = 1;
