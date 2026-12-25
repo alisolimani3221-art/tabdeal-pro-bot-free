@@ -111,15 +111,20 @@ export class BtcCandleDurableObject {
         try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
         this.ctx.storage.setAlarm(Date.now() + ROTATE_AFTER_MS);
       });
-      socket.addEventListener("message", (event) => {
-        if (this.socket !== socket) return;
-        this.messageQueue = this.messageQueue.then(() => this.onMessage(event.data)).catch(() => { this.lastError = "trade_persist_failed"; });
-      });
+      socket.addEventListener("message", (event) => this.queueSocketMessage(socket, event.data));
       socket.addEventListener("error", () => {
         if (this.socket === socket) this.lastError = "upstream_websocket_error";
       });
       socket.addEventListener("close", () => this.handleSocketClose(socket));
     } catch (error) { this.connecting = false; this.lastError = `websocket_constructor:${error?.name || "Error"}`; this.scheduleReconnect(); }
+  }
+
+  queueSocketMessage(socket, data) {
+    // Re-check ownership when the queued callback runs, not only when the event arrives.
+    this.messageQueue = this.messageQueue.then(() => {
+      if (this.socket !== socket) return;
+      return this.onMessage(data);
+    }).catch(() => { this.lastError = "trade_persist_failed"; });
   }
 
   handleSocketClose(socket) {
