@@ -135,3 +135,24 @@ test('first public read starts the upstream WebSocket without waiting for Cron',
     else globalThis.WebSocket = originalWebSocket;
   }
 });
+
+
+test('completed candle keeps the WebSocket session that produced its trades', async () => {
+  const { ctx, inserted } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const minute = 1_800_000_000_000;
+  object.sessionId = 'session-B';
+  object.connectionOpenedAtMs = minute;
+  object.current = {
+    open_time_ms: minute, open: 100, high: 105, low: 99, close: 104, volume: 2,
+    first_trade_time_ms: minute + 1_000, last_trade_time_ms: minute + 59_000,
+    partial: false, sequences: [], source_session: 'session-A'
+  };
+
+  await object.onMessage(trade(minute + 60_000 + 1_000, '106'), minute + 60_000 + 1_000);
+
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0][8], 'session-A');
+  assert.equal(object.current.source_session, 'session-B');
+});
