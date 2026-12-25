@@ -1,0 +1,32 @@
+name: Cloudflare diagnostic counter tests
+
+on:
+  push:
+    branches:
+      - cloudflare-diagnostics-durable-counters-20261225
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/cloudflare-diagnostics-tests.yml"
+  pull_request:
+    paths:
+      - "cloudflare/**"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install
+      - run: npm run check
+      - run: npm test
+      - run: npx wrangler deploy --dry-run --outdir=dist
