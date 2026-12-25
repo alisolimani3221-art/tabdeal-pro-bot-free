@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BtcCandleDurableObject } from '../src/index.js';
+import { createBtcCandleDurableObjectClass } from '../src/durable-object.js';
+class TestDurableObjectBase { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }
+const BtcCandleDurableObject = createBtcCandleDurableObjectClass(TestDurableObjectBase);
 
 function makeContext() {
   const saved = new Map();
