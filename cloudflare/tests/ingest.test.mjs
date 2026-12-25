@@ -122,6 +122,32 @@ test('late valid trade corrects an existing completed prior-minute candle withou
   assert.equal(object.lastAcceptedTradeMs, minute + 61_000);
 });
 
+
+test('late trade never creates a missing prior-minute candle', async () => {
+  const { ctx, inserted } = makeContext();
+  const minute = 1_800_000_000_000;
+  let updates = 0;
+  ctx.storage.sql.exec = (query) => {
+    if (query.startsWith('SELECT open_time_ms')) return { toArray: () => [] };
+    if (query.startsWith('UPDATE candles SET')) updates += 1;
+    return { toArray: () => [] };
+  };
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  object.current = {
+    open_time_ms: minute + 60_000, open: 110, high: 110, low: 110, close: 110, volume: 1,
+    first_trade_time_ms: minute + 61_000, last_trade_time_ms: minute + 61_000,
+    partial: false, sequences: [], source_session: 'session-new'
+  };
+  const before = structuredClone(object.current);
+  const lateTimestamp = minute + 55_000;
+  await object.onMessage(trade(lateTimestamp, '107'), lateTimestamp + 1_000);
+
+  assert.equal(updates, 0);
+  assert.equal(inserted.length, 0);
+  assert.deepEqual(object.current, before);
+});
+
 test('late close from a replaced socket cannot mark the active socket disconnected', async () => {
   const { ctx } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
