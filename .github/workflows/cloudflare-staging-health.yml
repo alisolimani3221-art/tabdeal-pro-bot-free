@@ -54,3 +54,4 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 # Fresh staging snapshot request 2026-12-25 19:12 +0330
+# Post session-loss diagnosis deployment snapshot 2026-12-25 19:28 +0330
