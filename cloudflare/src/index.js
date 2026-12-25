@@ -53,7 +53,10 @@ export class BtcCandleDurableObject {
     this.lastError = null; this.sessionId = crypto.randomUUID();
     this.messageQueue = Promise.resolve();
     this.restorePromise = ctx.storage.get("current_candle").then((saved) => {
-      if (saved && typeof saved === "object") this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
+      if (saved && typeof saved === "object") {
+        this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
+        this.lastAcceptedTradeMs = Number.isSafeInteger(saved.last_trade_time_ms) ? saved.last_trade_time_ms : null;
+      }
     });
   }
 
@@ -86,8 +89,8 @@ export class BtcCandleDurableObject {
     const contiguous = contiguousTailCount(rows);
     return { symbol: SYMBOL, interval: "1m", required_closed_candles: REQUIRED_CANDLES,
       contiguous_closed_candles: contiguous,
-      ready: contiguous >= REQUIRED_CANDLES && this.connected && Boolean(this.current) && !this.current.partial,
-      upstream_connected: this.connected, current_candle_partial: this.current ? Boolean(this.current.partial) : null,
+      ready: contiguous >= REQUIRED_CANDLES && this.connected && Boolean(this.current) && !this.current.partial && Number.isSafeInteger(this.lastAcceptedTradeMs) && Date.now() - this.lastAcceptedTradeMs <= 30_000,
+      upstream_connected: this.connected, last_accepted_trade_time_ms: this.lastAcceptedTradeMs, current_candle_partial: this.current ? Boolean(this.current.partial) : null,
       last_closed_open_time_ms: rows.length ? rows[rows.length - 1].open_time_ms : null };
   }
 
