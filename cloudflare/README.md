@@ -19,5 +19,10 @@
 ## Local checks
 Run `npm install`, `npm run check`, and `npm test` from this directory. A GitHub Actions workflow runs syntax checks, unit tests, and a Wrangler deploy dry-run on pushes and pull requests.
 
-## Deployment gate
-No Cloudflare deployment or existing Worker replacement has been performed. Before Android integration, validate the Durable Object runtime/migration, deploy to a separate staging Worker, and run a read-only live BTC_USDT soak test. Production deployment requires separate explicit approval.
+## Staging deployment gate
+- No Cloudflare deployment or existing Worker replacement has been performed.
+- A manual GitHub Actions workflow deploys only from `cloudflare-btc-candle-ingest-design-20261225` and uses the distinct Worker name `tabdeal-btc-candle-ingest-staging`.
+- Configure the GitHub repository environment named `staging` with secret `CLOUDFLARE_API_TOKEN` and variable `CLOUDFLARE_ACCOUNT_ID`. Grant the token only the minimum Workers deployment permissions for the staging account.
+- Never paste the API token into chat or commit it to the repository.
+- After deployment, validate the Durable Object runtime and run a read-only live BTC_USDT soak test before Android integration.
+- Production deployment or replacement of any existing Worker requires separate explicit approval.
