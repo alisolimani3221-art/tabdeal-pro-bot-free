@@ -27,15 +27,30 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
     this.messageQueue = Promise.resolve();
+    this.instanceId = crypto.randomUUID();
+    this.instanceStartedAtMs = Date.now();
+    this.instanceBootCount = 1;
     this.diagnostics = { last_open_time_ms: null, last_close_time_ms: null, last_close_code: null,
       last_close_reason: null, last_close_was_clean: null, last_disconnect_cause: null,
-      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null };
-    this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics")]).then(([saved, diagnostics]) => {
+      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null,
+      instance_id: this.instanceId, instance_started_at_ms: this.instanceStartedAtMs,
+      instance_boot_count: 1, previous_instance_id: null, instance_restart_detected: false };
+    this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics"), ctx.storage.get("instance_metadata")]).then(async ([saved, diagnostics, previousInstance]) => {
       if (saved && typeof saved === "object") {
         this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
         this.lastAcceptedTradeMs = Number.isSafeInteger(saved.last_trade_time_ms) ? saved.last_trade_time_ms : null;
       }
       if (diagnostics && typeof diagnostics === "object") this.diagnostics = { ...this.diagnostics, ...diagnostics };
+      this.instanceBootCount = Number.isSafeInteger(previousInstance?.boot_count) ? previousInstance.boot_count + 1 : 1;
+      this.diagnostics = { ...this.diagnostics,
+        instance_id: this.instanceId,
+        instance_started_at_ms: this.instanceStartedAtMs,
+        instance_boot_count: this.instanceBootCount,
+        previous_instance_id: previousInstance?.instance_id || null,
+        instance_restart_detected: Boolean(previousInstance?.instance_id) };
+      await ctx.storage.put("instance_metadata", { instance_id: this.instanceId,
+        boot_count: this.instanceBootCount, started_at_ms: this.instanceStartedAtMs });
+      await ctx.storage.put("socket_diagnostics", this.diagnostics);
     });
   }
 
@@ -90,6 +105,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         const previousSessionMissingClose = Boolean(previousSessionId && previousOpen && (!previousClose || previousClose < previousOpen));
         this.sessionId = crypto.randomUUID();
         this.saveDiagnostics({ last_open_time_ms: this.connectionOpenedAtMs, last_session_id: this.sessionId,
+          last_session_instance_id: this.instanceId,
           previous_session_id: previousSessionId || null,
           previous_session_missing_close: previousSessionMissingClose,
           last_disconnect_cause: null });
