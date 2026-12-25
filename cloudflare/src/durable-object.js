@@ -27,12 +27,13 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
     this.messageQueue = Promise.resolve();
+    this.diagnosticsWrite = Promise.resolve();
     this.instanceId = crypto.randomUUID();
     this.instanceStartedAtMs = Date.now();
     this.instanceBootCount = 1;
     this.diagnostics = { last_open_time_ms: null, last_close_time_ms: null, last_close_code: null,
       last_close_reason: null, last_close_was_clean: null, last_disconnect_cause: null,
-      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null,
+      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null, diagnostics_persisted_at_ms: null,
       instance_id: this.instanceId, instance_started_at_ms: this.instanceStartedAtMs,
       instance_boot_count: 1, previous_instance_id: null, instance_restart_detected: false };
     this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics"), ctx.storage.get("instance_metadata")]).then(async ([saved, diagnostics, previousInstance]) => {
@@ -43,6 +44,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       if (diagnostics && typeof diagnostics === "object") this.diagnostics = { ...this.diagnostics, ...diagnostics };
       this.instanceBootCount = Number.isSafeInteger(previousInstance?.boot_count) ? previousInstance.boot_count + 1 : 1;
       this.diagnostics = { ...this.diagnostics,
+        diagnostics_persisted_at_ms: Number.isSafeInteger(this.diagnostics.diagnostics_persisted_at_ms) ? this.diagnostics.diagnostics_persisted_at_ms : Date.now(),
         instance_id: this.instanceId,
         instance_started_at_ms: this.instanceStartedAtMs,
         instance_boot_count: this.instanceBootCount,
@@ -78,7 +80,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       symbol: SYMBOL, upstream: this.connected ? "connected" : this.connecting ? "connecting" : "disconnected",
       last_accepted_trade_time_ms: this.lastAcceptedTradeMs, last_error: this.lastError,
       reconnect_failures: this.failures, current_candle_partial: this.current ? Boolean(this.current.partial) : null,
-      socket_diagnostics: { ...this.diagnostics }, server_time_ms: Date.now() };
+      socket_diagnostics: { ...this.diagnostics },
+      diagnostics_snapshot_age_ms: Number.isSafeInteger(this.diagnostics.diagnostics_persisted_at_ms) ? Math.max(0, Date.now() - this.diagnostics.diagnostics_persisted_at_ms) : null,
+      server_time_ms: Date.now() };
   }
 
   readiness() {
@@ -131,17 +135,24 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     // Re-check ownership when the queued callback runs, not only when the event arrives.
     this.messageQueue = this.messageQueue.then(() => {
       if (this.socket !== socket) return;
-      this.diagnostics.last_message_time_ms = Date.now();
+      const receivedAt = Date.now();
+      this.diagnostics.last_message_time_ms = receivedAt;
       this.diagnostics.message_count += 1;
+      // Persist counters at a bounded cadence; rejected payloads are persisted immediately.
+      if (!Number.isSafeInteger(this.diagnostics.diagnostics_persisted_at_ms) || receivedAt - this.diagnostics.diagnostics_persisted_at_ms >= 10_000) {
+        this.saveDiagnostics({ diagnostics_persisted_at_ms: receivedAt });
+      }
       return this.onMessage(data);
     }).catch(() => { this.lastError = "trade_persist_failed"; });
   }
 
   saveDiagnostics(patch) {
     this.diagnostics = { ...this.diagnostics, ...patch };
-    this.ctx.storage.put("socket_diagnostics", this.diagnostics).catch(() => {
+    const snapshot = { ...this.diagnostics };
+    this.diagnosticsWrite = this.diagnosticsWrite.then(() => this.ctx.storage.put("socket_diagnostics", snapshot)).catch(() => {
       this.lastError = "diagnostics_persist_failed";
     });
+    return this.diagnosticsWrite;
   }
 
   handleSocketClose(socket, event = {}) {
@@ -204,6 +215,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (!trade.ok) {
       this.diagnostics.invalid_message_count += 1;
       this.diagnostics.last_invalid_message_reason = trade.reason;
+      await this.saveDiagnostics({ diagnostics_persisted_at_ms: now, last_message_time_ms: this.diagnostics.last_message_time_ms });
       return;
     }
     const bucket = Math.floor(trade.timestamp_ms / INTERVAL_MS) * INTERVAL_MS;
