@@ -68,6 +68,8 @@ export class BtcCandleDurableObject {
 
   async fetch(request) {
     await this.restorePromise;
+    // Any public read request also starts the upstream stream; do not wait for the next Cron tick.
+    this.ensureConnected();
     const url = new URL(request.url);
     if (url.pathname === "/tick") { this.ensureConnected(); return json({ ok: true, state: this.connected ? "connected" : this.connecting ? "connecting" : "reconnecting" }); }
     if (url.pathname === "/health") return json(this.health());
