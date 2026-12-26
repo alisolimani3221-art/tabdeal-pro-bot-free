@@ -20,7 +20,7 @@ class TLSVerifyDiagnosticsTests(unittest.TestCase):
         source = Path("main.py").read_text(encoding="utf-8")
         feed = Path("server_candle_feed.py").read_text(encoding="utf-8")
         start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
-        end = source.index("\\n    def _paper_stream_worker", start)
+        end = source.index("\n    def _paper_stream_worker", start)
         runner = source[start:end]
         self.assertIn("with worker._lock:", runner)
         self.assertIn("state = dict(worker._health)", runner)
