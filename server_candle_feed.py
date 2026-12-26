@@ -158,11 +158,21 @@ class ServerCandleFeed:
                 raise ValueError("Worker candles field is not a list")
             server_now_ms = _integer(payload.get("server_time_ms"), "Worker server time")
             rows = []
+            previous_open_ms = None
+            current_bucket_open_ms = server_now_ms - (server_now_ms % 60_000)
             for item in raw_rows:
                 if not isinstance(item, dict):
                     raise ValueError("closed candle row is not an object")
+                open_ms = _integer(item.get("open_time_ms"), "closed candle open time")
+                if previous_open_ms is not None and open_ms <= previous_open_ms:
+                    raise ValueError(
+                        "Worker candle rows must be strictly ascending without duplicates"
+                    )
+                if open_ms >= current_bucket_open_ms:
+                    raise ValueError("Worker candles endpoint included an unclosed candle")
+                previous_open_ms = open_ms
                 rows.append([
-                    item.get("open_time_ms"), item.get("open"), item.get("high"),
+                    open_ms, item.get("open"), item.get("high"),
                     item.get("low"), item.get("close"), item.get("volume"),
                 ])
             closed = validate_closed_candles(
@@ -183,6 +193,17 @@ class ServerCandleFeed:
                 raise ValueError("forming candle is not adjacent to closed history")
             if forming.get("partial") is not False:
                 raise ValueError("server forming candle is not certified for this session")
+            first_trade_ms = _integer(
+                forming.get("first_trade_time_ms"), "forming first trade time"
+            )
+            forming_last_trade_ms = _integer(
+                forming.get("last_trade_time_ms"), "forming last trade time"
+            )
+            if not (
+                forming_open <= first_trade_ms <= forming_last_trade_ms
+                < forming_open + 60_000
+            ):
+                raise ValueError("forming candle trade timestamps are outside its minute")
             open_price = _positive(forming.get("open"), "forming open")
             high = _positive(forming.get("high"), "forming high")
             low = _positive(forming.get("low"), "forming low")
@@ -191,6 +212,8 @@ class ServerCandleFeed:
             if low > min(open_price, close) or high < max(open_price, close) or low > high:
                 raise ValueError("forming candle OHLC range is inconsistent")
             last_trade_ms = _integer(payload.get("last_trade_time_ms"), "last trade time")
+            if last_trade_ms != forming_last_trade_ms:
+                raise ValueError("Worker live trade timestamp disagrees with forming candle")
             age_ms = server_now_ms - last_trade_ms
             if age_ms < -5_000 or age_ms > 30_000:
                 raise ValueError("server live mark is stale or in the future")
@@ -211,7 +234,7 @@ class ServerCandleFeed:
                     "low": low,
                     "close": close,
                     "volume": volume,
-                    "first_timestamp": _integer(forming.get("first_trade_time_ms"), "first trade time"),
+                    "first_timestamp": first_trade_ms,
                     "last_timestamp": last_trade_ms,
                 }
                 self.builder.last_timestamp_ms = last_trade_ms
