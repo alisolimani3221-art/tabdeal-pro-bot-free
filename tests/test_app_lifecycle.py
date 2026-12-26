@@ -156,35 +156,29 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertNotIn("entries_paused and", method)
         self.assertIn("23-fresh-candle and daily-risk gates remain authoritative", method)
 
-    def test_paper_engine_safety_halt_preserves_read_only_market_collector(self):
+    def test_paper_engine_safety_halt_preserves_server_candle_collector(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
-        worker_end = source.index("\n    def update_live_price_chart", worker_start)
+        worker_end = source.index("\\n    def update_live_price_chart", worker_start)
         worker = source[worker_start:worker_end]
-        failure_start = worker.index("except Exception as scan_exc:")
-        failure_end = worker.index("if preserved_reason == \"MAX_LOSS\":", failure_start)
-        failure = worker[failure_start:failure_end]
-        self.assertIn('mode="paper_monitor"', failure)
-        self.assertNotIn("_safe_close_websocket(app)", failure)
-        cleanup_start = worker.index("finally:", worker.index("shared_event_queue"))
-        cleanup_end = worker.index("self.auto_ws = None", cleanup_start)
-        cleanup = worker[cleanup_start:cleanup_end]
-        self.assertIn('intent.get("mode") != "paper_monitor"', cleanup)
-        self.assertIn('shared_market_worker.stop(reason="paper_engine_stopped")', cleanup)
+        self.assertIn("return self._server_only_paper_stream_worker(symbol, builder, engine)", worker)
+        server_start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        server_end = source.index("\\n    def _paper_stream_worker", server_start)
+        server_runner = source[server_start:server_end]
+        self.assertIn('worker_phase="halted_by_safety"', server_runner)
+        self.assertNotIn("worker.stop(", server_runner)
+        self.assertNotIn("read_only_market_data_worker.stop(", server_runner)
 
-    def test_terminal_paper_halts_keep_shared_readonly_collector_alive(self):
+
+    def test_terminal_paper_halts_do_not_stop_server_feed(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
-        worker_end = source.index("\n    def update_live_price_chart", worker_start)
-        worker = source[worker_start:worker_end]
-        scan_start = worker.index("def periodic_paper_scan():")
-        scan_end = worker.index("# Attach the paper engine to the already-running read-only worker.", scan_start)
-        scan = worker[scan_start:scan_end]
-        # The scan consumer may stop on a safety lock, but must never close
-        # app/shared_market_worker: that object owns the independent monitor socket.
-        self.assertNotIn("_safe_close_websocket(app)", scan)
-        self.assertGreaterEqual(scan.count('mode="paper_monitor"'), 2)
-        self.assertIn("self.auto_stop_event.set()", scan)
+        server_start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        server_end = source.index("\\n    def _paper_stream_worker", server_start)
+        server_runner = source[server_start:server_end]
+        self.assertIn('worker_phase="halted_by_safety"', server_runner)
+        self.assertIn("return", server_runner)
+        self.assertNotIn("worker.stop(", server_runner)
+
 
     def test_shared_queue_overflow_halts_consumer_without_stopping_monitor(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
@@ -1162,18 +1156,21 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
 
 
-    def test_paper_engine_consumes_shared_read_only_socket_without_handoff(self):
+    def test_paper_engine_consumes_server_only_candle_feed_without_socket_handoff(self):
         source = Path("main.py").read_text(encoding="utf-8")
         worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
-        worker_end = source.index("\n    def ", worker_start + 10)
+        worker_end = source.index("\\n    def ", worker_start + 10)
         worker = source[worker_start:worker_end]
-        self.assertIn("shared_market_worker.set_subscription_symbols", worker)
-        self.assertIn("shared_market_worker.add_event_listener", worker)
-        self.assertIn("shared_market_worker.remove_event_listener", worker)
-        self.assertIn("shared_event_queue", worker)
-        self.assertIn("shared_market_worker.stop", worker)
-        self.assertNotIn("app.connect(", worker)
-        self.assertNotIn("websocket.WebSocket(", worker)
+        self.assertIn("return self._server_only_paper_stream_worker(symbol, builder, engine)", worker)
+        self.assertNotIn("websocket", worker.lower())
+        server_start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        server_end = source.index("\\n    def _paper_stream_worker", server_start)
+        server_runner = source[server_start:server_end]
+        self.assertIn("worker.status()", server_runner)
+        self.assertIn("engine.process_scan([technical])", server_runner)
+        self.assertIn("engine.process_tick(symbol, price)", server_runner)
+        self.assertIn("server_only=True", server_runner)
+
     def test_open_position_tick_state_is_checkpointed_even_without_exit_event(self):
         source = Path("main.py").read_text(encoding="utf-8")
         tick_at = source.index("tick_event = coordinator.reconcile_tick(")
