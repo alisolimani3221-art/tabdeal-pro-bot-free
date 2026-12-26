@@ -93,7 +93,7 @@ from android_tls import (mount_tabdeal_tls_compat,
                          tabdeal_websocket_ssl_options_with_diagnostics)
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.164"  # Verified TLS for read-only history diagnostics; clarify unavailable routes
+APP_VERSION = "1.165"  # Field-level diagnostics for local/server candle comparison
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -5726,7 +5726,7 @@ class FuturesAnalyzerApp(App):
         return (
             "status={}; ready={}; candles={}/{}; upstream_connected={}; "
             "ready_sources={}; validated={}; local_compare={} "
-            "overlap={}/match={}/mismatch={}; conflicts={}; error={}"
+            "overlap={}/match={}/mismatch={}; field_mismatch={}; samples={}; conflicts={}; error={}"
         ).format(
             state.get("status"), state.get("ready"),
             state.get("contiguous_closed_candles"),
@@ -5735,8 +5735,10 @@ class FuturesAnalyzerApp(App):
             state.get("validated_candle_count"),
             state.get("local_comparison_status"),
             state.get("local_overlap_count"), state.get("local_match_count"),
-            state.get("local_mismatch_count"), state.get("conflict_count"),
-            state.get("error") or "none"
+            state.get("local_mismatch_count"),
+            str(state.get("local_mismatch_fields") or {})[:220],
+            str(state.get("local_mismatch_examples") or [])[:420],
+            state.get("conflict_count"), state.get("error") or "none"
         )
 
     def _on_start_unprotected(self):
