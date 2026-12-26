@@ -3343,9 +3343,24 @@ class FuturesAnalyzerApp(App):
             )
             return
         position_bucket_seen = None
-        data_gap_pending = False
+        persisted_state_age = getattr(engine, "persisted_state_age_seconds", None)
+        startup_recovery_requires_flatten = bool(
+            engine.position is not None
+            and position_recovery_requires_flatten(
+                persisted_position=True,
+                persisted_state_age_seconds=persisted_state_age,
+                risk_gap_detected=False,
+            )
+        )
+        data_gap_pending = startup_recovery_requires_flatten
         last_status_publish = 0.0
         self._update_engine_health(
+            persisted_position_checkpoint_age_seconds=(
+                round(persisted_state_age, 3)
+                if isinstance(persisted_state_age, (int, float))
+                and math.isfinite(persisted_state_age) else None
+            ),
+            persisted_position_recovery_requires_flatten=startup_recovery_requires_flatten,
             worker_phase="server_only_connecting",
             server_only=True,
             local_candle_fallback=False,
