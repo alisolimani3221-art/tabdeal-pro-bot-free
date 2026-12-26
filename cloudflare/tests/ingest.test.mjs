@@ -312,6 +312,18 @@ test('keepalive alarm reconnects when the upstream trade stream is stale', async
   assert.equal(alarms.length, 1);
 });
 
+test('a replacement connection is blocked while close cleanup is in progress', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  object.closing = true;
+
+  object.ensureConnected();
+
+  assert.equal(object.socket, null);
+  assert.equal(object.connecting, false);
+});
+
 test('queued messages from a closed socket are discarded before candle cleanup', async () => {
   const { ctx } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
