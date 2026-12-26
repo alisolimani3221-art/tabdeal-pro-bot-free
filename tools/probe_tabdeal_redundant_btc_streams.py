@@ -168,7 +168,7 @@ def probe_two_streams(timeout_seconds=900):
         }
         output = {
             "symbol": SYMBOL,
-            "probe_schema_version": 2,
+            "probe_schema_version": 3,
             "elapsed_seconds": round(time.monotonic() - started, 2),
             "streams": {
                 name: {
