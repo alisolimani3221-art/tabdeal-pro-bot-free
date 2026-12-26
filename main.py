@@ -142,6 +142,7 @@ from market_candles import TradeCandleBuilder
 from candle_history import (load_candle_cache, save_candle_cache,
                             validate_closed_candles, archive_candle_cache)
 from worker_shadow_monitor import WorkerShadowMonitor
+from server_candle_feed import ServerCandleFeed
 from candle_archive import (record_closed_candles, count_closed_candles,
                             load_latest_contiguous_candles)
 from paper_risk_diagnostics import build_paper_risk_diagnostic_lines
@@ -2425,55 +2426,14 @@ class FuturesAnalyzerApp(App):
                 + intent_warning
             )
             return
-        archive_path = os.path.join(self.user_data_dir, "closed-candles.sqlite3")
-        cache_path = os.path.join(self.user_data_dir, "candle-cache", symbol + ".json")
-        builder = TradeCandleBuilder(symbol, max_candles=2000)
-        cache_import_note = ""
-        cached_rows = []
-        try:
-            cached_rows = load_candle_cache(
-                cache_path, symbol, int(time.time() * 1000),
-                interval_ms=builder.interval_ms, limit=builder.closed.maxlen,
-            )
-        except FileNotFoundError:
-            pass
-        except Exception as cache_exc:
-            try:
-                archive_candle_cache(
-                    cache_path, "invalid_cache", int(time.time() * 1000)
-                )
-            except (OSError, TypeError, ValueError):
-                pass
-            cache_import_note = (
-                " کش قدیمی قابل‌استفاده نبود ({})؛ آرشیو مستقل بررسی شد."
-            ).format(type(cache_exc).__name__)
-        if cached_rows:
-            try:
-                record_closed_candles(
-                    archive_path, symbol, cached_rows,
-                    interval_ms=builder.interval_ms,
-                )
-                cache_import_note += " کش قدیمی با آرشیو دائمی ادغام شد."
-            except Exception as archive_import_exc:
-                # A database failure does not make the legacy JSON cache invalid.
-                # Preserve it for a later recovery attempt instead of archiving it.
-                cache_import_note += (
-                    " ادغام کش با آرشیو ناموفق بود: {}؛ فایل کش حفظ شد."
-                ).format(type(archive_import_exc).__name__)
-        try:
-            archived = load_latest_contiguous_candles(
-                archive_path, symbol, int(time.time() * 1000),
-                interval_ms=builder.interval_ms, limit=builder.closed.maxlen,
-            )
-            if archived:
-                builder.restore_closed_candles(archived)
-        except Exception as exc:
-            self.update_auto_status(
-                "بازیابی تاریخچه برای پایش فقط داده ناموفق بود: "
-                + type(exc).__name__
-            )
-            return
-
+        previous_builder = getattr(self, "auto_candle_builder", None)
+        builder = (
+            previous_builder if getattr(previous_builder, "symbol", None) == symbol
+            else TradeCandleBuilder(symbol, max_candles=2000)
+        )
+        # No local cache or SQLite archive is imported. The Worker is the sole
+        # source of closed history and the current forming candle.
+        cache_import_note = " منبع تاریخچه: فقط سرور؛ کش و آرشیو محلی برای تحلیل خوانده نمی‌شود."
         def report_health(snapshot):
             # Health callbacks originate on the socket thread. Kivy may execute
             # scheduled callbacks later, after newer candle state has arrived.
@@ -2575,19 +2535,17 @@ class FuturesAnalyzerApp(App):
 
             Clock.schedule_once(publish_current_health, 0)
 
-        worker = ReadOnlyMarketDataWorker(
-            symbol, archive_path, cache_path=cache_path,
-            on_health=report_health,
+        worker = ServerCandleFeed(
+            symbol, builder=builder, on_health=report_health,
         )
-        worker.builder = builder
         # The worker owns a restored builder supplied by the app. Publish its
         # existing contiguous history immediately; otherwise diagnostics show
         # zero candles until the first new bar closes despite a warm cache.
         worker.sync_builder_snapshot()
         self.read_only_market_data_worker = worker
         self.auto_candle_builder = builder
-        self.auto_candle_archive_path = archive_path
-        self.auto_candle_cache_path = cache_path
+        self.auto_candle_archive_path = None
+        self.auto_candle_cache_path = None
         from market_stream_lease import run_worker_with_market_stream_lease
         market_stream_lock = os.path.join(self.user_data_dir, "market-stream.lock")
         thread = threading.Thread(
@@ -2990,80 +2948,23 @@ class FuturesAnalyzerApp(App):
                 builder = previous_builder
             else:
                 builder = TradeCandleBuilder(symbol, max_candles=2000)
-            candle_cache_dir = os.path.join(self.user_data_dir, "candle-cache")
-            candle_cache_path = os.path.join(candle_cache_dir, symbol + ".json")
-            candle_archive_path = os.path.join(self.user_data_dir, "closed-candles.sqlite3")
-            self.auto_candle_archive_path = candle_archive_path
+            candle_cache_path = None
+            candle_archive_path = None
+            self.auto_candle_archive_path = None
             restored_candle_count = 0
-            candle_cache_note = "هنوز تاریخچه کندل ذخیره‌شده‌ای وجود ندارد."
-            if (previous_builder is None or previous_builder.symbol != symbol
-                    or not builder.closed):
-                # SQLite is the source of truth. Also recover it when a same-process
-                # builder was emptied by a confirmed stream gap: retaining that empty
-                # object must not suppress durable recovery on the next start. JSON is only a legacy import
-                # path: merge any valid old rows first, then always restore the
-                # newest contiguous run from the durable archive. A stale but
-                # readable JSON file must never shadow newer archived candles.
-                cache_import_note = ""
-                try:
-                    cached_rows = load_candle_cache(
-                        candle_cache_path, symbol, int(time.time() * 1000),
-                        interval_ms=builder.interval_ms, limit=builder.closed.maxlen,
-                    )
-                    if cached_rows:
-                        record_closed_candles(
-                            candle_archive_path, symbol, cached_rows,
-                            interval_ms=builder.interval_ms,
-                        )
-                        cache_import_note = " کش قدیمی با آرشیو ادغام شد."
-                except FileNotFoundError:
-                    pass
-                except Exception as cache_exc:
-                    # Preserve a bad legacy cache for diagnosis, but never let
-                    # it prevent recovery from the durable SQLite archive.
-                    try:
-                        archive_candle_cache(
-                            candle_cache_path, "invalid_cache",
-                            int(time.time() * 1000),
-                        )
-                    except (OSError, TypeError, ValueError):
-                        pass
-                    cache_import_note = (
-                        " کش قدیمی قابل‌استفاده نبود ({})؛ آرشیو مستقل بررسی شد."
-                    ).format(type(cache_exc).__name__)
-                try:
-                    archived_rows = load_latest_contiguous_candles(
-                        candle_archive_path, symbol, int(time.time() * 1000),
-                        interval_ms=builder.interval_ms, limit=builder.closed.maxlen,
-                    )
-                    if archived_rows:
-                        restored_candle_count = builder.restore_closed_candles(archived_rows)
-                        candle_cache_note = (
-                            "تاریخچهٔ پیوسته از آرشیو دائمی بازیابی شد: {} کندل؛ "
-                            "تأیید پیوستگی با جریان زنده الزامی است."
-                        ).format(restored_candle_count) + cache_import_note
-                    else:
-                        durable_count = count_closed_candles(
-                            candle_archive_path, symbol, builder.interval_ms
-                        )
-                        candle_cache_note = (
-                            "آرشیو دائمی: {} کندل؛ اجرای تحلیل تا تشکیل تاریخچهٔ پیوستهٔ معتبر متوقف می‌ماند."
-                        ).format(durable_count) + cache_import_note
-                except Exception as archive_exc:
-                    candle_cache_note = (
-                        "بازیابی آرشیو دائمی ناموفق بود: {}؛ تحلیل غیرفعال می‌ماند."
-                    ).format(type(archive_exc).__name__)
+            candle_cache_note = (
+                "تاریخچهٔ کندل فقط از سرور دریافت می‌شود؛ "
+                "هیچ کش یا آرشیو محلی وارد تحلیل نخواهد شد."
+            )
             self._update_engine_health(
                 analysis_required_candles=int(builder.status().get("analysis_required_candles", 23)),
                 candle_interval_seconds=max(1, int(builder.interval_ms // 1000)),
                 candle_count=int(builder.status().get("contiguous_closed_candles", 0)),
                 retained_closed_candle_count=int(builder.status().get("closed_candles", 0)),
                 builder_ready=bool(builder.is_ready),
-                durable_candle_count=count_closed_candles(
-                    candle_archive_path, symbol, builder.interval_ms
-                ),
+                durable_candle_count=0,
             )
-            self.auto_candle_cache_path = candle_cache_path
+            self.auto_candle_cache_path = None
             self.auto_candle_cache_last_open_time = (
                 builder.closed[-1][0] if restored_candle_count else None
             )
@@ -3416,8 +3317,259 @@ class FuturesAnalyzerApp(App):
             )
             return None
 
+    def _server_only_paper_stream_worker(self, symbol, builder, engine):
+        """Analyze and simulate exclusively from validated Cloudflare candle snapshots."""
+        worker = getattr(self, "read_only_market_data_worker", None)
+        worker_thread = getattr(self, "read_only_market_data_thread", None)
+        if (
+            not isinstance(worker, ServerCandleFeed)
+            or worker_thread is None or not worker_thread.is_alive()
+            or worker.stop_event.is_set()
+        ):
+            self._update_engine_health(
+                worker_phase="blocked_server_feed_unavailable",
+                server_only=True,
+                last_stream_error="server_candle_feed_not_running",
+            )
+            Clock.schedule_once(
+                lambda dt: self.update_auto_status(
+                    "منبع کندل سرور در دسترس نیست؛ موتور بدون دادهٔ محلی یا اتصال مستقیم شروع نمی‌شود."
+                ), 0
+            )
+            return
+
+        symbol = str(symbol).strip().upper()
+        position_bucket_seen = None
+        data_gap_pending = False
+        last_status_publish = 0.0
+        self._update_engine_health(
+            worker_phase="server_only_connecting",
+            server_only=True,
+            local_candle_fallback=False,
+            android_websocket_disabled=True,
+        )
+
+        while not self.auto_stop_event.is_set():
+            state = worker.status()
+            now_ms = int(time.time() * 1000)
+            success_ms = state.get("last_success_ms")
+            fresh = (
+                state.get("ready") is True
+                and state.get("upstream_connected") is True
+                and isinstance(success_ms, int)
+                and 0 <= now_ms - success_ms <= 10_000
+            )
+            if not fresh:
+                data_gap_pending = True
+                self._update_engine_health(
+                    worker_phase="waiting_for_server_candles",
+                    server_only=True,
+                    websocket_connected=False,
+                    builder_ready=False,
+                    candle_count=int(state.get("contiguous_closed_candles", 0) or 0),
+                    last_stream_error=str(state.get("last_error") or "server_snapshot_not_fresh")[:180],
+                )
+                if time.monotonic() - last_status_publish >= 10.0:
+                    last_status_publish = time.monotonic()
+                    detail = str(state.get("last_error") or "در انتظار تاریخچهٔ معتبر سرور")
+                    Clock.schedule_once(
+                        lambda dt, value=detail: self.update_auto_status(
+                            "تحلیل متوقف است؛ فقط سرور مجاز است و دادهٔ جایگزین محلی استفاده نمی‌شود. " + value
+                        ), 0
+                    )
+                if self.auto_stop_event.wait(0.5):
+                    return
+                continue
+
+            price = state.get("last_price")
+            forming = state.get("forming_candle")
+            if not isinstance(forming, dict):
+                data_gap_pending = True
+                if self.auto_stop_event.wait(0.5):
+                    return
+                continue
+            try:
+                price = float(price)
+                forming_open = int(forming.get("open_time_ms"))
+                last_closed_open = int(builder.closed[-1][0])
+                if not math.isfinite(price) or price <= 0:
+                    raise ValueError("invalid server live mark")
+                if not builder.is_ready:
+                    raise ValueError("server candle builder is not ready")
+                if forming_open != last_closed_open + builder.interval_ms:
+                    raise ValueError("server forming candle is not adjacent to history")
+            except Exception as exc:
+                data_gap_pending = True
+                self._update_engine_health(
+                    worker_phase="server_snapshot_rejected",
+                    server_only=True,
+                    builder_ready=False,
+                    last_stream_error="{}: {}".format(type(exc).__name__, str(exc)[:120]),
+                )
+                if self.auto_stop_event.wait(0.5):
+                    return
+                continue
+
+            if data_gap_pending:
+                if engine.position is not None:
+                    try:
+                        engine.halt_for_data_gap(symbol, price)
+                        self._persist_paper_engine_state(engine)
+                    except Exception as exc:
+                        engine.emergency_close(
+                            "server reconnect reconciliation failed: {}".format(type(exc).__name__),
+                            exit_source="SERVER_DATA_GAP_RECONCILIATION_FAILURE",
+                        )
+                        self._persist_paper_engine_state(engine)
+                        self._update_engine_health(
+                            worker_phase="halted_after_server_gap",
+                            last_stream_error="{}: {}".format(type(exc).__name__, str(exc)[:120]),
+                        )
+                        return
+                data_gap_pending = False
+                position_bucket_seen = None
+
+            if engine.halted:
+                if engine.halt_reason == "DATA_GAP" and engine.position is None:
+                    try:
+                        engine.rearm_after_data_gap()
+                        self._persist_paper_engine_state(engine)
+                    except Exception as exc:
+                        self._update_engine_health(
+                            worker_phase="server_ready_waiting_for_risk_rearm",
+                            last_stream_error="{}: {}".format(type(exc).__name__, str(exc)[:120]),
+                        )
+                        if self.auto_stop_event.wait(1.0):
+                            return
+                        continue
+                else:
+                    self._update_engine_health(
+                        worker_phase="halted_by_safety",
+                        server_only=True,
+                        last_stream_error=str(engine.halt_reason or "paper_engine_halted"),
+                    )
+                    return
+
+            try:
+                candles = builder.candles_for_analysis()
+                technical = analyze_live_one_minute(candles)
+                if not isinstance(technical, dict):
+                    raise ValueError("server candle analysis did not return a snapshot")
+                technical["symbol"] = symbol
+                technical = prepare_live_market_snapshot(technical, price)
+                technical["candle_open_time"] = last_closed_open
+
+                # Position protection uses only the server's forming OHLCV.
+                # On the first bucket observed after an entry/restart, use the
+                # live mark alone; the bucket may contain pre-entry movement.
+                if engine.position is not None:
+                    if position_bucket_seen is None:
+                        position_bucket_seen = forming_open
+                    elif forming_open != position_bucket_seen:
+                        position_bucket_seen = forming_open
+                        technical["candle_open"] = float(forming.get("open"))
+                        technical["candle_high"] = float(forming.get("high"))
+                        technical["candle_low"] = float(forming.get("low"))
+
+                if self.auto_stop_event.is_set():
+                    return
+                result = engine.process_scan([technical])
+                self._persist_paper_engine_state(engine)
+                events = result.get("events", [])
+                event_text = ""
+                if events:
+                    event = events[-1]
+                    if event.get("event") == "OPENED":
+                        position_bucket_seen = forming_open
+                        pos = event["position"]
+                        event_text = (
+                            "معاملهٔ مجازی باز شد: {} {}؛ حد ضرر: {:.8g}؛ هدف: {:.8g}؛ اهرم: {}x."
+                        ).format(
+                            pos["symbol"],
+                            "خرید" if pos["side"] == "BULLISH" else "فروش",
+                            pos["stop"], pos["target"], pos["leverage"],
+                        )
+                    elif event.get("event") == "CLOSED":
+                        position_bucket_seen = None
+                        trade = event["trade"]
+                        event_text = "معاملهٔ مجازی بسته شد: علت={}؛ سود/زیان خالص={:.4f} USDT.".format(
+                            trade["reason"], trade["net_pnl"]
+                        )
+                if engine.position is None:
+                    position_bucket_seen = None
+
+                builder_status = builder.status()
+                self._update_engine_health(
+                    worker_phase="server_only_scanning",
+                    server_only=True,
+                    local_candle_fallback=False,
+                    android_websocket_disabled=True,
+                    websocket_connected=True,
+                    upstream_connected=True,
+                    builder_ready=bool(builder_status.get("ready")),
+                    candle_count=int(builder_status.get("contiguous_closed_candles", 0)),
+                    retained_closed_candle_count=int(builder_status.get("closed_candles", 0)),
+                    last_scan_at=time.monotonic(),
+                    candidate_count=1,
+                    candidate_symbols=[symbol],
+                    last_server_trade_time_ms=state.get("last_trade_time_ms"),
+                    server_last_price=price,
+                )
+                status_text = (
+                    "موتور آزمایشی فعال است؛ منبع داده: فقط سرور Cloudflare.\n"
+                    "نماد: {} | سیگنال: {} | قیمت سرور: {:.8g}\n"
+                    "کندل‌های بسته و پیوسته: {} | اتصال سرور: برقرار\n"
+                    "سرمایه مجازی: {:.4f} USDT | معاملات بسته: {}\n"
+                    "{} هیچ سفارش واقعی ارسال نمی‌شود."
+                ).format(
+                    symbol, technical.get("signal", "NEUTRAL"), price,
+                    builder_status.get("contiguous_closed_candles", 0),
+                    result.get("equity", engine.equity),
+                    result.get("closed_trades", len(engine.closed_trades)),
+                    event_text,
+                )
+                Clock.schedule_once(
+                    lambda dt, value=status_text: self.update_auto_status(value), 0
+                )
+                if result.get("halted") and engine.halt_reason != "DATA_GAP":
+                    self._update_engine_health(
+                        worker_phase="halted_by_safety",
+                        last_stream_error=str(engine.halt_reason or "paper_engine_halted"),
+                    )
+                    return
+            except Exception as exc:
+                try:
+                    engine.emergency_close(
+                        "server-only scan failure: {}".format(type(exc).__name__),
+                        exit_source="SERVER_ONLY_SCAN_FAILURE",
+                    )
+                    self._persist_paper_engine_state(engine)
+                except Exception:
+                    pass
+                self._update_engine_health(
+                    worker_phase="halted_after_server_scan_error",
+                    server_only=True,
+                    last_stream_error="{}: {}".format(type(exc).__name__, str(exc)[:140]),
+                )
+                Clock.schedule_once(
+                    lambda dt, value=type(exc).__name__: self.update_auto_status(
+                        "خطای تحلیل دادهٔ سرور؛ موتور برای ایمنی متوقف شد: " + value
+                    ), 0
+                )
+                return
+
+            if self.auto_stop_event.wait(0.5):
+                return
+
+        self._update_engine_health(
+            worker_phase="stopped",
+            server_only=True,
+            websocket_connected=False,
+        )
+
     def _paper_stream_worker(self, symbol, builder, engine):
-        """Consume the read-only worker's shared broadcast stream and simulate safely."""
+        """Server-only mode: no Android WebSocket or local candle fallback."""
+        return self._server_only_paper_stream_worker(symbol, builder, engine)
         try:
             import websocket
         except Exception:
