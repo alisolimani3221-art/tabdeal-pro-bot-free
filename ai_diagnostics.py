@@ -571,6 +571,101 @@ def _read_only_market_data_health(app):
                     "last_error": type(exc).__name__}
     if not isinstance(snapshot, dict):
         snapshot = {}
+    if snapshot.get("server_only") is True:
+        try:
+            builder_status = worker.builder.status()
+        except Exception:
+            builder_status = {}
+        builder_status = builder_status if isinstance(builder_status, dict) else {}
+        server_time = snapshot.get("server_time_ms")
+        trade_time = snapshot.get("last_trade_time_ms")
+        trade_age = (
+            max(0.0, (float(server_time) - float(trade_time)) / 1000.0)
+            if isinstance(server_time, (int, float))
+            and isinstance(trade_time, (int, float)) else None
+        )
+        upstream = snapshot.get("upstream_connected") is True
+        ready = snapshot.get("ready") is True and builder_status.get("ready") is True
+        blockers = builder_status.get("ready_blockers", [])
+        forming = snapshot.get("forming_candle")
+        return {
+            "state": (
+                "SERVER_CANDLE_FEED_READY" if alive and upstream and ready
+                else "SERVER_CANDLE_FEED_WAITING" if alive and upstream
+                else "SERVER_CANDLE_FEED_DISCONNECTED" if alive
+                else "WORKER_STOPPED"
+            ),
+            "source": "cloudflare_worker",
+            "candle_source": "cloudflare_worker",
+            "thread_alive": alive,
+            "server_only": True,
+            "upstream_connected": upstream,
+            "ready": ready,
+            "websocket_connected": False,
+            "worker_phase": _safe_status(snapshot.get("worker_phase", "unknown"), 80),
+            "transport_route": "cloudflare_worker_https",
+            "last_error": _safe_status(snapshot.get("last_error", ""), 240),
+            "last_socket_error": "",
+            "server_last_price": snapshot.get("last_price"),
+            "last_price": snapshot.get("last_price"),
+            "last_server_trade_time_ms": trade_time,
+            "last_valid_trade_at_ms": trade_time,
+            "server_last_trade_age_seconds": trade_age,
+            "last_success_ms": snapshot.get("last_success_ms"),
+            "server_contiguous_closed_candles": snapshot.get("contiguous_closed_candles", 0),
+            "server_required_closed_candles": snapshot.get("required_closed_candles", 23),
+            "contiguous_closed_candles": snapshot.get("contiguous_closed_candles", 0),
+            "required_closed_candles": snapshot.get("required_closed_candles", 23),
+            "received_messages": 0,
+            "message_callback_count": 0,
+            "last_message_received_at_ms": None,
+            "last_frame_length": 0,
+            "last_frame_preview": "",
+            "last_frame_parse_result": "not_applicable_server_http",
+            "last_subscription_sent_at_ms": None,
+            "last_subscription_symbols_sent": [],
+            "websocket_ping_received": 0,
+            "websocket_pong_received": 0,
+            "last_ping_received_at_ms": None,
+            "last_pong_received_at_ms": None,
+            "valid_market_trades": 0,
+            "closed_candles": builder_status.get("closed_candles", 0),
+            "durable_candle_count": 0,
+            "connection_attempts": 0,
+            "successful_connections": int(upstream),
+            "last_close_code": None,
+            "last_close_reason": "",
+            "last_close_origin": "not_applicable_server_http",
+            "last_disconnect_at_ms": None,
+            "last_connected_at_ms": None,
+            "last_reconnect_delay_seconds": None,
+            "builder_contiguous_closed_candles": builder_status.get("contiguous_closed_candles", 0),
+            "builder_analysis_usable_closed_candles": builder_status.get(
+                "usable_closed_candles", builder_status.get("contiguous_closed_candles", 0)
+            ),
+            "builder_fresh_contiguous_required": False,
+            "builder_discard_next_close": False,
+            "builder_forming_adjacent": builder_status.get("forming_adjacent", False),
+            "builder_ready": ready,
+            "builder_ready_blockers": [
+                _safe_status(item, 64) for item in blockers[:8]
+            ] if isinstance(blockers, (list, tuple)) else [],
+            "builder_gaps": 0,
+            "builder_reconnect_count": 0,
+            "builder_history_clear_count": 0,
+            "builder_last_history_clear_reason": "",
+            "builder_last_gap_missing_minutes": None,
+            "builder_partial_buckets_discarded": 0,
+            "builder_last_reset_reason": "server_snapshot",
+            "builder_reconnect_check_pending": False,
+            "builder_reconnect_warmup_pending": False,
+            "builder_has_forming_candle": isinstance(forming, dict),
+            "builder_forming_open_time_ms": (
+                forming.get("open_time_ms") if isinstance(forming, dict) else None
+            ),
+            "builder_last_trade_timestamp_ms": trade_time,
+            "last_finalize_reason": "server_snapshot",
+        }
     connected = bool(snapshot.get("websocket_connected"))
     phase = _safe_status(snapshot.get("worker_phase", "unknown"), 80)
     if not alive:
