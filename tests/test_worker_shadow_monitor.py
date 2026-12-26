@@ -127,6 +127,26 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         self.assertTrue(state["local_trading_feed_unchanged"])
 
     @patch("worker_shadow_monitor.requests.get")
+    def test_rejects_ready_flag_when_upstream_is_disconnected(self, get):
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
+        readiness = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "required_closed_candles": 23, "contiguous_closed_candles": 23,
+            "ready": True, "upstream_connected": False,
+            "ready_sources": [],
+            "last_closed_open_time_ms": closed_minute,
+        }
+        get.side_effect = [
+            FakeResponse(readiness),
+            FakeResponse(_server_candle_payload(closed_minute - 22 * 60_000)),
+        ]
+        state = self.monitor.poll_once()
+        self.assertEqual(state["status"], "error")
+        self.assertFalse(state["ready"])
+        self.assertIn("upstream connection state", state["error"])
+        self.assertTrue(state["local_trading_feed_unchanged"])
+
+    @patch("worker_shadow_monitor.requests.get")
     def test_rejects_wrong_symbol_and_preserves_local_feed(self, get):
         get.return_value = FakeResponse({
             "symbol": "ETH_USDT", "interval": "1m",
