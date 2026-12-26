@@ -1,12 +1,12 @@
 # Tabdeal BTC/USDT Candle Ingest Worker
 
-**Implementation status:** this branch contains an experimental redundant-stream design. The currently deployed isolated staging Worker is still the earlier single-stream build. The dual-stream changes have passed automated tests and a 15-minute read-only two-socket soak; repeated sequence IDs are undergoing an additional identity check, but have not been deployed or integrated into Android. Production deployment remains out of scope.
+**Implementation status:** this branch contains an experimental redundant-stream design and the Android-compatible live-candle response contract. Syntax checks, unit tests, and Wrangler deploy dry-run pass. The dual-stream changes have passed a 15-minute read-only two-socket soak; repeated sequence IDs are undergoing an additional identity check. This branch is not deployed to staging or integrated into Android. Production deployment remains out of scope.
 
 ## Endpoints
 - Public endpoints are read-only and accept `GET` requests only; other methods return HTTP 405.
 - `GET /health` — aggregate health for primary and backup streams.\n- `GET /diagnostics` — aggregate and per-stream fault classification, certainty level, observed evidence, and recommended next action.
-- `GET /v1/markets/BTC_USDT/candles?interval=1m&limit=100` — complete candles in ascending UTC order (limit 1–500).
-- `GET /v1/markets/BTC_USDT/readiness` — newest uninterrupted run of complete candles and the 23-candle readiness gate.
+- `GET /v1/markets/BTC_USDT/candles?interval=1m&limit=100` — complete candles in ascending UTC order (limit 1–500), plus a separately validated `forming_candle`, `last_price`, `last_trade_time_ms`, `upstream_connected`, and `server_time_ms` snapshot. The forming candle is never included in the closed-candle array.
+- `GET /v1/markets/BTC_USDT/readiness` — newest uninterrupted run of complete candles and the 23-candle readiness gate, including the same live fields. Readiness is false unless a fresh, complete forming candle is adjacent to the latest closed candle.
 
 ## Data correctness
 - Primary and backup Durable Objects connect independently to `wss://api1.tabdeal.org/special_margin/broadcast/` and each sends the plain-text symbol `BTC_USDT` after opening. A 15-minute read-only live probe confirmed both sockets received fresh BTC trades throughout the soak. It also observed same-minute reuse of sequence IDs with different payloads; therefore sequence IDs are not treated as unique trade identifiers, and sequence-only deduplication is unsafe.
