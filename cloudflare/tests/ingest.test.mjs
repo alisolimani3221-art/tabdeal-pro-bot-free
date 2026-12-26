@@ -520,3 +520,44 @@ test('stale-socket alarm drains an in-flight message before persisting partial s
   assert.equal(partialWrites.length, 1);
   assert.equal(partialWrites[0].partial, true);
 });
+
+
+test('connect alarm times out a WebSocket handshake that never opens and schedules reconnect', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  let closeCalls = 0;
+  object.socket = { close() { closeCalls += 1; } };
+  object.connected = false;
+  object.connecting = true;
+  object.connectionAttemptStartedAtMs = Date.now() - 31_000;
+
+  await object.alarm();
+
+  assert.equal(closeCalls, 1);
+  assert.equal(object.socket, null);
+  assert.equal(object.connecting, false);
+  assert.equal(object.connectionAttemptStartedAtMs, null);
+  assert.equal(object.lastError, 'upstream_connect_timeout');
+  assert.equal(alarms.length, 1);
+  assert.ok(alarms[0] > Date.now());
+});
+
+test('connect alarm keeps a pending handshake alive until its timeout window expires', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  let closeCalls = 0;
+  object.socket = { close() { closeCalls += 1; } };
+  object.connected = false;
+  object.connecting = true;
+  object.connectionAttemptStartedAtMs = Date.now() - 5_000;
+
+  await object.alarm();
+
+  assert.equal(closeCalls, 0);
+  assert.notEqual(object.socket, null);
+  assert.equal(object.connecting, true);
+  assert.equal(alarms.length, 1);
+  assert.ok(alarms[0] > Date.now());
+});
