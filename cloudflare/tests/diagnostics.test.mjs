@@ -60,3 +60,14 @@ test("diagnosis detects a replaced session without a recorded close event", () =
   assert.equal(result.certainty, "high");
   assert.match(result.recommended_action, /قابل اثبات نیست/);
 });
+
+
+test("diagnosis identifies a confirmed WebSocket connection handshake timeout", () => {
+  const result = diagnoseStream({ upstream: "disconnected", reconnect_failures: 1,
+    last_error: "upstream_connect_timeout",
+    socket_diagnostics: { last_disconnect_cause: "websocket_connect_timeout" } });
+  assert.equal(result.code, "websocket_connect_timeout");
+  assert.equal(result.certainty, "high");
+  assert.match(result.title, /۳۰ ثانیه‌ای/);
+  assert.match(result.recommended_action, /علت شبکه‌ای دقیق/);
+});
