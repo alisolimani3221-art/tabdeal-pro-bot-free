@@ -39,7 +39,21 @@ test('invalid message counters are persisted immediately and restored after reco
   const health = restored.health();
   assert.equal(health.socket_diagnostics.invalid_message_count, 1);
   assert.equal(health.socket_diagnostics.last_invalid_message_reason, 'invalid_price_or_quantity');
+  assert.equal(health.socket_diagnostics.trade_validation_rejection_count, 1);
+  assert.equal(health.socket_diagnostics.last_trade_validation_rejection_reason, 'invalid_price_or_quantity');
   assert.ok(Number.isSafeInteger(health.socket_diagnostics.diagnostics_persisted_at_ms));
+});
+
+test('non-trade websocket frames do not increment trade validation rejections', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  await object.onMessage(JSON.stringify({ event: 'heartbeat' }), Date.now());
+  const health = object.health();
+  assert.equal(health.socket_diagnostics.invalid_message_count, 1);
+  assert.equal(health.socket_diagnostics.last_invalid_message_reason, 'missing_trade_object');
+  assert.equal(health.socket_diagnostics.trade_validation_rejection_count, 0);
+  assert.equal(health.socket_diagnostics.last_trade_validation_rejection_reason, null);
 });
 
 test('message counter snapshots persist on a bounded ten-second cadence', async () => {
