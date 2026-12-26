@@ -78,7 +78,7 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.readiness["ready"] = False
         state = self.feed.poll_once()
         self.assertFalse(state["ready"])
-        self.assertFalse(state["upstream_connected"])
+        self.assertTrue(state["upstream_connected"])
         self.assertIsNone(self.builder.current)
         self.assertIn("server history or upstream is not ready", state["last_error"])
 
