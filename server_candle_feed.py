@@ -238,6 +238,7 @@ class ServerCandleFeed:
                 "contiguous_closed_candles": contiguous,
                 "required_closed_candles": required,
                 "last_success_ms": now_ms,
+                "server_time_ms": server_now_ms,
                 "last_trade_time_ms": last_trade_ms,
                 "last_price": price,
                 "forming_candle": dict(forming),
