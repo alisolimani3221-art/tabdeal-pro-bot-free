@@ -2504,24 +2504,18 @@ class FuturesAnalyzerApp(App):
                     "partial_buckets_discarded",
                     snapshot.get("builder_partial_buckets_discarded", 0),
                 )
-                received = snapshot.get("received_messages", 0)
-                valid = snapshot.get("valid_market_trades", 0)
                 connected = bool(snapshot.get("upstream_connected", False))
                 message = (
-                    "پایش فقط داده: {} | اتصال سرور: {} | کندل‌های بسته‌شده: {} | "
-                    "قابل‌استفاده برای تحلیل: {}/{} | آمادگی: {} | مانع: {} | "
-                    "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
-                    "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
-                    "شکاف‌ها: {} | پاک‌سازی تاریخچه: {} | دقیقه ازدست‌رفته: {} | "
-                    "کندل ناقص حذف‌شده: {} | علت آخرین reset: {} | علت پاک‌سازی: {} | "
-                    "علت توقف کارگر: {}. معامله و سفارش واقعی غیرفعال است."
+                    "پایش فقط داده: {} | منبع کندل: فقط سرور Cloudflare | "
+                    "اتصال upstream: {} | کندل پیوسته: {}/{} | "
+                    "آمادگی موتور: {} | قیمت سرور: {} | خطا: {}. "
+                    "کش محلی و WebSocket گوشی استفاده نمی‌شود؛ سفارش واقعی غیرفعال است."
                 ).format(
-                    symbol, "متصل" if connected else phase, count,
-                    analysis_count, analysis_required,
-                    "آماده" if builder_ready else "در حال تکمیل", blocker_label,
-                    restored_label, durable, session_started, valid, received,
-                    reconnects, gaps, clears, missing_label, partials,
-                    reset_reason, clear_reason, exit_reason,
+                    symbol, "متصل" if connected else phase,
+                    count, analysis_required,
+                    "آماده" if builder_ready else "در حال تکمیل",
+                    snapshot.get("last_price") or "ثبت نشده",
+                    snapshot.get("last_error") or "ندارد",
                 )
                 self.update_auto_status(message)
 
