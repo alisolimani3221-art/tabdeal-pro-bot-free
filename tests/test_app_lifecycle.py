@@ -313,21 +313,14 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.update_auto_status.assert_called_once()
         self.assertIn("worker-crash.log", app.update_auto_status.call_args.args[0])
 
-    def test_start_callback_does_not_read_worker_local_coordinator_before_ready(self):
+    def test_start_callback_uses_server_builder_readiness_without_local_coordinator(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start_at = source.index("    def start_auto_paper_trader(self, entries_paused=False):")
         end_at = source.index("\n    def _stop_auto_worker", start_at)
         start_method = source[start_at:end_at]
-
-        # The coordinator is constructed inside the background worker, after
-        # start_auto_paper_trader() has already returned to the Kivy event loop.
-        # Reading a bare local name here raises NameError and closes the app.
-        self.assertNotRegex(start_method, r"(?<![A-Za-z0-9_])coordinator\.status\(")
-        self.assertIn(
-            'active_coordinator = getattr(self, "auto_multi_symbol_coordinator", None)',
-            start_method,
-        )
-        self.assertIn("self.auto_multi_symbol_coordinator = None", start_method)
+        self.assertIn('startup_builder_status.get("ready") is True', start_method)
+        self.assertIn("server_history_note", start_method)
+        self.assertNotIn("auto_multi_symbol_coordinator", start_method)
 
 
 
