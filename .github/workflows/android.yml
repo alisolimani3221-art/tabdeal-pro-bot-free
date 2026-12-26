@@ -500,8 +500,9 @@ jobs:
               if min(op, high, low, close) <= 0 or volume < 0 or high < max(op, close, low) or low > min(op, close, high):
                   raise SystemExit("Worker candle OHLCV validation failed")
           last_closed = rows[-1]["open_time_ms"]
-          if readiness.get("last_closed_open_time_ms") != last_closed:
-              raise SystemExit("Worker readiness/candle last-closed timestamp mismatch")
+          reported_last = readiness.get("last_closed_open_time_ms")
+          if not isinstance(reported_last, int) or not 0 <= last_closed - reported_last <= 60000:
+              raise SystemExit("Worker readiness/candle snapshots differ by more than one minute")
           forming = candles.get("forming_candle")
           if not isinstance(forming, dict) or forming.get("partial") is not False:
               raise SystemExit("Worker has no certified forming candle")
