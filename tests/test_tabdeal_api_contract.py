@@ -28,35 +28,30 @@ class TabdealApiContractTests(unittest.TestCase):
         self.assertIn("/exchangeInfo", source)
         self.assertIn("/depth", source)
 
-    def test_android_paper_simulator_uses_verified_trade_candles_only(self):
+    def test_android_paper_simulator_uses_server_candles_only(self):
         source = self.read("main.py")
-        self.assertIn("TradeCandleBuilder", source)
+        feed = self.read("server_candle_feed.py")
+        self.assertIn("ServerCandleFeed", source)
         self.assertIn("PaperTradingEngine", source)
-        self.assertIn("parse_trade_message", source)
-        # Per-symbol builders are owned by the coordinator. Each accepted,
-        # normalized broadcast event is routed once before tick-level risk handling.
-        self.assertIn("MultiSymbolPaperCoordinator", source)
-        self.assertIn("update = coordinator.on_trade(parsed, received_at=time.monotonic())", source)
-        self.assertIn('if update.get("gap_detected"):', source)
-        self.assertIn("# Every accepted, fresh trade may manage an open paper position", source)
-        self.assertIn("coordinator.reconcile_tick(", source)
-        self.assertIn("coordinator.candidate_snapshots(now=now)", source)
-        self.assertNotIn("builder.reset_after_gap()", source)
-        self.assertNotIn("builder.reset_after_gap()", source)
-        self.assertIn("risk_percent=0.5", source)
-        self.assertIn("max_leverage=3", source)
+        self.assertIn("analyze_live_one_minute(candles)", source)
+        self.assertIn("engine.process_scan([technical])", source)
+        self.assertIn("local_candle_fallback=False", source)
+        self.assertIn("android_websocket_disabled=True", source)
+        self.assertIn("validate_closed_candles", feed)
+        self.assertIn("restore_closed_candles(closed)", feed)
+        self.assertIn("Fail closed", feed)
+        self.assertNotIn("ReadOnlyMarketDataWorker", source)
+        self.assertNotIn("BROADCAST_URL", source)
+        self.assertNotIn("parse_trade_message", source)
         self.assertIn("هیچ سفارش واقعی ارسال نمی‌شود", source)
-        self.assertNotIn("/klines", source)
-        self.assertNotIn("fapi.binance.com", source)
 
-    def test_paper_worker_publishes_transport_and_selected_symbol_health(self):
+    def test_paper_worker_publishes_server_feed_health(self):
         source = self.read("main.py")
         diagnostics = self.read("ai_diagnostics.py")
-        self.assertIn("websocket_connected=True", source)
-        self.assertIn("last_any_market_trade_at=time.monotonic()", source)
-        self.assertIn("last_selected_symbol_trade_at=time.monotonic()", source)
-        self.assertIn("builder_ready=bool(builder.is_ready)", source)
-        self.assertIn("last_scan_at=last_scan", source)
+        self.assertIn('worker_phase="server_only_scanning"', source)
+        self.assertIn('worker_phase="waiting_for_server_candles"', source)
+        self.assertIn("server_only=True", source)
+        self.assertIn("upstream_connected=True", source)
         self.assertIn('"health": _engine_health(app, worker_alive)', diagnostics)
         self.assertIn("WAITING_FOR_SELECTED_SYMBOL_TRADE", diagnostics)
         self.assertIn("SELECTED_SYMBOL_STALE", diagnostics)
@@ -90,26 +85,19 @@ class TabdealApiContractTests(unittest.TestCase):
         self.assertIn("trade-stream-probe-report.json", workflow)
         self.assertIn("Upload redacted trade-stream probe report", workflow)
 
-    def test_websocket_runner_uses_single_shared_readonly_socket(self):
+    def test_android_runner_has_no_phone_websocket_and_uses_server_feed(self):
         source = self.read("main.py")
-        worker = self.read("market_data_worker.py")
-        probe = self.read("trade_stream_probe.py")
-        self.assertIn("shared_market_worker.add_event_listener", source)
-        self.assertIn("shared_market_worker.set_subscription_symbols", source)
-        self.assertIn("shared_event_queue", source)
-        self.assertNotIn("app.connect(", source)
+        feed = self.read("server_candle_feed.py")
+        self.assertIn("ServerCandleFeed", source)
+        self.assertIn("worker.poll_once()", feed)
+        self.assertIn("readiness", feed)
+        self.assertIn("candles?interval=1m", feed)
+        self.assertIn("restore_closed_candles(closed)", feed)
+        self.assertIn("android_websocket_disabled=True", source)
+        self.assertNotIn("ReadOnlyMarketDataWorker", source)
+        self.assertNotIn("BROADCAST_URL", source)
         self.assertNotIn("websocket.WebSocket(", source)
-        self.assertIn("app.run_forever(**run_options)", worker)
-        self.assertIn('"sslopt": ssl_options', worker)
-        self.assertIn('"ping_interval": 30', worker)
-        self.assertIn('"ping_timeout": 20', worker)
-        self.assertIn("tabdeal_websocket_ssl_options_with_diagnostics", worker)
-        # The Android runner must never apply a process-wide default timeout.
-        self.assertNotIn("websocket.setdefaulttimeout(", source)
-        # The standalone probe may bound its short-lived handshake, but must
-        # not pass the unsupported timeout keyword to run_forever().
-        self.assertIn("websocket.setdefaulttimeout(min(12.0, timeout_value))", probe)
-        self.assertNotIn("timeout=min(12.0", probe)
+        self.assertNotIn("shared_market_worker.add_event_listener", source)
 
     def test_public_trade_probe_uses_observed_plain_text_symbol_subscription(self):
         source = self.read("trade_stream_probe.py")
