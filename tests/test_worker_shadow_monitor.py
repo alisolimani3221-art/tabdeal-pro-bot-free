@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -38,15 +39,21 @@ class WorkerShadowMonitorTests(unittest.TestCase):
             "conflict_count": 0, "source_conflict_count": 0,
             "rejected": {"primary": 0, "backup": 0},
         }
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
         candles = {
             "symbol": "BTC_USDT", "interval": "1m",
-            "candles": [],
+            "candles": [{
+                "open_time_ms": closed_minute, "open": 100.0,
+                "high": 102.0, "low": 99.0, "close": 101.0,
+                "volume": 5.0,
+            }],
         }
         get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
         state = self.monitor.poll_once()
         self.assertEqual(get.call_count, 2)
         self.assertEqual(state["status"], "ready")
         self.assertTrue(state["ready"])
+        self.assertEqual(state["validated_candle_count"], 1)
         self.assertTrue(state["local_trading_feed_unchanged"])
         with open(self.path, "r", encoding="utf-8") as stream:
             saved = json.load(stream)
