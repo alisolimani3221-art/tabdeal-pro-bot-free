@@ -65,19 +65,22 @@ async function readMergedCandles(env, limit) {
     results.primary.ok ? results.primary.data.candles : [],
     results.backup.ok ? results.backup.data.candles : []
   );
-  const candles = allMerged.candles.slice(-limit);
+  // Apply the requested limit to the union of valid candles and quarantined
+  // conflict minutes. Using the first surviving candle as the cutoff loses
+  // every conflict when all returned minutes are quarantined.
+  const returnedTimes = [...new Set([
+    ...allMerged.candles.map((row) => row.open_time_ms),
+    ...allMerged.conflicts.map((row) => row.open_time_ms)
+  ])].sort((a, b) => a - b);
+  const cutoff = returnedTimes.length > limit ? returnedTimes[returnedTimes.length - limit] : -Infinity;
+  const candles = allMerged.candles.filter((row) => row.open_time_ms >= cutoff);
+  const conflicts = allMerged.conflicts.filter((row) => row.open_time_ms >= cutoff);
   let contiguous = candles.length ? 1 : 0;
   for (let i = candles.length - 1; i > 0; i--) {
     if (candles[i].open_time_ms - candles[i - 1].open_time_ms !== 60_000) break;
     contiguous += 1;
   }
-  const firstReturnedTime = candles.length ? candles[0].open_time_ms : Infinity;
-  const merged = {
-    ...allMerged,
-    candles,
-    conflicts: allMerged.conflicts.filter((row) => row.open_time_ms >= firstReturnedTime),
-    contiguous_closed_candles: contiguous
-  };
+  const merged = { ...allMerged, candles, conflicts, contiguous_closed_candles: contiguous };
   return { ok: true, merged, results };
 }
 
