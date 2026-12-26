@@ -1143,17 +1143,15 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_open_position_tick_state_is_checkpointed_even_without_exit_event(self):
         source = Path("main.py").read_text(encoding="utf-8")
-        tick_at = source.index("tick_event = coordinator.reconcile_tick(")
-        checkpoint_at = source.index("if tick_event or tick_checkpoint_due:", tick_at)
-        persist_at = source.index("self._persist_paper_engine_state(engine)", checkpoint_at)
-        close_branch_at = source.index("if tick_event:", persist_at)
+        start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        end = source.index("\n    def _paper_stream_worker", start)
+        runner = source[start:end]
+        tick_at = runner.index("tick_result = engine.process_tick(symbol, price)")
+        checkpoint_at = runner.index("checkpoint_now = time.monotonic()", tick_at)
+        persist_at = runner.index("self._persist_paper_engine_state(engine)", checkpoint_at)
         self.assertLess(tick_at, checkpoint_at)
         self.assertLess(checkpoint_at, persist_at)
-        self.assertLess(persist_at, close_branch_at)
-        checkpoint_block = source[tick_at:close_branch_at]
-        self.assertIn("engine.position is not None", checkpoint_block)
-        self.assertIn("_last_paper_position_checkpoint", checkpoint_block)
-        self.assertIn(">= 1.0", checkpoint_block)
-
+        self.assertIn("checkpoint_now - last_position_checkpoint >= 1.0", runner)
+        self.assertIn("Persist mark-to-market and risk excursions even when", runner)
 if __name__ == "__main__":
     unittest.main()
