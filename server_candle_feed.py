@@ -76,6 +76,7 @@ class ServerCandleFeed:
             "received_messages": 0,
             "last_error": "",
             "last_success_ms": None,
+            "server_time_ms": None,
             "last_trade_time_ms": None,
             "last_price": None,
             "forming_candle": None,
