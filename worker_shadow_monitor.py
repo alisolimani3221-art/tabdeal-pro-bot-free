@@ -105,7 +105,11 @@ class WorkerShadowMonitor:
     def _request_json(self, path):
         response = requests.get(
             self.base_url + path,
-            headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+            headers={
+                "Accept": "application/json",
+                "Cache-Control": "no-cache",
+                "User-Agent": "TabdealFuturesAnalyzer/1.166 (server diagnostics)",
+            },
             timeout=REQUEST_TIMEOUT,
         )
         response.raise_for_status()
