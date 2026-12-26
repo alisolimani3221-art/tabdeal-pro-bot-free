@@ -16,7 +16,19 @@ function environment(primary, backup) {
       const url = new URL(request);
       const value = values[id];
       if (url.pathname === "/health") return Response.json(value.health);
-      if (url.pathname === "/candles") return Response.json({ candles: value.candles });
+      if (url.pathname === "/candles") {
+        const now = Date.now();
+        const open = Math.floor(now / 60_000) * 60_000;
+        const lastTrade = Math.max(open + 1_000, now - 1_000);
+        const live = value.live || {
+          forming_candle: { open_time_ms: open, open: 100, high: 105, low: 98, close: 103,
+            volume: 2, first_trade_time_ms: open + 500, last_trade_time_ms: lastTrade,
+            partial: false, source_session: "live-session" },
+          last_price: 103, last_trade_time_ms: lastTrade,
+          upstream_connected: value.health.upstream === "connected", server_time_ms: now
+        };
+        return Response.json({ candles: value.candles, ...live });
+      }
       return Response.json({ ok: true });
     } })
   } };
@@ -43,11 +55,14 @@ test("public candles fail over to backup and never sum duplicate volumes", async
   assert.equal(body.candles[0].volume, 2);
   assert.equal(body.candles[0].selected_source, "corroborated");
   assert.equal(body.candles[1].selected_source, "backup");
+  assert.equal(body.upstream_connected, true);
+  assert.equal(body.forming_candle.partial, false);
+  assert.equal(body.last_price, body.forming_candle.close);
 });
 
 test("readiness uses contiguous merged candles and at least one fresh complete source", async () => {
   const now = Date.now();
-  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const t = Math.floor((now - 23 * 60_000) / 60_000) * 60_000;
   const primaryRows = Array.from({ length: 12 }, (_, i) => candle(t + i * 120_000));
   const backupRows = Array.from({ length: 11 }, (_, i) => candle(t + (i * 2 + 1) * 60_000));
   const env = environment(
@@ -62,6 +77,24 @@ test("readiness uses contiguous merged candles and at least one fresh complete s
   assert.equal(body.contiguous_closed_candles, 23);
   assert.equal(body.ready, true);
   assert.deepEqual(body.ready_sources, ["primary"]);
+});
+
+test("readiness rejects live snapshot when forming candle is not adjacent to closed history", async () => {
+  const now = Date.now();
+  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const rows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
+  const env = environment(
+    { health: healthy(now), candles: rows },
+    { health: { ...healthy(now), upstream: "disconnected" }, candles: rows }
+  );
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/readiness"
+  ), env);
+  const body = await response.json();
+  assert.equal(body.contiguous_closed_candles, 23);
+  assert.equal(body.ready, false);
+  assert.equal(body.upstream_connected, false);
+  assert.equal(body.forming_candle, null);
 });
 
 test("readiness stays blocked when every stream is stale or disconnected", async () => {
@@ -139,7 +172,7 @@ test("aggregate diagnostics identify both streams as healthy only when both are 
 
 test("backup keeps readiness available during primary Durable Object fetch failure and recovers redundancy", async () => {
   const now = Date.now();
-  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const t = Math.floor((now - 23 * 60_000) / 60_000) * 60_000;
   const rows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
   let primaryAvailable = false;
   const values = {
@@ -176,7 +209,7 @@ test("backup keeps readiness available during primary Durable Object fetch failu
 
 test("readiness is blocked when two sources disagree on one of the latest 23 candles", async () => {
   const now = Date.now();
-  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const t = Math.floor((now - 23 * 60_000) / 60_000) * 60_000;
   const primaryRows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
   const backupRows = primaryRows.map((row) => ({ ...row }));
   backupRows[22] = { ...backupRows[22], close: backupRows[22].close + 1 };
@@ -251,7 +284,7 @@ test("candle API applies limit across mixed valid candles and conflict minutes",
 
 test("fresh backup preserves readiness when primary remains connected but its trades are stale", async () => {
   const now = Date.now();
-  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const t = Math.floor((now - 23 * 60_000) / 60_000) * 60_000;
   const rows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
   const stalePrimary = {
     ...healthy(now),
@@ -295,7 +328,7 @@ test("readiness stays blocked when both sources miss the same minute", async () 
 
 test("readiness exposes a source-local duplicate conflict while failing over to the clean stream", async () => {
   const now = Date.now();
-  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const t = Math.floor((now - 23 * 60_000) / 60_000) * 60_000;
   const primaryRows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
   const backupRows = primaryRows.map((row) => ({ ...row, source_session: "backup-session" }));
   primaryRows.push({ ...primaryRows[10], close: primaryRows[10].close + 2 });
