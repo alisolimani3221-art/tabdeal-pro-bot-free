@@ -185,9 +185,18 @@ class ServerCandleFeed:
             if len(closed) < REQUIRED_CANDLES:
                 raise ValueError("server endpoint returned fewer than 23 validated closed candles")
             last_closed = _integer(closed[-1][0], "last closed candle time")
-            reported_last = readiness.get("last_closed_open_time_ms")
-            if reported_last != last_closed:
-                raise ValueError("readiness and candle endpoint timestamps disagree")
+            reported_last = _integer(
+                readiness.get("last_closed_open_time_ms"),
+                "readiness last closed candle time",
+            )
+            # Readiness and candle history are two HTTP snapshots. A minute can
+            # close between them, so the candles response may be exactly one bar
+            # newer; anything older than readiness or >1 bar ahead is inconsistent.
+            snapshot_delta = last_closed - reported_last
+            if snapshot_delta < 0 or snapshot_delta > 60_000:
+                raise ValueError(
+                    "Worker readiness and candle history snapshots differ by more than one minute"
+                )
 
             forming = payload.get("forming_candle")
             if not isinstance(forming, dict):
