@@ -951,15 +951,17 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
         app.start_read_only_market_data.assert_not_called()
         app._schedule_startup_connection_check.assert_called_once_with(0.5)
-    def test_read_only_start_uses_distinct_intent_and_imports_legacy_cache(self):
+    def test_read_only_start_uses_server_feed_without_local_candle_fallback(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("    def start_read_only_market_data(self):")
         end = source.index("\n    def stop_read_only_market_data", start)
         method = source[start:end]
         self.assertIn('persist_intent("read_only")', method)
         self.assertIn('persist_intent("paper_monitor")', method)
-        self.assertIn("load_candle_cache(", method)
-        self.assertIn("record_closed_candles(", method)
+        self.assertIn("ServerCandleFeed(", method)
+        self.assertNotIn("load_candle_cache(", method)
+        self.assertNotIn("load_latest_contiguous_candles(", method)
+        self.assertNotIn("ReadOnlyMarketDataWorker(", method)
 
     def test_read_only_collector_does_not_open_duplicate_stream_with_paper_runner(self):
         app = LifecycleHarness(self.temp.name)
