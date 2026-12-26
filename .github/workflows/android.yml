@@ -409,7 +409,7 @@ jobs:
           PY
 
       - name: Probe Tabdeal public Futures candle history (read-only)
-        if: github.head_ref != 'fix/background-market-service-20261219'
+        if: github.head_ref != 'fix/background-market-service-20261219' && github.ref != 'refs/heads/server-only-candle-feed-20261226'
         run: |
           python - <<'PY'
           import json
@@ -436,7 +436,7 @@ jobs:
           retention-days: 7
 
       - name: Live read-only scan of every active futures order book
-        if: github.head_ref != 'fix/background-market-service-20261219'
+        if: github.head_ref != 'fix/background-market-service-20261219' && github.ref != 'refs/heads/server-only-candle-feed-20261226'
         # This supplementary read-only audit must not block a paper-only APK build.
         continue-on-error: true
         timeout-minutes: 10
@@ -475,7 +475,7 @@ jobs:
           retention-days: 7
 
       - name: Read-only Futures depth stream format matrix and multi-symbol probe
-        if: github.head_ref != 'fix/background-market-service-20261219'
+        if: github.head_ref != 'fix/background-market-service-20261219' && github.ref != 'refs/heads/server-only-candle-feed-20261226'
         # Optional public stream probe; network timeouts must not block release packaging.
         continue-on-error: true
         timeout-minutes: 4
@@ -540,7 +540,7 @@ jobs:
 
 
       - name: Read-only same-connection multi-symbol broadcast experiment
-        if: github.head_ref != 'fix/background-market-service-20261219'
+        if: github.head_ref != 'fix/background-market-service-20261219' && github.ref != 'refs/heads/server-only-candle-feed-20261226'
         timeout-minutes: 4
         run: |
           python - <<'PY'
@@ -577,7 +577,7 @@ jobs:
           retention-days: 7
 
       - name: Read-only five-symbol broadcast capacity gate
-        if: github.head_ref != 'fix/background-market-service-20261219'
+        if: github.head_ref != 'fix/background-market-service-20261219' && github.ref != 'refs/heads/server-only-candle-feed-20261226'
         # Optional capacity experiment: transient exchange/network errors must not block APK packaging.
         continue-on-error: true
         timeout-minutes: 4
