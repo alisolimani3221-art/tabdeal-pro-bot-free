@@ -3511,7 +3511,7 @@ class FuturesAnalyzerApp(App):
                     server_only=True,
                     local_candle_fallback=False,
                     android_websocket_disabled=True,
-                    websocket_connected=True,
+                    websocket_connected=False,
                     upstream_connected=True,
                     builder_ready=bool(builder_status.get("ready")),
                     candle_count=int(builder_status.get("contiguous_closed_candles", 0)),
