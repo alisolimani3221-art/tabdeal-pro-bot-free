@@ -479,3 +479,44 @@ test('Durable Object reconstruction keeps the interrupted minute partial until a
   assert.equal(inserted[0][0], minute + 60_000);
   assert.equal(inserted[0][8], 'after-restart');
 });
+
+
+test('stale-socket alarm drains an in-flight message before persisting partial state', async () => {
+  const { ctx } = makeContext();
+  const originalPut = ctx.storage.put.bind(ctx.storage);
+  const partialWrites = [];
+  ctx.storage.put = async (key, value) => {
+    if (key === 'current_candle') partialWrites.push(structuredClone(value));
+    return originalPut(key, value);
+  };
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = { close() {} };
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+  object.lastAcceptedTradeMs = Date.now() - 31_000;
+  object.current = {
+    open_time_ms: 1_800_000_000_000, open: 100, high: 102, low: 99, close: 101, volume: 1,
+    first_trade_time_ms: 1_800_000_001_000, last_trade_time_ms: 1_800_000_040_000,
+    partial: false, sequences: [], source_session: 'stale-session'
+  };
+
+  let release;
+  object.messageQueue = new Promise((resolve) => { release = resolve; });
+  const alarming = object.alarm();
+  await Promise.resolve();
+
+  assert.equal(object.socket, null);
+  assert.equal(object.closing, true);
+  assert.equal(partialWrites.length, 0);
+  object.ensureConnected();
+  assert.equal(object.socket, null);
+
+  release();
+  await alarming;
+  assert.equal(object.closing, false);
+  assert.equal(object.current.partial, true);
+  assert.equal(partialWrites.length, 1);
+  assert.equal(partialWrites[0].partial, true);
+});
