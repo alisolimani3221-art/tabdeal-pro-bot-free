@@ -15,15 +15,14 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertIn('self.auto_candle_archive_path = None', method)
         self.assertIn('self.auto_candle_cache_path = None', method)
 
-    def test_paper_runner_dispatches_to_server_only_path_before_legacy_socket_code(self):
+    def test_paper_runner_has_no_phone_socket_or_local_fallback(self):
         main = Path("main.py").read_text(encoding="utf-8")
         start = main.index("    def _paper_stream_worker(self, symbol, builder, engine):")
         end = main.index("    def update_live_price_chart", start)
         method = main[start:end]
-        dispatch = method.index("return self._server_only_paper_stream_worker(symbol, builder, engine)")
-        legacy_socket = method.find("import websocket")
-        self.assertGreaterEqual(legacy_socket, 0)
-        self.assertLess(dispatch, legacy_socket)
+        self.assertIn("return self._server_only_paper_stream_worker(symbol, builder, engine)", method)
+        self.assertNotIn("import websocket", method)
+        self.assertNotIn("BROADCAST_URL", method)
         self.assertIn("def _server_only_paper_stream_worker", main)
         self.assertIn("android_websocket_disabled=True", main)
         self.assertIn("local_candle_fallback=False", main)
@@ -44,6 +43,15 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertNotIn("ReadOnlyMarketDataWorker", service)
         self.assertNotIn("load_latest_contiguous_candles", service)
         self.assertNotIn("candle_archive", service)
+
+    def test_worker_shadow_diagnostics_never_read_local_candles(self):
+        main = Path("main.py").read_text(encoding="utf-8")
+        start = main.index("# Read-only Worker diagnostics.")
+        end = main.index("# Restore the saved mode.", start)
+        startup = main[start:end]
+        self.assertIn("WorkerShadowMonitor(shadow_path)", startup)
+        self.assertNotIn("local_candles_provider", startup)
+        self.assertNotIn("load_latest_contiguous_candles", startup)
 
     def test_background_service_config_contains_no_local_candle_paths(self):
         main = Path("main.py").read_text(encoding="utf-8")
