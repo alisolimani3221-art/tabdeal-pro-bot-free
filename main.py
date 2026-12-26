@@ -3358,6 +3358,7 @@ class FuturesAnalyzerApp(App):
         position_entry_closed_open = None
         last_scanned_closed_open = None
         last_technical = None
+        last_scan_monotonic = None
         last_status_publish = 0.0
 
         self._update_engine_health(
@@ -3554,6 +3555,7 @@ class FuturesAnalyzerApp(App):
                     result = engine.process_scan([technical])
                     self._persist_paper_engine_state(engine)
                     last_scanned_closed_open = last_closed_open
+                    last_scan_monotonic = time.monotonic()
                     last_technical = technical
 
                     events = result.get("events", [])
@@ -3603,7 +3605,7 @@ class FuturesAnalyzerApp(App):
                     contiguous_closed_candles=int(builder_status.get("contiguous_closed_candles", 0)),
                     candle_count=int(builder_status.get("contiguous_closed_candles", 0)),
                     retained_closed_candle_count=int(builder_status.get("closed_candles", 0)),
-                    last_scan_at=time.monotonic() if should_scan else None,
+                    last_scan_at=last_scan_monotonic,
                     candidate_count=1 if should_scan else 0,
                     candidate_symbols=[symbol],
                     last_server_trade_time_ms=state.get("last_trade_time_ms"),
