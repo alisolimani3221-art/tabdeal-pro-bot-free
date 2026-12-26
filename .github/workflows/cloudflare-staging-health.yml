@@ -39,7 +39,7 @@ jobs:
           curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/readiness?gh_run=${GITHUB_RUN_ID}" | tee readiness.json
           echo
           echo "=== CANDLES (limit=30) ==="
-          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/candles?interval=1m&limit=30&gh_run=${GITHUB_RUN_ID}" | tee candles.json
+          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/candles?interval=1m&limit=60&gh_run=${GITHUB_RUN_ID}" | tee candles.json
           echo
       - name: Upload read-only diagnostic snapshots
         if: always()
