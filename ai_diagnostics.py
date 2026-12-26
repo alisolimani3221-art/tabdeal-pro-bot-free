@@ -922,6 +922,19 @@ def build_engine_health_report_lines(app):
     lines = [
         "سلامت جریان معاملات: " + value("health_state", "UNKNOWN"),
         "مرحله کاری موتور: " + value("worker_phase"),
+        "منبع کندل موتور: " + (
+            "فقط سرور Cloudflare" if health.get("server_only") is True
+            else value("candle_source", "not recorded")
+        ),
+        "اتصال upstream سرور: " + value("upstream_connected", "false"),
+        "آمادگی داده سرور: " + value("ready", "false"),
+        "استفاده از fallback محلی: " + value("local_candle_fallback", "false"),
+        "WebSocket گوشی برای کندل: " + (
+            "غیرفعال" if health.get("android_websocket_disabled") is True
+            else value("websocket_connected", "false")
+        ),
+        "آخرین قیمت سرور: " + value("server_last_price"),
+        "عمر آخرین معامله سرور (ثانیه): " + age("server_last_trade_age_seconds"),
         "مسیر اتصال WebSocket: " + value("transport_route", "default_proxy_policy"),
         "اتصال WebSocket: " + value("websocket_connected", "false"),
         "منبع اعتماد TLS موتور: " + value("tls_trust_source", "not_initialized"),
@@ -980,7 +993,11 @@ def build_engine_health_report_lines(app):
         "نماد موقعیت بازیابی‌شده: " + value("recovered_position_symbol", "ندارد"),
         "سن آخرین ذخیرهٔ موقعیت بازیابی‌شده (ثانیه): " + age("persisted_position_checkpoint_age_seconds"),
         "نیاز به بستن موقعیت هنگام بازیابی: " + value("persisted_position_recovery_requires_flatten", "ثبت نشده"),
-        "وضعیت بازیابی کندل‌های ازدست‌رفته: مسیر عمومی معتبر تاریخچه هنوز تأیید نشده؛ کندل ساختگی تولید نمی‌شود و پس از شکاف واقعی ۲۳ کندل تازه لازم است.",
+        "وضعیت بازیابی کندل‌های ازدست‌رفته: " + (
+            "تاریخچه فقط از سرور دریافت می‌شود؛ هنگام قطع یا نامعتبر بودن سرور، تحلیل و ورود متوقف می‌شود و fallback محلی وجود ندارد."
+            if health.get("server_only") is True else
+            "مسیر عمومی معتبر تاریخچه هنوز تأیید نشده؛ کندل ساختگی تولید نمی‌شود."
+        ),
         "تأیید نماد موقعیت در فهرست صرافی: " + value("recovered_position_symbol_verified", "ثبت نشده"),
         "علت انتخاب/رد اشتراک نماد موقعیت: " + value("subscription_selection_reason", "ثبت نشده"),
         "نمادهای تحت پایش موتور: " + (
@@ -1008,7 +1025,8 @@ def build_engine_health_report_lines(app):
                 )
             )
         ),
-        "عمر اتصال WebSocket (ثانیه): " + age("connected_age_seconds"),
+        ("عمر اتصال Worker (ثانیه): " if health.get("server_only") is True
+         else "عمر اتصال WebSocket (ثانیه): ") + age("connected_age_seconds"),
         "آخرین خطای جریان: " + value("last_stream_error", "ندارد")[:240],
     ]
     # This collector is deliberately independent of the paper engine and its
@@ -1019,7 +1037,11 @@ def build_engine_health_report_lines(app):
         "وضعیت سرویس جمع‌آوری پس‌زمینه: " + standby["state"],
         "جزئیات سرویس جمع‌آوری پس‌زمینه: " + (standby["detail"] or "ثبت نشده"),
         "مرحله واقعی کارگر سرویس: " + standby["worker_phase"],
-        "اتصال WebSocket سرویس: " + str(standby["websocket_connected"]),
+        "اتصال upstream سرویس: " + str(standby["upstream_connected"]),
+        "آمادگی تاریخچه سرور سرویس: " + str(standby["ready"]),
+        "کندل‌های پیوسته سرویس: {}/{}".format(
+            standby["contiguous_closed_candles"], standby["required_closed_candles"]
+        ),
         "پیام‌های دریافتی سرویس: " + str(standby["received_messages"]),
         "معاملات معتبر دریافت‌شده توسط سرویس: " + str(standby["valid_market_trades"]),
         "کندل‌های بسته‌شده سرویس: " + str(standby["closed_candles"]),
@@ -1039,7 +1061,17 @@ def build_engine_health_report_lines(app):
         "مرحله کارگر فقط داده: " + data["worker_phase"],
         "مسیر اتصال کارگر فقط داده: " + data.get("transport_route", "default_proxy_policy"),
         "رشته کارگر فقط داده زنده: " + str(data["thread_alive"]),
-        "اتصال WebSocket فقط داده: " + str(data["websocket_connected"]),
+        "منبع کارگر فقط داده: " + str(data.get("source", "not_recorded")),
+        "اتصال upstream فقط داده: " + str(data.get("upstream_connected", False)),
+        "آمادگی سرور فقط داده: " + str(data.get("ready", False)),
+        "کندل‌های پیوسته فقط داده: {}/{}".format(
+            data.get("builder_contiguous_closed_candles", 0), 23
+        ),
+        "قیمت سرور فقط داده: " + str(data.get("server_last_price", "ثبت نشده")),
+        "WebSocket گوشی فقط داده: " + (
+            "غیرفعال" if data.get("server_only") is True
+            else str(data["websocket_connected"])
+        ),
         "پیام‌های دریافتی کارگر فقط داده: " + str(data["received_messages"]),
         "تعداد ورود به callback پیام خام: " + str(data.get("message_callback_count", 0)),
         "طول آخرین فریم خام: " + str(data.get("last_frame_length", 0)),
