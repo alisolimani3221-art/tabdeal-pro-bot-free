@@ -5725,13 +5725,17 @@ class FuturesAnalyzerApp(App):
         state = monitor.snapshot()
         return (
             "status={}; ready={}; candles={}/{}; upstream_connected={}; "
-            "ready_sources={}; validated={}; conflicts={}; error={}"
+            "ready_sources={}; validated={}; local_compare={} "
+            "overlap={}/match={}/mismatch={}; conflicts={}; error={}"
         ).format(
             state.get("status"), state.get("ready"),
             state.get("contiguous_closed_candles"),
             state.get("required_closed_candles"),
             state.get("upstream_connected"), state.get("ready_sources"),
-            state.get("validated_candle_count"), state.get("conflict_count"),
+            state.get("validated_candle_count"),
+            state.get("local_comparison_status"),
+            state.get("local_overlap_count"), state.get("local_match_count"),
+            state.get("local_mismatch_count"), state.get("conflict_count"),
             state.get("error") or "none"
         )
 
@@ -5802,7 +5806,16 @@ class FuturesAnalyzerApp(App):
         try:
             if getattr(self, "worker_shadow_monitor", None) is None:
                 shadow_path = os.path.join(self.user_data_dir, "worker-shadow-state.json")
-                self.worker_shadow_monitor = WorkerShadowMonitor(shadow_path)
+                local_archive_path = os.path.join(
+                    self.user_data_dir, "closed-candles.sqlite3"
+                )
+                self.worker_shadow_monitor = WorkerShadowMonitor(
+                    shadow_path,
+                    local_candles_provider=lambda: load_latest_contiguous_candles(
+                        local_archive_path, "BTC_USDT", int(time.time() * 1000),
+                        interval_ms=60_000, limit=500
+                    ),
+                )
             self.worker_shadow_monitor.start()
         except Exception as shadow_exc:
             self.worker_shadow_start_error = "{}: {}".format(
