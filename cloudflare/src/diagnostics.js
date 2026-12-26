@@ -26,6 +26,11 @@ export function diagnoseStream(health, now = Date.now()) {
       certainty: "high", evidence: [health.last_error || "خطای سازندهٔ WebSocket ثبت شده است."],
       recommended_action: "خطای ساخت اتصال و محدودیت‌های خروجی محیط اجرا بررسی شود." };
   }
+  if (health.upstream === "disconnected" && d.last_disconnect_cause === "websocket_connect_timeout") {
+    return { code: "websocket_connect_timeout", title: "اتصال WebSocket ساخته شد اما در مهلت ۳۰ ثانیه‌ای باز نشد",
+      certainty: "high", evidence: ["رویداد open تا پایان مهلت اتصال ثبت نشده است.", health.last_error || "مهلت اتصال به پایان رسیده است."],
+      recommended_action: "دسترس‌پذیری میزبان و برقراری WebSocket خروجی از محیط Worker بررسی شود؛ علت شبکه‌ای دقیق بدون لاگ دو سمت قابل تعیین نیست." };
+  }
   if (health.upstream === "disconnected" && d.last_close_code === 1006) {
     return { code: "abnormal_websocket_close", title: "اتصال با بسته‌شدن غیرعادی خاتمه یافته است",
       certainty: "high", evidence: ["کد بسته‌شدن 1006 (بدون close handshake)", d.last_close_reason ? `دلیل ثبت‌شده: ${d.last_close_reason}` : "سرور مقابل دلیل متنی ارسال نکرده است."],
