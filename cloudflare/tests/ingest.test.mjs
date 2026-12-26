@@ -352,3 +352,35 @@ test('alarm diagnostics count and timestamp survive reconstruction', async () =>
   assert.equal(restored.diagnostics.alarm_count, 1);
   assert.ok(Number.isSafeInteger(restored.diagnostics.last_alarm_time_ms));
 });
+
+test('Durable Object reconstruction keeps the interrupted minute partial until a full minute is observed', async () => {
+  const { ctx, inserted } = makeContext();
+  const minute = 1_800_000_000_000;
+  const first = new BtcCandleDurableObject(ctx, {});
+  await first.restorePromise;
+  first.sessionId = 'before-restart';
+  first.current = {
+    open_time_ms: minute, open: 100, high: 102, low: 99, close: 101, volume: 1.5,
+    first_trade_time_ms: minute + 1_000, last_trade_time_ms: minute + 40_000,
+    partial: false, sequences: [], source_session: 'before-restart'
+  };
+  await ctx.storage.put('current_candle', first.current);
+
+  const restored = new BtcCandleDurableObject(ctx, {});
+  await restored.restorePromise;
+  assert.equal(restored.current.partial, true);
+
+  restored.sessionId = 'after-restart';
+  restored.connectionOpenedAtMs = minute + 45_000;
+  await restored.onMessage(trade(minute + 50_000, '103'), minute + 50_000);
+  assert.equal(restored.current.partial, true);
+
+  await restored.onMessage(trade(minute + 60_000 + 5_000, '104'), minute + 60_000 + 5_000);
+  assert.equal(restored.current.partial, false);
+  assert.equal(inserted.length, 0); // interrupted minute is never certified
+
+  await restored.onMessage(trade(minute + 120_000 + 5_000, '105'), minute + 120_000 + 5_000);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0][0], minute + 60_000);
+  assert.equal(inserted[0][8], 'after-restart');
+});
