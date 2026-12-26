@@ -19,6 +19,16 @@ test("diagnosis identifies invalid payloads when messages arrive but trades are 
   assert.match(result.evidence.join(" "), /symbol_mismatch/);
 });
 
+test("diagnosis does not mistake non-trade websocket frames for rejected trades", () => {
+  const result = diagnoseStream({ upstream: "connected", reconnect_failures: 0,
+    last_accepted_trade_time_ms: Date.now() - 60_000,
+    socket_diagnostics: { last_message_time_ms: Date.now(), invalid_message_count: 12,
+      last_invalid_message_reason: "missing_trade_object",
+      trade_validation_rejection_count: 0, last_trade_validation_rejection_reason: null } });
+  assert.equal(result.code, "insufficient_evidence");
+  assert.notEqual(result.code, "message_validation_rejection");
+});
+
 test("diagnosis reports healthy stream only when the latest trade is fresh", () => {
   const result = diagnoseStream({ upstream: "connected", reconnect_failures: 0,
     last_accepted_trade_time_ms: Date.now(), socket_diagnostics: {} });
