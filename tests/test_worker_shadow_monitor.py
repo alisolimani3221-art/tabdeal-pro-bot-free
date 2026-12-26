@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from worker_shadow_monitor import WorkerShadowMonitor
 
+# Regression: readiness totals may exceed the endpoint's capped response window.
+
 
 class FakeResponse:
     def __init__(self, payload):
