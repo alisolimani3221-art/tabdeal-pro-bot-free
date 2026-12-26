@@ -202,6 +202,9 @@ class WorkerShadowMonitor:
                 raise ValueError("Worker readiness counts are invalid")
             if readiness.get("ready") is True and contiguous < 23:
                 raise ValueError("Worker ready flag contradicts candle count")
+            upstream_connected = readiness.get("upstream_connected")
+            if readiness.get("ready") is True and upstream_connected is not True:
+                raise ValueError("Worker ready flag contradicts upstream connection state")
             if len(validated) < contiguous:
                 raise ValueError(
                     "Worker readiness/candles mismatch: readiness reports {} contiguous "
