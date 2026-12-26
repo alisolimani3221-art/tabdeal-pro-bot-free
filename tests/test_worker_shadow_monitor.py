@@ -19,6 +19,19 @@ class FakeResponse:
         return self.payload
 
 
+def _server_candle_payload(start_open_time_ms, count=23):
+    rows = []
+    for index in range(count):
+        stamp = start_open_time_ms + index * 60_000
+        rows.append({
+            "open_time_ms": stamp, "open": 100.0, "high": 102.0,
+            "low": 99.0, "close": 101.0, "volume": 5.0,
+        })
+    return {
+        "symbol": "BTC_USDT", "interval": "1m", "candles": rows,
+    }
+
+
 class WorkerShadowMonitorTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -35,19 +48,12 @@ class WorkerShadowMonitorTests(unittest.TestCase):
             "required_closed_candles": 23, "contiguous_closed_candles": 23,
             "ready": True, "upstream_connected": True,
             "ready_sources": ["primary", "backup"],
-            "last_closed_open_time_ms": 1_798_272_000_000,
+            "last_closed_open_time_ms": closed_minute,
             "conflict_count": 0, "source_conflict_count": 0,
             "rejected": {"primary": 0, "backup": 0},
         }
         closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
-        candles = {
-            "symbol": "BTC_USDT", "interval": "1m",
-            "candles": [{
-                "open_time_ms": closed_minute, "open": 100.0,
-                "high": 102.0, "low": 99.0, "close": 101.0,
-                "volume": 5.0,
-            }],
-        }
+        candles = _server_candle_payload(closed_minute - 22 * 60_000)
         get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
         state = self.monitor.poll_once()
         self.assertEqual(get.call_count, 2)
@@ -69,13 +75,7 @@ class WorkerShadowMonitorTests(unittest.TestCase):
             "ready_sources": ["primary"],
         }
         row = [closed_minute, 100.0, 102.0, 99.0, 101.0, 5.0]
-        candles = {
-            "symbol": "BTC_USDT", "interval": "1m",
-            "candles": [{
-                "open_time_ms": row[0], "open": row[1], "high": row[2],
-                "low": row[3], "close": row[4], "volume": row[5],
-            }],
-        }
+        candles = _server_candle_payload(closed_minute - 22 * 60_000)
         get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
         monitor = WorkerShadowMonitor(
             self.path, local_candles_provider=lambda: [row]
@@ -95,13 +95,7 @@ class WorkerShadowMonitorTests(unittest.TestCase):
             "ready": True, "upstream_connected": True,
             "ready_sources": ["primary"],
         }
-        candles = {
-            "symbol": "BTC_USDT", "interval": "1m",
-            "candles": [{
-                "open_time_ms": closed_minute, "open": 100.0, "high": 102.0,
-                "low": 99.0, "close": 101.0, "volume": 5.0,
-            }],
-        }
+        candles = _server_candle_payload(closed_minute - 22 * 60_000)
         get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
         local = [closed_minute, 100.0, 102.0, 99.0, 100.5, 5.0]
         monitor = WorkerShadowMonitor(
@@ -112,6 +106,24 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         self.assertEqual(state["local_comparison_status"], "mismatch")
         self.assertEqual(state["local_overlap_count"], 1)
         self.assertEqual(state["local_mismatch_count"], 1)
+        self.assertTrue(state["local_trading_feed_unchanged"])
+
+    @patch("worker_shadow_monitor.requests.get")
+    def test_rejects_readiness_that_claims_more_candles_than_endpoint_returns(self, get):
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
+        readiness = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "required_closed_candles": 23, "contiguous_closed_candles": 23,
+            "ready": True, "upstream_connected": True,
+            "last_closed_open_time_ms": closed_minute,
+        }
+        get.side_effect = [
+            FakeResponse(readiness),
+            FakeResponse(_server_candle_payload(closed_minute, count=1)),
+        ]
+        state = self.monitor.poll_once()
+        self.assertEqual(state["status"], "error")
+        self.assertIn("readiness/candles mismatch", state["error"])
         self.assertTrue(state["local_trading_feed_unchanged"])
 
     @patch("worker_shadow_monitor.requests.get")
