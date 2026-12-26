@@ -108,6 +108,11 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         self.assertEqual(state["local_comparison_status"], "mismatch")
         self.assertEqual(state["local_overlap_count"], 1)
         self.assertEqual(state["local_mismatch_count"], 1)
+        self.assertEqual(state["local_mismatch_fields"]["close"], 1)
+        self.assertEqual(state["local_mismatch_fields"]["open"], 0)
+        self.assertEqual(state["local_mismatch_examples"][0]["different_fields"]["close"], {
+            "server": 101.0, "local": 100.5,
+        })
         self.assertTrue(state["local_trading_feed_unchanged"])
 
     @patch("worker_shadow_monitor.requests.get")
