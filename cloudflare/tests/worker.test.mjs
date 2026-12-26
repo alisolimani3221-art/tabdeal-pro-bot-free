@@ -186,7 +186,18 @@ test("backup keeps readiness available during primary Durable Object fetch failu
       const url = new URL(request);
       const value = values[id];
       if (url.pathname === "/health") return Response.json(value.health);
-      if (url.pathname === "/candles") return Response.json({ candles: value.candles });
+      if (url.pathname === "/candles") {
+        const serverTime = Date.now();
+        const open = Math.floor(serverTime / 60_000) * 60_000;
+        const lastTrade = Math.max(open + 1_000, serverTime - 1_000);
+        return Response.json({ candles: value.candles,
+          forming_candle: { open_time_ms: open, open: 100, high: 105, low: 98, close: 103,
+            volume: 2, first_trade_time_ms: open + 500, last_trade_time_ms: lastTrade,
+            partial: false, source_session: "backup-live" },
+          last_price: 103, last_trade_time_ms: lastTrade,
+          upstream_connected: value.health.upstream === "connected", server_time_ms: serverTime
+        });
+      }
       return Response.json({ ok: true });
     } })
   } };
