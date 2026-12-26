@@ -68,6 +68,7 @@ class ServerCandleFeedTests(unittest.TestCase):
         state = self.feed.poll_once()
         self.assertTrue(state["ready"])
         self.assertTrue(state["server_only"])
+        self.assertEqual(state["server_time_ms"], self.now + 2_500)
         self.assertEqual(state["closed_candles"], 23)
         self.assertEqual(self.builder.closed[-1][0], self.last_closed)
         self.assertEqual(self.builder.current["open_time"], self.now)
