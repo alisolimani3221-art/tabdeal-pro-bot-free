@@ -157,11 +157,11 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_paper_engine_safety_halt_preserves_server_candle_collector(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
-        worker_end = source.index("\\n    def update_live_price_chart", worker_start)
+        worker_end = source.index("\n    def update_live_price_chart", worker_start)
         worker = source[worker_start:worker_end]
         self.assertIn("return self._server_only_paper_stream_worker(symbol, builder, engine)", worker)
         server_start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
-        server_end = source.index("\\n    def _paper_stream_worker", server_start)
+        server_end = source.index("\n    def _paper_stream_worker", server_start)
         server_runner = source[server_start:server_end]
         self.assertIn('worker_phase="halted_by_safety"', server_runner)
         self.assertNotIn("worker.stop(", server_runner)
@@ -171,7 +171,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_terminal_paper_halts_do_not_stop_server_feed(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         server_start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
-        server_end = source.index("\\n    def _paper_stream_worker", server_start)
+        server_end = source.index("\n    def _paper_stream_worker", server_start)
         server_runner = source[server_start:server_end]
         self.assertIn('worker_phase="halted_by_safety"', server_runner)
         self.assertIn("return", server_runner)
@@ -181,7 +181,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_server_feed_stale_snapshot_blocks_paper_engine(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
-        end = source.index("\\n    def _paper_stream_worker", start)
+        end = source.index("\n    def _paper_stream_worker", start)
         runner = source[start:end]
         self.assertIn('state.get("ready") is True', runner)
         self.assertIn('state.get("upstream_connected") is True', runner)
@@ -772,7 +772,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_restored_paper_position_is_reconciled_only_from_server_data(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
-        end = source.index("\\n    def _paper_stream_worker", start)
+        end = source.index("\n    def _paper_stream_worker", start)
         runner = source[start:end]
         self.assertIn('engine.position.get("symbol", "")', runner)
         self.assertIn("blocked_server_symbol_mismatch", runner)
@@ -794,7 +794,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_open_position_protection_uses_fresh_server_mark_only(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
-        end = source.index("\\n    def _paper_stream_worker", start)
+        end = source.index("\n    def _paper_stream_worker", start)
         runner = source[start:end]
         self.assertIn("last_success_ms", runner)
         self.assertIn("now_ms - success_ms <= 10_000", runner)
@@ -1129,12 +1129,12 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
     def test_paper_engine_consumes_server_only_candle_feed_without_socket_handoff(self):
         source = Path("main.py").read_text(encoding="utf-8")
         worker_start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
-        worker_end = source.index("\\n    def ", worker_start + 10)
+        worker_end = source.index("\n    def ", worker_start + 10)
         worker = source[worker_start:worker_end]
         self.assertIn("return self._server_only_paper_stream_worker(symbol, builder, engine)", worker)
         self.assertNotIn("websocket", worker.lower())
         server_start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
-        server_end = source.index("\\n    def _paper_stream_worker", server_start)
+        server_end = source.index("\n    def _paper_stream_worker", server_start)
         server_runner = source[server_start:server_end]
         self.assertIn("worker.status()", server_runner)
         self.assertIn("engine.process_scan([technical])", server_runner)
