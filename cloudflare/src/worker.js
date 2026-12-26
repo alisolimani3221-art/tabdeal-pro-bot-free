@@ -94,6 +94,47 @@ function sourceReady(health, now = Date.now()) {
   });
 }
 
+function selectLiveSnapshot(results, allowedSources = STREAMS, now = Date.now()) {
+  const valid = [];
+  for (const name of allowedSources) {
+    const result = results[name];
+    const data = result?.ok ? result.data : null;
+    const candle = data?.forming_candle;
+    const serverTime = data?.server_time_ms;
+    const lastTrade = data?.last_trade_time_ms;
+    const price = data?.last_price;
+    if (!data || data.upstream_connected !== true || !candle ||
+        candle.partial !== false || !Number.isSafeInteger(serverTime) ||
+        !Number.isSafeInteger(lastTrade) || !Number.isFinite(price) || price <= 0) continue;
+    const openTime = candle.open_time_ms;
+    const firstTrade = candle.first_trade_time_ms;
+    const candleLastTrade = candle.last_trade_time_ms;
+    const values = [candle.open, candle.high, candle.low, candle.close, candle.volume];
+    if (!Number.isSafeInteger(openTime) || openTime % 60_000 !== 0 ||
+        openTime !== Math.floor(serverTime / 60_000) * 60_000 ||
+        !Number.isSafeInteger(firstTrade) || !Number.isSafeInteger(candleLastTrade) ||
+        firstTrade < openTime || candleLastTrade < firstTrade ||
+        candleLastTrade >= openTime + 60_000 || lastTrade !== candleLastTrade ||
+        serverTime - lastTrade > 30_000 || serverTime - lastTrade < -5_000 ||
+        !values.every((value) => Number.isFinite(value) && value > 0)) continue;
+    const [open, high, low, close, volume] = values;
+    if (low > Math.min(open, close) || high < Math.max(open, close) ||
+        low > high || Math.abs(price - close) > Math.max(1e-8, Math.abs(close) * 1e-8)) continue;
+    valid.push({
+      source: name,
+      forming_candle: { open_time_ms: openTime, open, high, low, close, volume,
+        first_trade_time_ms: firstTrade, last_trade_time_ms: candleLastTrade,
+        partial: false, source_session: candle.source_session || null },
+      last_price: price,
+      last_trade_time_ms: lastTrade,
+      upstream_connected: true,
+      server_time_ms: serverTime
+    });
+  }
+  const selected = valid.find((item) => item.source === "primary") || valid[0] || null;
+  return selected ? { ...selected, ready_sources: valid.map((item) => item.source) } : null;
+}
+
 function diagnoseRedundantStreams(health, now = Date.now()) {
   const ready = sourceReady(health, now);
   const names = STREAMS.filter((name) => health.streams[name].upstream === "connected");
@@ -154,10 +195,17 @@ export default {
       if (limit < 1 || limit > MAX_LIMIT) return json({ error: "limit_out_of_range", max: MAX_LIMIT }, 400);
       const result = await readMergedCandles(env, limit);
       if (!result.ok) return json({ error: "all_streams_unavailable" }, 503);
+      const live = selectLiveSnapshot(result.results);
       return json({ symbol: SYMBOL, interval: "1m", ordering: "ascending",
         candles: result.merged.candles, conflicts: result.merged.conflicts,
         source_conflicts: result.merged.source_conflicts,
-        rejected: result.merged.rejected, sources: Object.fromEntries(STREAMS.map((name) => [name, result.results[name].ok ? "available" : result.results[name].error]))
+        rejected: result.merged.rejected, sources: Object.fromEntries(STREAMS.map((name) => [name, result.results[name].ok ? "available" : result.results[name].error])),
+        forming_candle: live?.forming_candle || null,
+        last_price: live?.last_price ?? null,
+        last_trade_time_ms: live?.last_trade_time_ms ?? null,
+        upstream_connected: Boolean(live),
+        live_source: live?.source || null,
+        server_time_ms: live?.server_time_ms || Date.now()
       });
     }
     if (url.pathname === `/v1/markets/${SYMBOL}/readiness`) {
@@ -170,18 +218,27 @@ export default {
       const health = aggregateHealth(healthResults);
       const readySources = sourceReady(health);
       const contiguous = candleResult.merged.contiguous_closed_candles;
+      const lastClosedOpen = candleResult.merged.candles.length
+        ? candleResult.merged.candles[candleResult.merged.candles.length - 1].open_time_ms : null;
+      const live = selectLiveSnapshot(candleResult.results, readySources);
+      const adjacentLive = Boolean(live && Number.isSafeInteger(lastClosedOpen) &&
+        live.forming_candle.open_time_ms === lastClosedOpen + 60_000);
       return json({
         symbol: SYMBOL, interval: "1m", required_closed_candles: 23,
         contiguous_closed_candles: contiguous,
-        ready: contiguous >= 23 && readySources.length > 0,
-        upstream_connected: readySources.length > 0,
-        ready_sources: readySources,
-        last_accepted_trade_time_ms: health.last_accepted_trade_time_ms,
+        ready: contiguous >= 23 && adjacentLive,
+        upstream_connected: adjacentLive,
+        ready_sources: adjacentLive ? live.ready_sources : [],
+        last_accepted_trade_time_ms: adjacentLive ? live.last_trade_time_ms : health.last_accepted_trade_time_ms,
+        forming_candle: adjacentLive ? live.forming_candle : null,
+        last_price: adjacentLive ? live.last_price : null,
+        last_trade_time_ms: adjacentLive ? live.last_trade_time_ms : null,
+        server_time_ms: live?.server_time_ms || Date.now(),
+        live_source: adjacentLive ? live.source : null,
         conflict_count: candleResult.merged.conflicts.length,
         source_conflict_count: candleResult.merged.source_conflicts.length,
         rejected: candleResult.merged.rejected,
-        last_closed_open_time_ms: candleResult.merged.candles.length
-          ? candleResult.merged.candles[candleResult.merged.candles.length - 1].open_time_ms : null
+        last_closed_open_time_ms: lastClosedOpen
       });
     }
     return json({ error: "not_found" }, 404);
