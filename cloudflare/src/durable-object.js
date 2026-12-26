@@ -27,7 +27,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       first_trade_time_ms INTEGER NOT NULL, last_trade_time_ms INTEGER NOT NULL,
       source_session TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('complete'))
     )`);
-    this.current = null; this.socket = null; this.connected = false; this.connecting = false;
+    this.current = null; this.socket = null; this.connected = false; this.connecting = false; this.closing = false;
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
     this.messageQueue = Promise.resolve();
@@ -101,7 +101,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   }
 
   ensureConnected() {
-    if (this.connected || this.connecting) return;
+    if (this.connected || this.connecting || this.closing) return;
     this.connecting = true; this.manualRotation = false;
     try {
       const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
@@ -171,21 +171,27 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.socket = null;
     this.connected = false;
     this.connecting = false;
+    this.closing = true;
 
-    // Drain any message already being processed before marking the active
-    // candle partial. Queued-but-not-started messages now fail the ownership
-    // check in queueSocketMessage.
-    await this.messageQueue;
-    await this.saveDiagnostics({
-      last_close_time_ms: Date.now(),
-      last_close_code: Number.isInteger(event.code) ? event.code : null,
-      last_close_reason: typeof event.reason === "string" ? event.reason.slice(0, 160) : null,
-      last_close_was_clean: typeof event.wasClean === "boolean" ? event.wasClean : null,
-      last_disconnect_cause: this.manualRotation ? "manual_rotation" : "upstream_close"
-    });
-    if (this.current) {
-      this.current.partial = true;
-      await this.ctx.storage.put("current_candle", this.current);
+    // Prevent a public read from opening a replacement socket while the old
+    // socket's queued messages and partial-candle persistence are draining.
+    try {
+      await this.messageQueue;
+      await this.saveDiagnostics({
+        last_close_time_ms: Date.now(),
+        last_close_code: Number.isInteger(event.code) ? event.code : null,
+        last_close_reason: typeof event.reason === "string" ? event.reason.slice(0, 160) : null,
+        last_close_was_clean: typeof event.wasClean === "boolean" ? event.wasClean : null,
+        last_disconnect_cause: this.manualRotation ? "manual_rotation" : "upstream_close"
+      });
+      if (this.current) {
+        this.current.partial = true;
+        await this.ctx.storage.put("current_candle", this.current);
+      }
+    } catch {
+      this.lastError = "socket_close_cleanup_failed";
+    } finally {
+      this.closing = false;
     }
     if (!this.manualRotation) this.scheduleReconnect();
   }
