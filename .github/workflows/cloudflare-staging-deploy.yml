@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - cloudflare-btc-candle-ingest-design-20261225
+      - cloudflare-diagnostics-durable-counters-20261225
     paths:
       - "cloudflare/**"
       - ".github/workflows/cloudflare-staging-deploy.yml"
 
 jobs:
   deploy-staging:
-    if: github.ref == 'refs/heads/cloudflare-btc-candle-ingest-design-20261225'
+    if: github.ref == 'refs/heads/cloudflare-diagnostics-durable-counters-20261225'
     runs-on: ubuntu-latest
     environment: staging
     defaults:
@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: cloudflare-btc-candle-ingest-design-20261225
+          ref: cloudflare-diagnostics-durable-counters-20261225
       - uses: actions/setup-node@v4
         with:
           node-version: 22
