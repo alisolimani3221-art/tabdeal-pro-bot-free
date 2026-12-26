@@ -15,6 +15,15 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertIn('self.auto_candle_archive_path = None', method)
         self.assertIn('self.auto_candle_cache_path = None', method)
 
+    def test_server_feed_starts_with_an_empty_builder_not_old_local_history(self):
+        main = Path("main.py").read_text(encoding="utf-8")
+        start = main.index("    def start_read_only_market_data(self):")
+        end = main.index("    def stop_read_only_market_data", start)
+        method = main[start:end]
+        self.assertIn("builder = TradeCandleBuilder(symbol, max_candles=2000)", method)
+        self.assertNotIn("previous_builder", method)
+        self.assertIn("first valid Worker snapshot is the only source", method)
+
     def test_paper_runner_has_no_phone_socket_or_local_fallback(self):
         main = Path("main.py").read_text(encoding="utf-8")
         start = main.index("    def _paper_stream_worker(self, symbol, builder, engine):")
