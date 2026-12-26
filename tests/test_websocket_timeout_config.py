@@ -20,9 +20,9 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         )
 
 
-    def test_paper_runner_uses_shared_worker_without_second_socket(self):
+    def test_paper_runner_uses_server_http_feed_without_phone_socket(self):
         main_source = Path("main.py").read_text(encoding="utf-8")
-        worker_source = Path("market_data_worker.py").read_text(encoding="utf-8")
+        feed_source = Path("server_candle_feed.py").read_text(encoding="utf-8")
         tree = ast.parse(main_source)
         direct_connects = [
             node for node in ast.walk(tree)
@@ -34,14 +34,11 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         ]
         self.assertEqual(direct_connects, [])
         self.assertNotIn("websocket.WebSocket(", main_source)
-        self.assertIn("shared_market_worker.add_event_listener", main_source)
-        self.assertIn("shared_market_worker.set_subscription_symbols", main_source)
-        self.assertIn("shared_event_queue", main_source)
-        self.assertIn("app.run_forever(**run_options)", worker_source)
-        self.assertIn('"sslopt": ssl_options', worker_source)
-        self.assertIn('"ping_interval": 30', worker_source)
-        self.assertIn('"ping_timeout": 20', worker_source)
-        self.assertIn("tabdeal_websocket_ssl_options_with_diagnostics", worker_source)
+        self.assertIn("ServerCandleFeed", main_source)
+        self.assertIn("requests.get(", feed_source)
+        self.assertIn("validate_closed_candles", feed_source)
+        self.assertIn("Fail closed", feed_source)
+        self.assertNotIn("BROADCAST_URL", main_source)
 
     def test_market_data_worker_uses_trade_watchdog_and_owns_ping_pong(self):
         main_source = Path("main.py").read_text(encoding="utf-8")
