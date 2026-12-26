@@ -3,6 +3,11 @@ export function diagnoseStream(health, now = Date.now()) {
   const age = (value) => Number.isSafeInteger(value) ? Math.max(0, now - value) : null;
   const messageAge = age(d.last_message_time_ms);
   const tradeAge = age(health.last_accepted_trade_time_ms);
+  const tradeValidationReasons = new Set(["invalid_or_missing_symbol", "symbol_mismatch", "invalid_price_or_quantity", "invalid_timestamp", "stale_or_future_trade", "invalid_sequence"]);
+  const tradeRejectionCount = Number.isSafeInteger(d.trade_validation_rejection_count)
+    ? d.trade_validation_rejection_count
+    : (tradeValidationReasons.has(d.last_invalid_message_reason) ? Number(d.invalid_message_count) || 0 : 0);
+  const tradeRejectionReason = d.last_trade_validation_rejection_reason || (tradeValidationReasons.has(d.last_invalid_message_reason) ? d.last_invalid_message_reason : null);
   const base = { code: "insufficient_evidence", title: "شواهد کافی برای تعیین علت قطعی وجود ندارد",
     certainty: "low", evidence: [], recommended_action: "گزارش‌های بعدی را جمع‌آوری کنید؛ اتصال را بی‌دلیل راه‌اندازی مجدد نکنید." };
 
@@ -11,9 +16,9 @@ export function diagnoseStream(health, now = Date.now()) {
       certainty: "medium", evidence: [`سن آخرین پیام: ${messageAge === null ? "نامشخص" : Math.round(messageAge / 1000) + " ثانیه"}`, `سن آخرین معامله معتبر: ${Math.round(tradeAge / 1000)} ثانیه`],
       recommended_action: "وضعیت منبع و سکوت WebSocket بررسی شود؛ علت سمت سرویس‌دهنده بدون لاگ آن قابل اثبات نیست." };
   }
-  if (health.upstream === "connected" && d.invalid_message_count > 0 && tradeAge !== null && tradeAge > 30_000) {
+  if (health.upstream === "connected" && tradeRejectionCount > 0 && tradeRejectionReason && tradeAge !== null && tradeAge > 30_000) {
     return { code: "message_validation_rejection", title: "پیام دریافت می‌شود اما دادهٔ معامله پذیرفته نمی‌شود",
-      certainty: "high", evidence: [`آخرین علت رد پیام: ${d.last_invalid_message_reason || "نامشخص"}`, `تعداد پیام‌های ردشده: ${d.invalid_message_count}`],
+      certainty: "high", evidence: [`آخرین علت رد معامله: ${tradeRejectionReason || "نامشخص"}`, `تعداد پیام‌های معاملاتی نامعتبر: ${tradeRejectionCount}`],
       recommended_action: "قالب پیام یا فیلدهای نماد، قیمت، مقدار و زمان با پیام واقعی منبع تطبیق داده شود." };
   }
   if (health.upstream === "disconnected" && d.last_disconnect_cause === "websocket_constructor_error") {
