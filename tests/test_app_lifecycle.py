@@ -960,7 +960,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             os.path.join(self.temp.name, "market-monitor-intent.json")
         )
         self.assertEqual(intent["mode"], "paper_monitor")
-        self.assertIn("اتصال تکراری ساخته نشد", app.update_auto_status.call_args.args[0])
+        self.assertIn("درخواست تکراری ساخته نشد", app.update_auto_status.call_args.args[0])
 
     def test_start_paper_button_explicitly_resumes_entries_on_existing_stream(self):
         app = LifecycleHarness(self.temp.name)
