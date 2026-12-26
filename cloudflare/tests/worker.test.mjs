@@ -209,3 +209,41 @@ test("candle API reports a quarantined source conflict instead of choosing a win
   assert.equal(body.conflicts.length, 1);
   assert.equal(body.conflicts[0].reason, "source_candle_conflict");
 });
+
+test("candle API preserves conflicts when every returned minute is quarantined", async () => {
+  const t = 1_800_000_000_000;
+  const primaryRows = Array.from({ length: 3 }, (_, i) => candle(t + i * 60_000));
+  const backupRows = primaryRows.map((row) => ({ ...row, close: row.close + 1 }));
+  const env = environment(
+    { health: healthy(), candles: primaryRows },
+    { health: healthy(), candles: backupRows }
+  );
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/candles?interval=1m&limit=2"
+  ), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.candles, []);
+  assert.deepEqual(body.conflicts.map((row) => row.open_time_ms), [t + 60_000, t + 120_000]);
+});
+
+test("candle API applies limit across mixed valid candles and conflict minutes", async () => {
+  const t = 1_800_000_000_000;
+  const primaryRows = [candle(t), candle(t + 60_000), candle(t + 120_000)];
+  const backupRows = [
+    candle(t),
+    candle(t + 60_000, { volume: 7 }),
+    candle(t + 120_000)
+  ];
+  const env = environment(
+    { health: healthy(), candles: primaryRows },
+    { health: healthy(), candles: backupRows }
+  );
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/candles?interval=1m&limit=2"
+  ), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.candles.map((row) => row.open_time_ms), [t + 120_000]);
+  assert.deepEqual(body.conflicts.map((row) => row.open_time_ms), [t + 60_000]);
+});
