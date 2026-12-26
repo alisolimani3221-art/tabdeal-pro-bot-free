@@ -53,6 +53,7 @@ class ServerCandleFeedTests(unittest.TestCase):
             "forming_candle": self.forming,
             "last_price": 124.5,
             "last_trade_time_ms": self.now + 2_000,
+            "server_time_ms": self.now + 2_500,
             "upstream_connected": True,
         }
         self.responses = [FakeResponse(self.readiness), FakeResponse(self.candles)]
