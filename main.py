@@ -3385,14 +3385,22 @@ class FuturesAnalyzerApp(App):
 
             local_now_ms = int(time.time() * 1000)
             success_ms = state.get("last_success_ms")
+            snapshot_recent = (
+                isinstance(success_ms, int)
+                and 0 <= local_now_ms - success_ms <= 10_000
+            )
             fresh = (
                 state.get("ready") is True
                 and state.get("upstream_connected") is True
-                and isinstance(success_ms, int)
-                and 0 <= local_now_ms - success_ms <= 10_000
+                and snapshot_recent
             )
             if not fresh:
-                data_gap_pending = True
+                # A single failed HTTP poll pauses analysis immediately, but
+                # only a sustained loss of fresh server data is treated as a
+                # position-continuity gap. This avoids needless flattening on
+                # one transient mobile-network timeout.
+                if not snapshot_recent:
+                    data_gap_pending = True
                 self._update_engine_health(
                     worker_phase="waiting_for_server_candles",
                     server_only=True,
