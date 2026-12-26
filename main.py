@@ -3362,7 +3362,13 @@ class FuturesAnalyzerApp(App):
         )
 
         while not self.auto_stop_event.is_set():
-            state = worker.status()
+            with worker._lock:
+                state = dict(worker._health)
+                builder_status = builder.status()
+                candles = builder.candles_for_analysis()
+                last_closed_open = (
+                    int(builder.closed[-1][0]) if builder.closed else None
+                )
             now_ms = int(time.time() * 1000)
             success_ms = state.get("last_success_ms")
             fresh = (
@@ -3406,7 +3412,7 @@ class FuturesAnalyzerApp(App):
                 last_closed_open = int(builder.closed[-1][0])
                 if not math.isfinite(price) or price <= 0:
                     raise ValueError("invalid server live mark")
-                if not builder.is_ready:
+                if builder_status.get("ready") is not True or last_closed_open is None:
                     raise ValueError("server candle builder is not ready")
                 if forming_open != last_closed_open + builder.interval_ms:
                     raise ValueError("server forming candle is not adjacent to history")
@@ -3463,7 +3469,6 @@ class FuturesAnalyzerApp(App):
                     return
 
             try:
-                candles = builder.candles_for_analysis()
                 technical = analyze_live_one_minute(candles)
                 if not isinstance(technical, dict):
                     raise ValueError("server candle analysis did not return a snapshot")
@@ -3510,7 +3515,6 @@ class FuturesAnalyzerApp(App):
                 if engine.position is None:
                     position_bucket_seen = None
 
-                builder_status = builder.status()
                 self._update_engine_health(
                     worker_phase="server_only_scanning",
                     server_only=True,
