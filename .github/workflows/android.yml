@@ -435,6 +435,94 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Verify live Cloudflare server-only BTC candle feed
+        if: github.ref == 'refs/heads/server-only-candle-feed-20261226'
+        timeout-minutes: 1
+        run: |
+          python - <<'PY'
+          import json
+          import math
+          import urllib.request
+
+          base = "https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
+          def get(path):
+              request = urllib.request.Request(
+                  base + path,
+                  headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+              )
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  if response.status != 200:
+                      raise SystemExit("Worker returned HTTP {}".format(response.status))
+                  payload = json.loads(response.read().decode("utf-8"))
+              if not isinstance(payload, dict):
+                  raise SystemExit("Worker response is not a JSON object")
+              return payload
+
+          readiness = get("/v1/markets/BTC_USDT/readiness")
+          candles = get("/v1/markets/BTC_USDT/candles?interval=1m&limit=500")
+          if readiness.get("symbol") != "BTC_USDT" or readiness.get("interval") != "1m":
+              raise SystemExit("Worker readiness symbol/interval mismatch")
+          if readiness.get("ready") is not True or readiness.get("upstream_connected") is not True:
+              raise SystemExit("Worker is not ready or upstream is disconnected: " + json.dumps(readiness))
+          if readiness.get("required_closed_candles") != 23:
+              raise SystemExit("Worker required candle count does not match app contract")
+          if not isinstance(readiness.get("contiguous_closed_candles"), int) or readiness["contiguous_closed_candles"] < 23:
+              raise SystemExit("Worker does not have 23 contiguous closed candles")
+          if candles.get("symbol") != "BTC_USDT" or candles.get("interval") != "1m":
+              raise SystemExit("Worker candle endpoint symbol/interval mismatch")
+          if candles.get("upstream_connected") is not True:
+              raise SystemExit("Worker candle endpoint reports disconnected upstream")
+          server_ms = candles.get("server_time_ms")
+          rows = candles.get("candles")
+          if not isinstance(server_ms, int) or not isinstance(rows, list) or len(rows) < 23:
+              raise SystemExit("Worker candle endpoint has invalid time or insufficient rows")
+          bucket_now = server_ms - server_ms % 60000
+          previous = None
+          for row in rows:
+              stamp = row.get("open_time_ms") if isinstance(row, dict) else None
+              if not isinstance(stamp, int) or stamp <= 0 or stamp >= bucket_now:
+                  raise SystemExit("Worker returned an invalid or unclosed candle")
+              if previous is not None and stamp <= previous:
+                  raise SystemExit("Worker candle rows are not strictly ascending")
+              previous = stamp
+              op, high, low, close, volume = (
+                  row.get("open"), row.get("high"), row.get("low"),
+                  row.get("close"), row.get("volume"),
+              )
+              values = (op, high, low, close, volume)
+              if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
+                  raise SystemExit("Worker candle contains non-finite OHLCV")
+              if min(op, high, low, close) <= 0 or volume < 0 or high < max(op, close, low) or low > min(op, close, high):
+                  raise SystemExit("Worker candle OHLCV validation failed")
+          last_closed = rows[-1]["open_time_ms"]
+          if readiness.get("last_closed_open_time_ms") != last_closed:
+              raise SystemExit("Worker readiness/candle last-closed timestamp mismatch")
+          forming = candles.get("forming_candle")
+          if not isinstance(forming, dict) or forming.get("partial") is not False:
+              raise SystemExit("Worker has no certified forming candle")
+          forming_open = forming.get("open_time_ms")
+          first_trade = forming.get("first_trade_time_ms")
+          forming_last = forming.get("last_trade_time_ms")
+          last_trade = candles.get("last_trade_time_ms")
+          if forming_open != last_closed + 60000:
+              raise SystemExit("Worker forming candle is not adjacent to closed history")
+          if not (isinstance(first_trade, int) and isinstance(forming_last, int)
+                  and forming_open <= first_trade <= forming_last < forming_open + 60000):
+              raise SystemExit("Worker forming trade timestamps are invalid")
+          if last_trade != forming_last:
+              raise SystemExit("Worker live trade timestamp disagrees with forming candle")
+          if candles.get("last_price") != forming.get("close"):
+              raise SystemExit("Worker live mark disagrees with forming close")
+          age = server_ms - last_trade
+          if age < -5000 or age > 30000:
+              raise SystemExit("Worker live mark is stale")
+          print("Cloudflare BTC candle feed READY:",
+                "contiguous={}/23".format(readiness["contiguous_closed_candles"]),
+                "endpoint_rows={}".format(len(rows)),
+                "last_closed_open_time_ms={}".format(last_closed),
+                "upstream_connected=True")
+          PY
+
       - name: Live read-only scan of every active futures order book
         if: github.head_ref != 'fix/background-market-service-20261219' && github.ref != 'refs/heads/server-only-candle-feed-20261226'
         # This supplementary read-only audit must not block a paper-only APK build.
