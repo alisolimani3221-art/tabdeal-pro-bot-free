@@ -448,7 +448,7 @@ jobs:
           def get(path):
               request = urllib.request.Request(
                   base + path,
-                  headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+                  headers={"Accept": "application/json", "Cache-Control": "no-cache", "User-Agent": "TabdealFuturesAnalyzer/1.166 (CI server-feed probe)"},
               )
               with urllib.request.urlopen(request, timeout=15) as response:
                   if response.status != 200:
