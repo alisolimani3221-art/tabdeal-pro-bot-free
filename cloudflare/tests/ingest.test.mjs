@@ -237,3 +237,36 @@ test('alarm diagnostics count and timestamp survive reconstruction', async () =>
   assert.equal(restored.diagnostics.alarm_count, 1);
   assert.ok(Number.isSafeInteger(restored.diagnostics.last_alarm_time_ms));
 });
+
+
+test('read-only candle API exposes the live forming bucket separately from closed history', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const now = Date.now();
+  object.connected = true;
+  object.connecting = false;
+  object.lastAcceptedTradeMs = now;
+  object.current = {
+    open_time_ms: Math.floor(now / 60_000) * 60_000,
+    open: 100, high: 102, low: 99, close: 101.5, volume: 4,
+    first_trade_time_ms: now - 20_000, last_trade_time_ms: now,
+    partial: false, source_session: 'test-session', sequences: [],
+  };
+
+  const candlesResponse = await object.fetch(new Request('https://do.internal/candles?limit=100'));
+  const candles = await candlesResponse.json();
+  assert.deepEqual(candles.candles, []);
+  assert.equal(candles.forming_candle.open_time_ms, object.current.open_time_ms);
+  assert.equal(candles.forming_candle.close, 101.5);
+  assert.equal(candles.forming_candle.partial, false);
+  assert.equal(candles.last_price, 101.5);
+  assert.equal(candles.last_trade_time_ms, now);
+  assert.equal(candles.upstream_connected, true);
+
+  const readinessResponse = await object.fetch(new Request('https://do.internal/readiness'));
+  const readiness = await readinessResponse.json();
+  assert.equal(readiness.forming_candle.close, 101.5);
+  assert.equal(readiness.last_price, 101.5);
+  assert.equal(readiness.upstream_connected, true);
+});
