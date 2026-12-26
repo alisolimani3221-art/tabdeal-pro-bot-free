@@ -159,6 +159,31 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         self.assertTrue(state["local_trading_feed_unchanged"])
 
     @patch("worker_shadow_monitor.requests.get")
+    def test_failed_recheck_clears_stale_ready_state(self, get):
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
+        readiness = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "required_closed_candles": 23, "contiguous_closed_candles": 23,
+            "ready": True, "upstream_connected": True,
+            "ready_sources": ["primary"],
+            "last_closed_open_time_ms": closed_minute,
+        }
+        candles = _server_candle_payload(closed_minute - 22 * 60_000)
+        get.side_effect = [
+            FakeResponse(readiness), FakeResponse(candles),
+            TimeoutError("network timeout"),
+        ]
+        first = self.monitor.poll_once()
+        last_success = first["last_success_ms"]
+        self.assertTrue(first["ready"])
+        second = self.monitor.poll_once()
+        self.assertEqual(second["status"], "error")
+        self.assertFalse(second["ready"])
+        self.assertFalse(second["upstream_connected"])
+        self.assertEqual(second["last_success_ms"], last_success)
+        self.assertTrue(second["local_trading_feed_unchanged"])
+
+    @patch("worker_shadow_monitor.requests.get")
     def test_network_error_is_diagnostic_only(self, get):
         get.side_effect = TimeoutError("network timeout")
         state = self.monitor.poll_once()
