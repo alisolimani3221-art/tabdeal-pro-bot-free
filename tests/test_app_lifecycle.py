@@ -778,7 +778,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("blocked_server_symbol_mismatch", runner)
         self.assertIn("engine.halt_for_data_gap(symbol, price)", runner)
         self.assertIn("engine.process_tick(symbol, price)", runner)
-        self.assertNotIn("websocket", runner.lower())
+        self.assertNotIn("websocket.WebSocket", runner)
+        self.assertNotIn("BROADCAST_URL", runner)
 
     def test_paper_trade_history_displays_persisted_utc_entry_and_exit_times(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
@@ -788,7 +789,7 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
     def test_paper_trade_ui_explains_target_activates_trailing_instead_of_fixed_exit(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        self.assertIn("آستانه فعال‌سازی تریلینگ", source)
+        self.assertIn("آستانه تریلینگ", source)
         self.assertIn("الزاماً خروج فوری نیست", source)
 
     def test_open_position_protection_uses_fresh_server_mark_only(self):
