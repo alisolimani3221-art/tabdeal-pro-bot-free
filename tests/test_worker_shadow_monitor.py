@@ -68,6 +68,22 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         self.assertEqual(saved["state"]["status"], "ready")
 
     @patch("worker_shadow_monitor.requests.get")
+    def test_accepts_one_minute_rollover_between_readiness_and_candles(self, get):
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
+        readiness = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "required_closed_candles": 23, "contiguous_closed_candles": 23,
+            "ready": True, "upstream_connected": True,
+            "last_closed_open_time_ms": closed_minute - 60_000,
+        }
+        candles = _server_candle_payload(closed_minute - 22 * 60_000)
+        get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
+        state = self.monitor.poll_once()
+        self.assertEqual(state["status"], "ready")
+        self.assertTrue(state["ready"])
+        self.assertEqual(state["validated_candle_count"], 23)
+
+    @patch("worker_shadow_monitor.requests.get")
     def test_compares_overlapping_server_and_local_candles(self, get):
         closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
         readiness = {
