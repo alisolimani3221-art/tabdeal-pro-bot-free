@@ -28,7 +28,7 @@ class SharedBuilderLifecycleTests(unittest.TestCase):
     def test_health_callback_reads_live_builder_when_ui_publishes_status(self):
         source = Path("main.py").read_text(encoding="utf-8")
         start = source.index("        def report_health(snapshot):")
-        end = source.index("\n        worker = ReadOnlyMarketDataWorker(", start)
+        end = source.index("\n        worker = ServerCandleFeed(", start)
         callback = source[start:end]
         self.assertIn("def publish_current_health(_dt):", callback)
         self.assertIn("live_builder = builder.status()", callback)
