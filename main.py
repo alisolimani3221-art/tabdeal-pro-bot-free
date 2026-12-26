@@ -1,4 +1,4 @@
-# Android release: v1.147; manual read-only history diagnostics; paper trading only.
+# Android release: v1.166; server-only candle feed; paper trading only.
 import os
 import sys
 import traceback
