@@ -3407,6 +3407,9 @@ class FuturesAnalyzerApp(App):
                     websocket_connected=False,
                     upstream_connected=bool(state.get("upstream_connected")),
                     builder_ready=False,
+                    ready=False,
+                    required_closed_candles=int(state.get("required_closed_candles", 23) or 23),
+                    contiguous_closed_candles=int(state.get("contiguous_closed_candles", 0) or 0),
                     candle_count=int(state.get("contiguous_closed_candles", 0) or 0),
                     last_stream_error=str(
                         state.get("last_error") or "server_snapshot_not_fresh"
@@ -3595,6 +3598,9 @@ class FuturesAnalyzerApp(App):
                     websocket_connected=False,
                     upstream_connected=True,
                     builder_ready=bool(builder_status.get("ready")),
+                    ready=True,
+                    required_closed_candles=23,
+                    contiguous_closed_candles=int(builder_status.get("contiguous_closed_candles", 0)),
                     candle_count=int(builder_status.get("contiguous_closed_candles", 0)),
                     retained_closed_candle_count=int(builder_status.get("closed_candles", 0)),
                     last_scan_at=time.monotonic() if should_scan else None,
