@@ -75,7 +75,7 @@ test("readiness uses contiguous merged candles and at least one fresh complete s
   const body = await response.json();
   assert.equal(response.status, 200);
   assert.equal(body.contiguous_closed_candles, 23);
-  assert.equal(body.ready, true);
+  assert.equal(body.ready, true, JSON.stringify(body));
   assert.deepEqual(body.ready_sources, ["primary"]);
 });
 
