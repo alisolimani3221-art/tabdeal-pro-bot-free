@@ -2914,9 +2914,33 @@ class FuturesAnalyzerApp(App):
         # Keep a healthy read-only socket alive until the paper engine has
         # completed its own verified WebSocket handshake. If the engine cannot
         # connect, the working monitor remains available instead of going dark.
-        symbol = str(self.current_symbol).upper()
-        if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
-            self.update_auto_status("نماد انتخاب‌شده معتبر نیست؛ شروع انجام نشد.")
+        symbol = str(self.current_symbol).strip().upper()
+        if symbol != "BTC_USDT":
+            self.update_auto_status(
+                "سرور کندل فعلاً فقط BTC_USDT را پشتیبانی می‌کند؛ موتور برای نماد دیگر شروع نشد."
+            )
+            return
+        # The paper engine may be started manually after a persisted Stop or
+        # after an app restart. Ensure the authoritative server feed exists
+        # before creating the consumer; never create a local-only builder path.
+        data_worker = getattr(self, "read_only_market_data_worker", None)
+        data_thread = getattr(self, "read_only_market_data_thread", None)
+        if (
+            not isinstance(data_worker, ServerCandleFeed)
+            or data_thread is None or not data_thread.is_alive()
+            or data_worker.stop_event.is_set()
+        ):
+            self.start_read_only_market_data()
+            data_worker = getattr(self, "read_only_market_data_worker", None)
+            data_thread = getattr(self, "read_only_market_data_thread", None)
+        if (
+            not isinstance(data_worker, ServerCandleFeed)
+            or data_thread is None or not data_thread.is_alive()
+            or data_worker.stop_event.is_set()
+        ):
+            self.update_auto_status(
+                "موتور شروع نشد؛ اتصال معتبر به منبع کندل سرور برقرار نیست و هیچ داده محلی جایگزین نمی‌شود."
+            )
             return
         try:
             previous_builder = getattr(self, "auto_candle_builder", None)
