@@ -78,7 +78,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
         first_trade_time_ms, last_trade_time_ms, source_session, status
         FROM candles ORDER BY open_time_ms DESC LIMIT ?`, limit).toArray();
-      return json({ symbol: SYMBOL, interval: "1m", ordering: "ascending", candles: rows.reverse() });
+      return json({ symbol: SYMBOL, interval: "1m", ordering: "ascending",
+        candles: rows.reverse(), ...this.liveFields() });
     }
     return json({ error: "not_found" }, 404);
   }
@@ -93,6 +94,25 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       server_time_ms: Date.now() };
   }
 
+  liveFields() {
+    const current = this.current;
+    return {
+      forming_candle: current ? {
+        open_time_ms: current.open_time_ms,
+        open: current.open, high: current.high, low: current.low,
+        close: current.close, volume: current.volume,
+        first_trade_time_ms: current.first_trade_time_ms,
+        last_trade_time_ms: current.last_trade_time_ms,
+        partial: Boolean(current.partial),
+        source_session: current.source_session || null,
+      } : null,
+      last_price: current && Number.isFinite(current.close) ? current.close : null,
+      last_trade_time_ms: this.lastAcceptedTradeMs,
+      upstream_connected: this.connected,
+      server_time_ms: Date.now(),
+    };
+  }
+
   readiness() {
     const rows = this.sql.exec("SELECT open_time_ms FROM candles ORDER BY open_time_ms DESC LIMIT 23").toArray().reverse();
     const contiguous = contiguousTailCount(rows);
@@ -100,6 +120,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       contiguous_closed_candles: contiguous,
       ready: contiguous >= REQUIRED_CANDLES && this.connected && Boolean(this.current) && !this.current.partial && Number.isSafeInteger(this.lastAcceptedTradeMs) && Date.now() - this.lastAcceptedTradeMs <= 30_000,
       upstream_connected: this.connected, last_accepted_trade_time_ms: this.lastAcceptedTradeMs, current_candle_partial: this.current ? Boolean(this.current.partial) : null,
+      ...this.liveFields(),
       last_closed_open_time_ms: rows.length ? rows[rows.length - 1].open_time_ms : null };
   }
 
