@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from worker_shadow_monitor import WorkerShadowMonitor
 
+# Regression: readiness totals may exceed the endpoint's capped response window.
+
 
 class FakeResponse:
     def __init__(self, payload):
@@ -106,6 +108,11 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         self.assertEqual(state["local_comparison_status"], "mismatch")
         self.assertEqual(state["local_overlap_count"], 1)
         self.assertEqual(state["local_mismatch_count"], 1)
+        self.assertEqual(state["local_mismatch_fields"]["close"], 1)
+        self.assertEqual(state["local_mismatch_fields"]["open"], 0)
+        self.assertEqual(state["local_mismatch_examples"][0]["different_fields"]["close"], {
+            "server": 101.0, "local": 100.5,
+        })
         self.assertTrue(state["local_trading_feed_unchanged"])
 
     @patch("worker_shadow_monitor.requests.get")
@@ -123,7 +130,27 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         ]
         state = self.monitor.poll_once()
         self.assertEqual(state["status"], "error")
-        self.assertIn("readiness/candles mismatch", state["error"])
+        self.assertIn("history is insufficient", state["error"])
+        self.assertTrue(state["local_trading_feed_unchanged"])
+
+    @patch("worker_shadow_monitor.requests.get")
+    def test_accepts_capped_candle_window_when_readiness_reports_larger_history(self, get):
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
+        readiness = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "required_closed_candles": 23, "contiguous_closed_candles": 276,
+            "ready": True, "upstream_connected": True,
+            "ready_sources": ["primary", "backup"],
+            "last_closed_open_time_ms": closed_minute,
+        }
+        candles = _server_candle_payload(closed_minute - 99 * 60_000, count=100)
+        get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
+        state = self.monitor.poll_once()
+        self.assertEqual(state["status"], "ready")
+        self.assertTrue(state["ready"])
+        self.assertEqual(state["contiguous_closed_candles"], 276)
+        self.assertEqual(state["server_candle_count"], 100)
+        self.assertEqual(state["validated_candle_count"], 100)
         self.assertTrue(state["local_trading_feed_unchanged"])
 
     @patch("worker_shadow_monitor.requests.get")
