@@ -7,6 +7,10 @@ const MAX_BACKOFF_MS = 5 * 60_000;
 const REQUIRED_CANDLES = 23;
 const MAX_LIMIT = 500;
 const KEEPALIVE_ALARM_MS = 60_000;
+const TRADE_VALIDATION_REASONS = new Set([
+  "invalid_or_missing_symbol", "symbol_mismatch", "invalid_price_or_quantity",
+  "invalid_timestamp", "stale_or_future_trade", "invalid_sequence"
+]);
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -33,7 +37,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.instanceBootCount = 1;
     this.diagnostics = { last_open_time_ms: null, last_close_time_ms: null, last_close_code: null,
       last_close_reason: null, last_close_was_clean: null, last_disconnect_cause: null,
-      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null, diagnostics_persisted_at_ms: null,
+      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null, trade_validation_rejection_count: 0,
+      last_trade_validation_rejection_reason: null, diagnostics_persisted_at_ms: null,
       instance_id: this.instanceId, instance_started_at_ms: this.instanceStartedAtMs,
       instance_boot_count: 1, previous_instance_id: null, instance_restart_detected: false };
     this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics"), ctx.storage.get("instance_metadata")]).then(async ([saved, diagnostics, previousInstance]) => {
@@ -215,6 +220,10 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (!trade.ok) {
       this.diagnostics.invalid_message_count += 1;
       this.diagnostics.last_invalid_message_reason = trade.reason;
+      if (TRADE_VALIDATION_REASONS.has(trade.reason)) {
+        this.diagnostics.trade_validation_rejection_count = (this.diagnostics.trade_validation_rejection_count || 0) + 1;
+        this.diagnostics.last_trade_validation_rejection_reason = trade.reason;
+      }
       await this.saveDiagnostics({ diagnostics_persisted_at_ms: now, last_message_time_ms: this.diagnostics.last_message_time_ms });
       return;
     }
