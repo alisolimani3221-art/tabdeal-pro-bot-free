@@ -26,7 +26,7 @@ def probe_two_streams(timeout_seconds=900):
     lock = threading.Lock()
     state = {
         name: {"connected": False, "messages": 0, "valid_fresh_trades": 0,
-               "sequence_missing": 0, "sequences": {}, "duplicate_sequence_messages": 0,
+               "sequence_missing": 0, "sequences": {}, "event_fingerprints": {}, "duplicate_event_fingerprint_messages": 0, "duplicate_sequence_messages": 0,
                "sequence_payload_conflicts": 0, "same_minute_sequence_payload_conflicts": 0,
                "same_minute_same_payload_duplicates": 0, "cross_minute_sequence_reuses": 0,
                "cross_minute_payload_conflicts": 0, "sequence_order_regressions": 0,
@@ -77,6 +77,15 @@ def probe_two_streams(timeout_seconds=900):
                     return
                 row["valid_fresh_trades"] += 1
                 row["latest_trade_ms"] = parsed["timestamp_ms"]
+                # Candidate event key excludes sequence because sequence collisions were observed.
+                event_text = "|".join((parsed["symbol"], str(parsed["timestamp_ms"]), format(parsed["price"], ".16g"), format(parsed["quantity"], ".16g"), parsed.get("side_name") or ""))
+                event_fingerprint = hashlib.sha256(event_text.encode()).hexdigest()
+                event_counts = row["event_fingerprints"]
+                if event_fingerprint in event_counts:
+                    row["duplicate_event_fingerprint_messages"] += 1
+                    event_counts[event_fingerprint] += 1
+                else:
+                    event_counts[event_fingerprint] = 1
                 sequence = parsed.get("sequence")
                 if sequence is None:
                     row["sequence_missing"] += 1
@@ -152,6 +161,7 @@ def probe_two_streams(timeout_seconds=900):
         a, b = state["stream_a"], state["stream_b"]
         shared = set(a["sequences"]) & set(b["sequences"])
         overlap = len(shared)
+        shared_event_fingerprints = set(a["event_fingerprints"]) & set(b["event_fingerprints"])
         shared_pairs = [
             (sequence, bucket_ms)
             for sequence in shared
@@ -168,7 +178,7 @@ def probe_two_streams(timeout_seconds=900):
         }
         output = {
             "symbol": SYMBOL,
-            "probe_schema_version": 3,
+            "probe_schema_version": 4,
             "field_shape_probe_enabled": True,
             "elapsed_seconds": round(time.monotonic() - started, 2),
             "streams": {
@@ -178,6 +188,8 @@ def probe_two_streams(timeout_seconds=900):
                     "valid_fresh_trades": row["valid_fresh_trades"],
                     "sequence_missing": row["sequence_missing"],
                     "distinct_sequence_count": len(row["sequences"]),
+                    "distinct_event_fingerprint_count": len(row["event_fingerprints"]),
+                    "duplicate_event_fingerprint_messages": row["duplicate_event_fingerprint_messages"],
                     "duplicate_sequence_messages": row["duplicate_sequence_messages"],
                     "sequence_payload_conflicts": row["sequence_payload_conflicts"],
                     "same_minute_sequence_payload_conflicts": row["same_minute_sequence_payload_conflicts"],
@@ -197,6 +209,8 @@ def probe_two_streams(timeout_seconds=900):
                 for name, row in state.items()
             },
             "shared_sequence_count": overlap,
+            "shared_event_fingerprint_count": len(shared_event_fingerprints),
+            "event_fingerprint_overlap_consistent_in_sample": (len(shared_event_fingerprints) > 0 and all(a["event_fingerprints"][fingerprint] == b["event_fingerprints"][fingerprint] for fingerprint in shared_event_fingerprints)),
             "cross_stream_payload_conflicts": cross_stream_conflicts,
             "shared_sequence_payloads_match": cross_stream_conflicts == 0,
             "fresh_at_end": fresh_at_end,
