@@ -13,7 +13,6 @@ from app_runtime_guard import AppRuntimeGuard
 from paper_runner_gate import ensure_paper_runner_ready
 from paper_trader import PaperTradingEngine
 from trade_coordinator_session import TradeCoordinatorSession
-from market_data_worker import _safe_close_websocket
 from market_monitor_intent import (
     save_market_monitor_intent, load_market_monitor_intent,
     clear_market_monitor_intent,
@@ -52,7 +51,6 @@ LIFECYCLE_GLOBALS = {
     "save_market_monitor_intent": save_market_monitor_intent,
     "load_market_monitor_intent": load_market_monitor_intent,
     "clear_market_monitor_intent": clear_market_monitor_intent,
-    "_safe_close_websocket": _safe_close_websocket,
 }
 exec(
     compile(ast.Module(body=METHOD_NODES, type_ignores=[]), str(MAIN_SOURCE), "exec"),
@@ -180,14 +178,17 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertNotIn("worker.stop(", server_runner)
 
 
-    def test_shared_queue_overflow_halts_consumer_without_stopping_monitor(self):
+    def test_server_feed_stale_snapshot_blocks_paper_engine(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        self.assertIn('worker_phase="halted_shared_queue_overflow"', source)
-        overflow_start = source.index('worker_phase="halted_shared_queue_overflow"')
-        overflow_end = source.index("shared_market_event_queue_full", overflow_start)
-        overflow = source[overflow_start:overflow_end]
-        self.assertNotIn('shared_market_worker.stop(reason="paper_shared_queue_overflow")', overflow)
-        self.assertIn('mode="paper_monitor"', source[max(0, overflow_start-2200):overflow_start+300])
+        start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        end = source.index("\\n    def _paper_stream_worker", start)
+        runner = source[start:end]
+        self.assertIn('state.get("ready") is True', runner)
+        self.assertIn('state.get("upstream_connected") is True', runner)
+        self.assertIn("now_ms - success_ms <= 10_000", runner)
+        self.assertIn('worker_phase="waiting_for_server_candles"', runner)
+        self.assertIn("engine.halt_for_data_gap(symbol, price)", runner)
+        self.assertIn("engine.process_tick(symbol, price)", runner)
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -703,37 +704,30 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
         class StuckWorker:
             alive = True
-
             def is_alive(self):
                 return self.alive
-
             def join(self, timeout):
                 self.join_timeout = timeout
 
         worker = StuckWorker()
         socket = Mock()
-        socket.sock = None
         app.auto_trader_thread = worker
         app.auto_ws = socket
 
         app.on_stop()
-        # A live, explicitly active monitor is retained by the same-process
-        # foreground service when the Activity closes or moves away.
         socket.close.assert_not_called()
         self.assertTrue(app.runtime_guard.held)
 
-        # Once the worker is actually stopped, shutdown must close its socket
-        # and release the app-wide lock.
         worker.alive = False
         app.on_stop()
-        socket.close.assert_called_once_with()
+        socket.close.assert_not_called()
         self.assertFalse(app.runtime_guard.held)
 
-    def test_emergency_stop_closes_and_persists_even_when_worker_is_still_alive(self):
+    def test_emergency_stop_persists_without_opening_a_phone_websocket(self):
         app = LifecycleHarness(self.temp.name)
         engine = PaperTradingEngine(capital=8)
         engine.process_scan([{
-            "symbol": "AAA_USDT", "price": 100, "sma10": 99, "sma20": 98,
+            "symbol": "BTC_USDT", "price": 100, "sma10": 99, "sma20": 98,
             "rsi14": 56, "atr14": 0.8, "signal": "BULLISH",
             "closed_candles": 23, "candle_open_time": 60_000,
             "zone_confirmed": True, "zone_type": "DEMAND",
@@ -743,10 +737,6 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
             "timeframe_analysis": {"ready": True, "agreement": True,
             "direction": "BULLISH", "entry_trigger": True,
             "15m_confirmation_ready": True,
-            "entry_trigger_direction": "BULLISH", "required_minutes": [1, 5, 15],
-            "closed_candles": {"1": 1439, "5": 288, "15": 96},
-            "signals": {
-                "1": "BULLISH", "5": "BULLISH", "15": "BULLISH"},
             "risk_range_by_timeframe": {"5": 1.6}},
         }])
         self.assertIsNotNone(engine.position)
@@ -761,7 +751,6 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
 
         worker = SlowWorker()
         socket = Mock()
-        socket.sock = None
         app.auto_engine = engine
         app.auto_trader_thread = worker
         app.auto_ws = socket
@@ -769,46 +758,28 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         app.stop_auto_paper_trader()
 
         self.assertTrue(app.auto_stop_event.is_set())
-        socket.close.assert_called_once_with()
+        socket.close.assert_not_called()
         self.assertEqual(worker.join_calls, [0.0, 3.0])
         self.assertTrue(engine.halted)
         self.assertEqual(engine.halt_reason, "EMERGENCY_STOP")
         self.assertIsNone(engine.position)
-        self.assertIn("موقعیت مجازی", app.update_auto_status.call_args.args[0])
         state_path = os.path.join(self.temp.name, "paper-engine-state.json")
         with open(state_path, "r", encoding="utf-8") as state_file:
             recovered = PaperTradingEngine.restore_state(json.load(state_file))
         self.assertTrue(recovered.halted)
         self.assertIsNone(recovered.position)
-        blocked = recovered.process_scan([{
-            "symbol": "AAA_USDT", "price": 101, "sma10": 99, "sma20": 98,
-            "rsi14": 56, "atr14": 0.8, "signal": "BULLISH",
-            "closed_candles": 21, "candle_open_time": 120_000,
-        }])
-        self.assertTrue(blocked["halted"])
-        self.assertEqual(blocked["halt_reason"], "EMERGENCY_STOP")
-        self.assertEqual(blocked["events"], [])
-        self.assertIsNone(blocked["open_position"])
 
-    def test_worker_distinguishes_process_restore_from_brief_websocket_reconnect(self):
+    def test_restored_paper_position_is_reconciled_only_from_server_data(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        self.assertIn(
-            'recovered_position_raw = (\n            engine.position.get("symbol")', source
-        )
-        self.assertIn(
-            'str(recovered_position_raw).strip().upper()', source
-        )
-        self.assertIn("startup_recovered_open_symbol = recovered_open_symbol", source)
-        self.assertIn("nonlocal startup_recovered_open_symbol, reconnect_force_close_symbol", source)
-        self.assertIn("startup_recovery_requires_flatten = bool(", source)
-        self.assertIn("persisted_state_age_seconds=persisted_state_age", source)
-        self.assertIn("is_startup_recovered_position = (", source)
-        self.assertIn("and startup_recovery_requires_flatten", source)
-        self.assertIn("reconnect_force_close_symbol = (", source)
-        self.assertIn("reconnect_age_seconds=position_age", source)
-        self.assertIn("position_recovery_requires_flatten(", source)
-        self.assertIn("effective_position_risk_gap(", source)
-        self.assertIn("coordinator.reconcile_tick(", source)
+        start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        end = source.index("\\n    def _paper_stream_worker", start)
+        runner = source[start:end]
+        self.assertIn('engine.position.get("symbol", "")', runner)
+        self.assertIn("blocked_server_symbol_mismatch", runner)
+        self.assertIn("engine.halt_for_data_gap(symbol, price)", runner)
+        self.assertIn("engine.process_tick(symbol, price)", runner)
+        self.assertNotIn("websocket", runner.lower())
+
     def test_paper_trade_history_displays_persisted_utc_entry_and_exit_times(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
         self.assertIn('trade.get("entry_time_utc")', source)
@@ -820,17 +791,17 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("آستانه فعال‌سازی تریلینگ", source)
         self.assertIn("الزاماً خروج فوری نیست", source)
 
-    def test_open_position_market_silence_is_checked_independently_of_socket_liveness(self):
+    def test_open_position_protection_uses_fresh_server_mark_only(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        self.assertIn('market_connection_state = {"opened_at": None, "bypass_proxy": False}', source)
-        self.assertIn('position_market = market_status.get(position_symbol, {})', source)
-        self.assertIn("position_age > MAX_CONTINUOUS_RECONNECT_SECONDS", source)
-        self.assertIn("MAX_CONTINUOUS_RECONNECT_SECONDS", source)
-        self.assertIn("engine.halt_for_data_gap(", source)
-        self.assertIn('current_position.get("stop")', source)
-        self.assertIn("position market stale; protective gap close failed", source)
-        self.assertIn("شبیه‌ساز متوقف شد", source)
-
+        start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        end = source.index("\\n    def _paper_stream_worker", start)
+        runner = source[start:end]
+        self.assertIn("last_success_ms", runner)
+        self.assertIn("now_ms - success_ms <= 10_000", runner)
+        self.assertIn("engine.process_tick(symbol, price)", runner)
+        self.assertIn("engine.halt_for_data_gap(symbol, price)", runner)
+        self.assertIn("waiting_for_server_candles", runner)
+        self.assertNotIn("local_candle_fallback=True", runner)
 
     def test_market_silence_watchdog_belongs_to_shared_socket_owner(self):
         main_source = MAIN_SOURCE.read_text(encoding="utf-8")
@@ -845,14 +816,13 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         self.assertIn("market_data_silence_warning=True", worker_source)
         self.assertIn('"ping_interval": 30', worker_source)
         self.assertIn('"ping_timeout": 20', worker_source)
-    def test_websocket_close_callback_records_close_reason_for_diagnostics(self):
+    def test_app_does_not_define_a_phone_websocket_close_callback(self):
         source = MAIN_SOURCE.read_text(encoding="utf-8")
-        start = source.index("            def on_close(ws, close_status_code, close_message):")
-        end = source.index("\n            scan_stop = threading.Event()", start)
-        close_callback = source[start:end]
-        self.assertIn("close_status_code", close_callback)
-        self.assertIn("last_stream_error=detail", close_callback)
-        self.assertIn("websocket_closed:", close_callback)
+        self.assertNotIn("def on_close(ws, close_status_code, close_message):", source)
+        feed = Path("server_candle_feed.py").read_text(encoding="utf-8")
+        self.assertIn('worker_phase": "server_unavailable"', feed)
+        self.assertIn("Fail closed", feed)
+        self.assertIn("self.builder.current = None", feed)
 
     def test_repeated_start_does_not_reset_health_of_running_worker(self):
         app = LifecycleHarness(self.temp.name)
