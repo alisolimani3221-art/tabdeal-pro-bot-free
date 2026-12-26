@@ -46,6 +46,8 @@ class ServerCandleFeed:
         if not isinstance(symbol, str) or not symbol.endswith("_USDT"):
             raise ValueError("symbol must be an exchange-native USDT futures symbol")
         self.symbol = symbol.upper()
+        if self.symbol != "BTC_USDT":
+            raise ValueError("the configured server candle Worker currently serves BTC_USDT only")
         self.base_url = str(base_url).rstrip("/")
         self.builder = builder or TradeCandleBuilder(self.symbol, max_candles=2000)
         if self.builder.symbol != self.symbol:
@@ -106,6 +108,9 @@ class ServerCandleFeed:
             except Exception:
                 pass
         return snapshot
+
+    def _publish(self, **values):
+        return self._set_health(values)
 
     def status(self):
         with self._lock:
