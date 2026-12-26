@@ -349,40 +349,38 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
         self.assertIn("کش محلی و WebSocket گوشی استفاده نمی‌شود", callback)
 
 
-    def test_detaching_paper_consumer_restores_read_only_candle_ingestion(self):
+    def test_paper_consumer_does_not_stop_independent_server_candle_feed(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
-        start = source.index("            finally:\n                shared_market_worker.remove_event_listener(forward_shared_event)")
-        end = source.index("                scan_stop.set()", start)
-        cleanup = source[start:end]
+        start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
+        end = source.index("\n    def update_live_price_chart", start)
+        consumer = source[start:end]
+        self.assertIn("return self._server_only_paper_stream_worker(symbol, builder, engine)", consumer)
+        server_start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        server_end = source.index("\n    def _paper_stream_worker", server_start)
+        runner = source[server_start:server_end]
+        self.assertNotIn("worker.stop(", runner)
+        self.assertIn('worker_phase="halted_by_safety"', runner)
 
-        # A safety halt may leave the shared read-only worker alive after the
-        # paper consumer exits. It must regain ownership of candle building and
-        # durable persistence rather than silently collecting no candles.
-        self.assertIn("remove_event_listener(forward_shared_event)", cleanup)
-        self.assertIn("set_external_candle_consumer(False)", cleanup)
-
-
-    def test_empty_warmup_scan_refreshes_daily_baseline_only_when_flat(self):
+    def test_server_warmup_does_not_scan_until_a_new_closed_candle(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
-        start = source.index("                    if not candidates:")
-        end = source.index("                    preferred_symbol =", start)
-        branch = source[start:end]
+        start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        end = source.index("\n    def _paper_stream_worker", start)
+        runner = source[start:end]
+        self.assertIn("last_scanned_closed_open = None", runner)
+        self.assertIn("should_scan = last_scanned_closed_open != last_closed_open", runner)
+        self.assertIn("if should_scan and not self.auto_stop_event.is_set()", runner)
+        self.assertIn("engine.process_scan([technical])", runner)
 
-        # A no-candidate warm-up must roll and persist the UTC daily baseline
-        # while flat, without marking an open position from stale market data.
-        self.assertIn("if engine.position is None and not engine.halted:", branch)
-        self.assertIn("engine.process_scan([])", branch)
-        self.assertIn("self._persist_paper_engine_state(engine)", branch)
-
-    def test_warmup_health_reports_actual_builder_readiness(self):
+    def test_server_warmup_health_reports_actual_builder_readiness(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
-        start = source.index("                    if not candidates:")
-        end = source.index("                    preferred_symbol =", start)
-        branch = source[start:end]
-        self.assertIn('builder_is_ready = bool(builder_status.get("ready", False))', branch)
-        self.assertIn("builder_ready=builder_is_ready", branch)
-        self.assertIn('"collecting_one_minute_history"', branch)
-        self.assertNotIn("builder_ready=True", branch)
+        start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        end = source.index("\n    def _paper_stream_worker", start)
+        runner = source[start:end]
+        self.assertIn('builder_status.get("ready") is not True', runner)
+        self.assertIn('builder_ready=bool(builder_status.get("ready"))', runner)
+        self.assertIn('worker_phase="waiting_for_server_candles"', runner)
+        self.assertIn('worker_phase="server_only_scanning"', runner)
+
 
 
 if __name__ == "__main__":
