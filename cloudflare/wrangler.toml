@@ -1,0 +1,18 @@
+name = "tabdeal-btc-candle-ingest"
+main = "src/index.js"
+compatibility_date = "2026-12-25"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[durable_objects.bindings]]
+name = "BTC_CANDLES"
+class_name = "BtcCandleDurableObject"
+
+[exports.BtcCandleDurableObject]
+type = "durable-object"
+storage = "sqlite"
+
+
+[observability]
+enabled = true

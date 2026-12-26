@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../src/worker.js';
+
+test('rejects unknown paths and invalid candle parameters', async () => {
+  assert.equal((await worker.fetch(new Request('https://worker.invalid/nope'), {})).status, 404);
+  assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=5m'), {})).status, 400);
+  const forwarded = [];
+  const env = { BTC_CANDLES: {
+    idFromName: (name) => name,
+    get: () => ({ fetch: async (url) => { forwarded.push(url); return new Response('[]'); } }),
+  } };
+  const valid = await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=1m&limit=100'), env);
+  assert.equal(valid.status, 200);
+  assert.deepEqual(forwarded, ['https://do.internal/candles?limit=100']);
+  assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=1m&limit=9999'), {})).status, 400);
+  assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=1m&limit=abc'), {})).status, 400);
+  assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=1m&limit=0'), {})).status, 400);
+});
+
+test('diagnostics are served from the stable health route for a live DO instance', async () => {
+  const forwarded = [];
+  const health = {
+    service: 'tabdeal-btc-candle-ingest',
+    mode: 'read_only',
+    trading_enabled: false,
+    symbol: 'BTC_USDT',
+    upstream: 'connected',
+    last_accepted_trade_time_ms: Date.now() - 1000,
+    last_error: null,
+    reconnect_failures: 0,
+    current_candle_partial: false,
+    socket_diagnostics: {},
+    server_time_ms: Date.now(),
+  };
+  const env = { BTC_CANDLES: {
+    idFromName: (name) => name,
+    get: () => ({ fetch: async (url) => {
+      forwarded.push(url);
+      return new Response(JSON.stringify(health), { headers: { 'content-type': 'application/json' } });
+    } }),
+  } };
+  const response = await worker.fetch(new Request('https://worker.invalid/diagnostics'), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(forwarded, ['https://do.internal/health']);
+  const result = await response.json();
+  assert.equal(result.diagnosis.code, 'stream_healthy');
+  assert.equal(result.trading_enabled, false);
+});
+
+test('public API rejects non-GET methods consistently', async () => {
+  for (const path of ['/health', '/diagnostics', '/v1/markets/BTC_USDT/candles?interval=1m', '/v1/markets/BTC_USDT/readiness']) {
+    const response = await worker.fetch(new Request('https://worker.invalid' + path, { method: 'POST' }), {});
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get('allow'), 'GET');
+    assert.deepEqual(await response.json(), { error: 'method_not_allowed', allowed: ['GET'] });
+  }
+});
