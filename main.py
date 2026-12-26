@@ -5499,21 +5499,11 @@ class FuturesAnalyzerApp(App):
         return activity, intent_class(activity, service_class)
 
     def _market_service_config(self):
-        """Persist the shared archive/lease paths consumed by the standby process."""
+        """Persist only the server-feed lifecycle paths for the standby process."""
         base = self.user_data_dir
         symbol = str(getattr(self, "current_symbol", "BTC_USDT")).upper()
-        archive_path = getattr(
-            self, "auto_candle_archive_path",
-            os.path.join(base, "closed-candles.sqlite3"),
-        )
-        cache_path = getattr(
-            self, "auto_candle_cache_path",
-            os.path.join(base, "candle-cache", symbol + ".json"),
-        )
         config = {
             "symbol": symbol,
-            "archive_path": archive_path,
-            "cache_path": cache_path,
             "heartbeat_path": os.path.join(base, "market-app-heartbeat"),
             "lock_path": os.path.join(base, "market-stream.lock"),
             "stop_path": os.path.join(base, "market-service-stop"),
