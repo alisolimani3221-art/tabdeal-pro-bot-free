@@ -344,6 +344,37 @@ test('queued messages from a closed socket are discarded before candle cleanup',
   assert.equal(object.current, null);
 });
 
+test('socket close waits for an in-flight message before persisting partial state', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+  object.current = {
+    open_time_ms: 1_800_000_000_000, open: 100, high: 102, low: 99, close: 101, volume: 1,
+    first_trade_time_ms: 1_800_000_001_000, last_trade_time_ms: 1_800_000_040_000,
+    partial: false, sequences: [], source_session: 'closing-session'
+  };
+
+  let release;
+  object.messageQueue = new Promise((resolve) => { release = resolve; });
+  const closing = object.handleSocketClose(socket, { code: 1006, reason: 'closed', wasClean: false });
+  await Promise.resolve();
+
+  assert.equal(object.socket, null);
+  assert.equal(object.closing, true);
+  object.ensureConnected();
+  assert.equal(object.socket, null);
+
+  release();
+  await closing;
+  assert.equal(object.closing, false);
+  assert.equal(object.current.partial, true);
+  assert.equal((await ctx.storage.get('current_candle')).partial, true);
+});
+
 test('socket close persists the active candle as partial', async () => {
   const { ctx } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
