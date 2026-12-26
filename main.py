@@ -3601,6 +3601,14 @@ class FuturesAnalyzerApp(App):
                     candidate_count=1 if should_scan else 0,
                     candidate_symbols=[symbol],
                     last_server_trade_time_ms=state.get("last_trade_time_ms"),
+                    server_last_trade_age_seconds=(
+                        max(0.0, (
+                            float(state.get("server_time_ms"))
+                            - float(state.get("last_trade_time_ms"))
+                        ) / 1000.0)
+                        if state.get("server_time_ms") is not None
+                        and state.get("last_trade_time_ms") is not None else None
+                    ),
                     server_last_price=price,
                 )
 
