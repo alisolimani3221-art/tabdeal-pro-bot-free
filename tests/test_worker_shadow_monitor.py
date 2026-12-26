@@ -123,7 +123,27 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         ]
         state = self.monitor.poll_once()
         self.assertEqual(state["status"], "error")
-        self.assertIn("readiness/candles mismatch", state["error"])
+        self.assertIn("history is insufficient", state["error"])
+        self.assertTrue(state["local_trading_feed_unchanged"])
+
+    @patch("worker_shadow_monitor.requests.get")
+    def test_accepts_capped_candle_window_when_readiness_reports_larger_history(self, get):
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
+        readiness = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "required_closed_candles": 23, "contiguous_closed_candles": 276,
+            "ready": True, "upstream_connected": True,
+            "ready_sources": ["primary", "backup"],
+            "last_closed_open_time_ms": closed_minute,
+        }
+        candles = _server_candle_payload(closed_minute - 99 * 60_000, count=100)
+        get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
+        state = self.monitor.poll_once()
+        self.assertEqual(state["status"], "ready")
+        self.assertTrue(state["ready"])
+        self.assertEqual(state["contiguous_closed_candles"], 276)
+        self.assertEqual(state["server_candle_count"], 100)
+        self.assertEqual(state["validated_candle_count"], 100)
         self.assertTrue(state["local_trading_feed_unchanged"])
 
     @patch("worker_shadow_monitor.requests.get")
