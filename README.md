@@ -2,19 +2,20 @@
 
 Android APK build and Tabdeal USDT-margined futures market analyzer.
 
-## Current development status (1.145)
-- Active validation branch: `fix/v1.140-recover-internal-stream-halt-as-data-gap`. App/build/diagnostics version is 1.145 (Android versionCode 1145).
-- v1.145 invalidates the active candle-analysis window when a late/out-of-order trade is rejected, while retaining verified closed history for diagnostics and requiring a fresh contiguous warm-up.
-- The current policy is manual: data-only monitoring and the paper engine start only after their respective explicit button actions. Relaunch restores the saved symbol and intent but never starts either worker automatically.
-- v1.114 targets stale-worker reuse after stop/crash, distinguishes independent read-only monitoring from shared paper-stream monitoring, and imports a valid legacy JSON candle cache into the durable SQLite archive before starting the independent monitor.
-- Archived candle count is historical storage only; it is never substituted for the contiguous analysis window required for indicators or the 23-candle entry gate. A confirmed data gap requires fresh contiguous warm-up because no validated public historical kline endpoint is available.
-- The strict WebSocket TLS path and cancellation fixes are code-level mitigations, not proof of stable connectivity on the user's Android device. The v1.114 build is not considered ready until regression tests, signed APK verification, and device checks pass.
-- Live exchange order placement remains disabled.
+## Current development status (1.166)
+- Active validation branch: `server-only-candle-feed-20261226`. App/build/diagnostics version is 1.166 (Android versionCode 1166).
+- The paper engine's only candle/mark source is the Cloudflare staging Worker at `tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev`. The Android app and its standby service do not open a Tabdeal trade WebSocket for candle construction.
+- The Worker exposes validated closed one-minute candles and a separate live forming-candle/last-price snapshot. The Android client checks the 23-candle continuity gate, symbol, interval, adjacency, OHLCV validity, upstream state, and freshness using the Worker server clock.
+- If the Worker is unavailable, stale, or not ready, the app blocks analysis and entries. It never falls back to local JSON/SQLite candle archives or a phone-side trade stream.
+- Server-only integration currently supports BTC_USDT only. Other symbols are rejected instead of silently using a different data source.
+- The Android foreground app and standby service share an exclusive process lease; when the UI process is absent, the standby service polls the same Worker. Android background restrictions can still affect service lifetime.
+- The current policy remains manual: monitoring and paper trading start only after explicit button actions. Live exchange order placement remains disabled.
+- The v1.166 APK is not considered installable until the full regression suite, signed build, APK verification, and device checks pass.
 
 ## Historical v1.96 behavior — superseded by manual startup policy
 - The v1.96 branch experimented with automatic startup. That behavior is superseded by the v1.100+ manual-start policy and is not part of the current v1.114 target.
 - The current build must not start monitoring or the paper engine automatically on a clean install or app resume.
-- No verified historical BTC kline endpoint is available; a fresh install must collect 23 contiguous closed one-minute candles from live public trades before evaluating entries. Candles are never fabricated and live exchange orders remain disabled.
+- This historical on-device trade-stream policy is superseded by v1.166 server-only candle ingestion. The current Android app reads the validated history and live mark from the Worker; no local candle fallback is permitted.
 
 ## Version 1.49 — Groq conversational assistant
 - The in-app multi-turn assistant uses the Groq OpenAI-compatible chat completions API and the `qwen/qwen3.8-27b` model.
@@ -27,7 +28,7 @@ Android APK build and Tabdeal USDT-margined futures market analyzer.
 - Current REST snapshot of best bid/ask and order book (not a continuous trade stream).
 - Conservative position-risk calculations (technical signals remain gated on verified candle continuity).
 - Persian UI font bundling and RTL support in the Android build.
-- A read-only WebSocket probe observed a redacted Tabdeal trade-event schema; this is empirical, not an official inner-message contract. See `TRADE_STREAM_SCHEMA.md`.
+- The Cloudflare Worker ingests the upstream public trade stream and publishes validated one-minute candles. The Android app consumes only the Worker HTTP API; it does not subscribe directly to the exchange trade stream.
 - A conservative paper-trading engine uses closed-candle indicators, a 0.5% maximum risk budget per simulated trade, at most 3x simulated leverage, stop-loss and take-profit. It never submits exchange orders.
 - The all-market scanner ranks order-book snapshots by spread only; it does not pretend that order-book data is a technical trading signal.
 - `tabdeal_trade.py` contains a separate futures adapter for authenticated read-only account/position/order queries. All mutating order, SL/TP, and close paths remain blocked until exchange-side behavior and protection can be independently verified; the Android automatic runner is paper-only.
@@ -38,10 +39,10 @@ The `.github/workflows/android.yml` workflow runs compilation, regression tests,
 ## Safety
 The current Android app and paper-trading engine do not submit live orders. The trade adapter exposes authenticated read-only queries; every mutating order, SL/TP, and close path remains blocked and is not wired into the app. Do not enable automatic live trading until exchange-side order behavior, symbol precision/minimums, position reconciliation, protective stop/target placement, restart recovery, and emergency-close behavior are tested against the actual account. Never put exchange API secrets in source files or commit them to this public repository. Paper results do not guarantee future performance.
 
-The on-device stream only runs while the app remains active; Android may suspend it in the background, so it is not an always-on cloud service.
+The Cloudflare Worker owns upstream candle ingestion. The Android foreground app and standby service poll the Worker; this does not guarantee uninterrupted operation if Android or the device manufacturer terminates the service.
 
 ## Always-on read-only market monitor
-A separate Docker Compose read-only Tabdeal order-book monitor is provided in `SERVER_PAPER_TRADING.md`. It checks documented public endpoints and reports bid/ask/midpoint estimates only. It does not create signals or simulated/live orders. A Linux VPS is required for continuous operation.
+The Cloudflare Worker candle service and the separate Docker Compose read-only order-book monitor are documented in `SERVER_PAPER_TRADING.md`. The Worker publishes validated candles/live mark for the paper analyzer; the Docker monitor remains order-book-only. Neither service submits exchange orders.
 
 
 ## Version 1.32 – Android Keystore varargs fix
