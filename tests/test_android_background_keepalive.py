@@ -335,19 +335,18 @@ class AndroidBackgroundKeepaliveTests(unittest.TestCase):
             with self.subTest(permission=permission):
                 self.assertIn(permission, spec)
 
-    def test_read_only_health_callback_reads_durable_count_from_snapshot(self):
+    def test_read_only_health_callback_reports_server_only_source(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         start = source.index("        def report_health(snapshot):")
         end = source.index("\n        worker = ServerCandleFeed", start)
         callback = source[start:end]
 
-        # The callback runs immediately when restored candle history is published.
-        # Missing this local used to raise NameError and suppress the health update.
-        self.assertIn(
-            'durable = snapshot.get("durable_candle_count", 0)',
-            callback,
-        )
-        self.assertIn("restored_label, durable, session_started", callback)
+        # The callback must describe the Worker as the sole source and must
+        # not imply that a local archive or phone WebSocket is being used.
+        self.assertIn('ServerCandleFeed(', source)
+        self.assertIn("منبع کندل: فقط سرور Cloudflare", callback)
+        self.assertIn('snapshot.get("last_price")', callback)
+        self.assertIn("کش محلی و WebSocket گوشی استفاده نمی‌شود", callback)
 
 
     def test_detaching_paper_consumer_restores_read_only_candle_ingestion(self):
