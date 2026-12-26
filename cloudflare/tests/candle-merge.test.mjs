@@ -65,3 +65,40 @@ test("event-time disagreement is quarantined exactly, not hidden by price tolera
   assert.equal(result.candles.length, 0);
   assert.equal(result.conflicts.length, 1);
 });
+
+test("conflicting duplicate rows from one source are never resolved by arrival order", () => {
+  const t = 1_800_000_000_000;
+  const result = mergeCandleSets(
+    [candle(t), candle(t, { close: 104, last_trade_time_ms: t + 59_000 })],
+    []
+  );
+  assert.equal(result.candles.length, 0);
+  assert.deepEqual(result.conflicts, [{
+    open_time_ms: t,
+    reason: "source_internal_conflict_without_clean_backup"
+  }]);
+});
+
+test("a clean independent source can fail over when the other source has conflicting duplicate rows", () => {
+  const t = 1_800_000_000_000;
+  const cleanBackup = candle(t, { volume: 4, source_session: "session-b" });
+  const result = mergeCandleSets(
+    [candle(t), candle(t, { close: 104 })],
+    [cleanBackup]
+  );
+  assert.equal(result.candles.length, 1);
+  assert.equal(result.candles[0].selected_source, "backup");
+  assert.equal(result.candles[0].volume, 4);
+  assert.deepEqual(result.source_conflicts, [{
+    open_time_ms: t, source: "primary", reason: "duplicate_rows_disagree"
+  }]);
+  assert.equal(result.conflicts.length, 0);
+});
+
+test("identical duplicate rows from one source are harmlessly collapsed", () => {
+  const t = 1_800_000_000_000;
+  const row = candle(t);
+  const result = mergeCandleSets([row, { ...row }], []);
+  assert.equal(result.candles.length, 1);
+  assert.equal(result.source_conflicts.length, 0);
+});
