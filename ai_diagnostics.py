@@ -174,7 +174,7 @@ def _engine_health(app, worker_alive):
         state = "WARMING_UP"
     elif scan_age is None:
         state = "WAITING_FOR_FIRST_SCAN"
-    elif scan_age > 30:
+    elif scan_age > (90 if server_only else 30):
         state = "SCAN_STALE"
     else:
         state = "ACTIVE"
