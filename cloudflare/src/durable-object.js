@@ -215,14 +215,25 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         return;
       }
       this.lastError = "upstream_trade_timeout";
-      this.saveDiagnostics({ last_disconnect_cause: "keepalive_trade_timeout" });
       const staleSocket = this.socket;
       this.socket = null;
       this.connected = false;
       this.connecting = false;
-      if (this.current) {
-        this.current.partial = true;
-        await this.ctx.storage.put("current_candle", this.current);
+      // Match the close-event cleanup barrier: do not persist a partial candle
+      // while a message that already passed socket ownership is still mutating it.
+      // Also block a public read from opening a replacement socket mid-cleanup.
+      this.closing = true;
+      try {
+        await this.messageQueue;
+        await this.saveDiagnostics({ last_disconnect_cause: "keepalive_trade_timeout" });
+        if (this.current) {
+          this.current.partial = true;
+          await this.ctx.storage.put("current_candle", this.current);
+        }
+      } catch {
+        this.lastError = "stale_socket_cleanup_failed";
+      } finally {
+        this.closing = false;
       }
       try { staleSocket.close(1011, "stale_upstream"); } catch {}
       this.scheduleReconnect();
