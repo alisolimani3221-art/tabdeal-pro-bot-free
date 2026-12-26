@@ -24,7 +24,7 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         legacy_socket = method.find("import websocket")
         self.assertGreaterEqual(legacy_socket, 0)
         self.assertLess(dispatch, legacy_socket)
-        self.assertIn("def _server_only_paper_stream_worker", method)
+        self.assertIn("def _server_only_paper_stream_worker", main)
         self.assertIn("android_websocket_disabled=True", method)
         self.assertIn("local_candle_fallback=False", method)
 
