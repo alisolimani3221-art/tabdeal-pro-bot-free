@@ -2329,8 +2329,8 @@ class FuturesAnalyzerApp(App):
     def start_read_only_market_data(self):
         """Start public collection and persist read-only or paused-position monitor mode."""
         symbol = str(getattr(self, "current_symbol", "BTC_USDT")).upper()
-        if not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
-            self.update_auto_status("نماد برای پایش داده معتبر نیست.")
+        if symbol != "BTC_USDT":
+            self.update_auto_status("سرور کندل فعلاً فقط BTC_USDT را پشتیبانی می‌کند؛ منبع محلی یا WebSocket گوشی استفاده نخواهد شد.")
             return
         intent_path = os.path.join(self.user_data_dir, "market-monitor-intent.json")
         intent_warning = ""
@@ -3339,6 +3339,18 @@ class FuturesAnalyzerApp(App):
             return
 
         symbol = str(symbol).strip().upper()
+        if isinstance(engine.position, dict) and str(engine.position.get("symbol", "")).upper() != symbol:
+            self._update_engine_health(
+                worker_phase="blocked_server_symbol_mismatch",
+                server_only=True,
+                last_stream_error="open_paper_position_symbol_not_served_by_server",
+            )
+            Clock.schedule_once(
+                lambda dt: self.update_auto_status(
+                    "نماد موقعیت مجازی باز با نماد سرور یکسان نیست؛ برای جلوگیری از رهاشدن موقعیت، موتور شروع نشد."
+                ), 0
+            )
+            return
         position_bucket_seen = None
         data_gap_pending = False
         last_status_publish = 0.0
