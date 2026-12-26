@@ -128,7 +128,11 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           this.saveDiagnostics({ last_disconnect_cause: "websocket_error" });
         }
       });
-      socket.addEventListener("close", (event) => this.handleSocketClose(socket, event));
+      socket.addEventListener("close", (event) => {
+        const closing = this.handleSocketClose(socket, event);
+        if (typeof this.ctx.waitUntil === "function") this.ctx.waitUntil(closing);
+        else closing.catch(() => { this.lastError = "socket_close_cleanup_failed"; });
+      });
     } catch (error) {
       this.connecting = false; this.lastError = `websocket_constructor:${error?.name || "Error"}`;
       this.saveDiagnostics({ last_disconnect_cause: "websocket_constructor_error" });
@@ -160,12 +164,19 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     return this.diagnosticsWrite;
   }
 
-  handleSocketClose(socket, event = {}) {
-    // Ignore late events from a socket already replaced by a reconnect/rotation.
+  async handleSocketClose(socket, event = {}) {
+    // Invalidate ownership immediately so queued callbacks from this closed
+    // socket cannot accept more trades while cleanup is in progress.
     if (this.socket !== socket) return;
+    this.socket = null;
     this.connected = false;
     this.connecting = false;
-    this.saveDiagnostics({
+
+    // Drain any message already being processed before marking the active
+    // candle partial. Queued-but-not-started messages now fail the ownership
+    // check in queueSocketMessage.
+    await this.messageQueue;
+    await this.saveDiagnostics({
       last_close_time_ms: Date.now(),
       last_close_code: Number.isInteger(event.code) ? event.code : null,
       last_close_reason: typeof event.reason === "string" ? event.reason.slice(0, 160) : null,
@@ -174,7 +185,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     });
     if (this.current) {
       this.current.partial = true;
-      this.ctx.storage.put("current_candle", this.current);
+      await this.ctx.storage.put("current_candle", this.current);
     }
     if (!this.manualRotation) this.scheduleReconnect();
   }
