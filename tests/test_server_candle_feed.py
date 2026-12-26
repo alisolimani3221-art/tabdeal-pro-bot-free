@@ -98,6 +98,41 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertIsNone(self.builder.current)
         self.assertIn("stale or in the future", state["last_error"])
 
+    def test_duplicate_closed_candle_timestamps_are_rejected(self):
+        self.closed[7]["open_time_ms"] = self.closed[6]["open_time_ms"]
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertIn("strictly ascending without duplicates", state["last_error"])
+        self.assertIsNone(self.builder.current)
+
+    def test_out_of_order_closed_candles_are_rejected(self):
+        self.closed[4], self.closed[5] = self.closed[5], self.closed[4]
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertIn("strictly ascending without duplicates", state["last_error"])
+        self.assertIsNone(self.builder.current)
+
+    def test_current_bucket_is_never_accepted_as_closed_history(self):
+        self.closed[-1]["open_time_ms"] = self.now
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertIn("unclosed candle", state["last_error"])
+        self.assertIsNone(self.builder.current)
+
+    def test_forming_trade_timestamps_must_belong_to_forming_minute(self):
+        self.forming["first_trade_time_ms"] = self.now - 1
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertIn("outside its minute", state["last_error"])
+        self.assertIsNone(self.builder.current)
+
+    def test_payload_and_forming_last_trade_timestamps_must_match(self):
+        self.candles["last_trade_time_ms"] += 1
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertIn("disagrees with forming candle", state["last_error"])
+        self.assertIsNone(self.builder.current)
+
     def test_network_failure_never_uses_local_archive_as_fallback(self):
         def fail(*args, **kwargs):
             raise TimeoutError("server timeout")
