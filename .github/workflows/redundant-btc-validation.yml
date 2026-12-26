@@ -1,6 +1,7 @@
 name: Read-only dual BTC stream validation
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - cloudflare-diagnostics-durable-counters-20261225
