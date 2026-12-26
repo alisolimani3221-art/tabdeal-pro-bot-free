@@ -344,7 +344,7 @@ test('queued messages from a closed socket are discarded before candle cleanup',
   assert.equal(object.current, null);
 });
 
-test('socket close waits for an in-flight message then persists the candle as partial', async () => {
+test('socket close persists the active candle as partial', async () => {
   const { ctx } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
   await object.restorePromise;
