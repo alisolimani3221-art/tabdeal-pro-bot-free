@@ -24,6 +24,15 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertNotIn("previous_builder", method)
         self.assertIn("first valid Worker snapshot is the only source", method)
 
+    def test_startup_status_uses_server_builder_readiness(self):
+        main = Path("main.py").read_text(encoding="utf-8")
+        start = main.index("    def start_auto_paper_trader(self, entries_paused=False):")
+        end = main.index("    def _stop_auto_worker", start)
+        method = main[start:end]
+        self.assertIn('startup_builder_status.get("ready") is True', method)
+        self.assertIn("server_history_note", method)
+        self.assertNotIn("auto_multi_symbol_coordinator", method)
+
     def test_paper_runner_has_no_phone_socket_or_local_fallback(self):
         main = Path("main.py").read_text(encoding="utf-8")
         start = main.index("    def _paper_stream_worker(self, symbol, builder, engine):")
