@@ -92,7 +92,10 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertIn("not adjacent", state["last_error"])
 
     def test_stale_server_mark_is_rejected(self):
-        self.candles["last_trade_time_ms"] = self.now - 60_000
+        self.forming["first_trade_time_ms"] = self.now + 1_000
+        self.forming["last_trade_time_ms"] = self.now + 1_000
+        self.candles["last_trade_time_ms"] = self.now + 1_000
+        self.candles["server_time_ms"] = self.now + 59_000
         state = self.feed.poll_once()
         self.assertFalse(state["ready"])
         self.assertIsNone(self.builder.current)
