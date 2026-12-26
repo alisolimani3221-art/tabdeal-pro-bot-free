@@ -1136,7 +1136,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         server_start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
         server_end = source.index("\n    def _paper_stream_worker", server_start)
         server_runner = source[server_start:server_end]
-        self.assertIn("worker.status()", server_runner)
+        self.assertIn("with worker._lock:", server_runner)
+        self.assertIn("state = dict(worker._health)", server_runner)
         self.assertIn("engine.process_scan([technical])", server_runner)
         self.assertIn("engine.process_tick(symbol, price)", server_runner)
         self.assertIn("server_only=True", server_runner)
