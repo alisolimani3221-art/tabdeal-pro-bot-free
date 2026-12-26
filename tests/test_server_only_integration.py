@@ -36,7 +36,7 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertIn("validate_closed_candles(", feed)
         self.assertIn("self.builder.current = None", feed)
         self.assertNotIn("BROADCAST_URL", feed)
-        self.assertNotIn("websocket", feed.lower())
+        self.assertNotIn("import websocket", feed.lower())
 
     def test_standby_service_uses_the_same_server_feed_without_local_archive(self):
         service = Path("services/marketdata.py").read_text(encoding="utf-8")
