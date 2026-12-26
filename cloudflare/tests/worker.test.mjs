@@ -272,3 +272,23 @@ test("fresh backup preserves readiness when primary remains connected but its tr
   assert.equal(body.ready, true);
   assert.deepEqual(body.ready_sources, ["backup"]);
 });
+
+test("readiness stays blocked when both sources miss the same minute", async () => {
+  const now = Date.now();
+  const t = Math.floor((now - 25 * 60_000) / 60_000) * 60_000;
+  const rows = Array.from({ length: 24 }, (_, i) => candle(t + i * 60_000))
+    .filter((_, i) => i !== 11);
+  const env = environment(
+    { health: healthy(now), candles: rows },
+    { health: healthy(now), candles: rows }
+  );
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/readiness"
+  ), env);
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.contiguous_closed_candles, 12);
+  assert.equal(body.ready, false);
+  assert.equal(body.conflict_count, 0);
+});
