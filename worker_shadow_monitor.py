@@ -51,6 +51,8 @@ class WorkerShadowMonitor:
             "local_overlap_count": 0,
             "local_match_count": 0,
             "local_mismatch_count": 0,
+            "local_mismatch_fields": {},
+            "local_mismatch_examples": [],
             "local_comparison_status": "not_configured",
             "conflict_count": None,
             "source_conflict_count": None,
@@ -145,6 +147,8 @@ class WorkerShadowMonitor:
                 "local_overlap_count": 0,
                 "local_match_count": 0,
                 "local_mismatch_count": 0,
+                "local_mismatch_fields": {},
+                "local_mismatch_examples": [],
                 "local_comparison_status": "not_configured",
             }
             if self.local_candles_provider is not None:
@@ -163,30 +167,44 @@ class WorkerShadowMonitor:
                         if len(values) == 6 and _safe_int(values[0]) is not None:
                             local_by_time[values[0]] = values[1:]
                     overlaps = matches = mismatches = 0
+                    field_names = ("open", "high", "low", "close", "volume")
+                    field_mismatches = {name: 0 for name in field_names}
+                    mismatch_examples = []
                     for server_row in validated:
                         stamp, *server_values = server_row
                         if stamp not in local_by_time:
                             continue
                         overlaps += 1
-                        same = True
-                        for left, right in zip(server_values, local_by_time[stamp]):
+                        local_values = local_by_time[stamp]
+                        different_fields = {}
+                        for name, left, right in zip(field_names, server_values, local_values):
                             try:
                                 a, b = float(left), float(right)
                                 tolerance = max(1e-8, max(abs(a), abs(b)) * 1e-8)
                                 if not (math.isfinite(a) and math.isfinite(b)) or abs(a-b) > tolerance:
-                                    same = False
-                                    break
+                                    field_mismatches[name] += 1
+                                    different_fields[name] = {
+                                        "server": a if math.isfinite(a) else None,
+                                        "local": b if math.isfinite(b) else None,
+                                    }
                             except (TypeError, ValueError, OverflowError):
-                                same = False
-                                break
-                        if same:
-                            matches += 1
-                        else:
+                                field_mismatches[name] += 1
+                                different_fields[name] = {"server": str(left)[:40], "local": str(right)[:40]}
+                        if different_fields:
                             mismatches += 1
+                            if len(mismatch_examples) < 3:
+                                mismatch_examples.append({
+                                    "open_time_ms": stamp,
+                                    "different_fields": different_fields,
+                                })
+                        else:
+                            matches += 1
                     comparison = {
                         "local_overlap_count": overlaps,
                         "local_match_count": matches,
                         "local_mismatch_count": mismatches,
+                        "local_mismatch_fields": field_mismatches,
+                        "local_mismatch_examples": mismatch_examples,
                         "local_comparison_status": (
                             "no_overlap" if overlaps == 0 else
                             "mismatch" if mismatches else "match"
