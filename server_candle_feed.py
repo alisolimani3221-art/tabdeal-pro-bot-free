@@ -90,7 +90,11 @@ class ServerCandleFeed:
     def _request_json(self, path):
         response = self.request_get(
             self.base_url + path,
-            headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+            headers={
+                "Accept": "application/json",
+                "Cache-Control": "no-cache",
+                "User-Agent": "TabdealFuturesAnalyzer/1.166 (Android; server-only candle feed)",
+            },
             timeout=REQUEST_TIMEOUT,
         )
         response.raise_for_status()
