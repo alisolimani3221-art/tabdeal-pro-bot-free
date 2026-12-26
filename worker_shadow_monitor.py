@@ -5,6 +5,7 @@ validates the returned closed OHLCV rows, and stores a compact diagnostic
 snapshot for the in-app diagnostics screen.
 """
 import json
+import math
 import os
 import threading
 import time
