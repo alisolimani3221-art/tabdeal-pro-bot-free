@@ -81,6 +81,7 @@ on:
       - fix/btc-ingest-before-finalize-20261223
       - fix/btc-late-sequence-ordering-20261223
       - fix/websocket-graceful-rotation-reconnect-20261224
+      - android-worker-shadow-connection-20261226
       - fix/diagnostic-contiguous-candle-count-20261221
       - feature/v1.150-candle-zone-entry-20261218
       - fix/v1.124-preserve-candle-history-after-timestamp-gap
