@@ -150,16 +150,11 @@ from paper_trader import (PaperTradingEngine, diagnose_signal,
                           prepare_live_market_snapshot, paper_scan_due,
                           reconcile_paper_market_tick, PAPER_SCAN_INTERVAL_SECONDS,
                           summarize_closed_trades)
-from trade_stream_probe import (
-    BROADCAST_URL, parse_trade_message, is_trade_timestamp_fresh,
-)
-from market_data_worker import ReadOnlyMarketDataWorker, _safe_close_websocket
 from openai_assistant import analyze_with_openai
 from ai_diagnostics import (build_ai_diagnostic_context,
                              build_engine_health_report_lines,
                              build_orderbook_health_report_lines,
                              build_worker_status_line)
-from trade_stream_watchdog import reconnect_backoff_seconds
 from app_runtime_guard import AppRuntimeGuard
 from trade_coordinator_session import TradeCoordinatorSession
 from paper_runner_gate import ensure_paper_runner_ready, PaperRunnerGateError
@@ -3114,16 +3109,6 @@ class FuturesAnalyzerApp(App):
     def _stop_auto_worker(self, timeout=3.0):
         """Signal the paper worker and confirm it has exited before touching shared state."""
         self.auto_stop_event.set()
-        ws = getattr(self, "auto_ws", None)
-        if ws is not None:
-            # The paper engine uses websocket.WebSocket directly (not
-            # WebSocketApp). During TLS connect(), its raw socket may exist
-            # before connected=True, so close() alone can leave the handshake
-            # blocked. Shut down the transport first, then request WS teardown.
-            try:
-                _safe_close_websocket(ws)
-            except Exception:
-                pass
         worker = getattr(self, "auto_trader_thread", None)
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
             worker.join(timeout=max(0.0, float(timeout)))
@@ -3953,39 +3938,10 @@ class FuturesAnalyzerApp(App):
             label.text_language = "ar"
 
     def _flush_candle_archive(self):
-        """Idempotently flush every already-closed in-memory candle to SQLite."""
-        builder = getattr(self, "auto_candle_builder", None)
-        archive_path = getattr(self, "auto_candle_archive_path", None)
-        if builder is None or not archive_path:
-            return 0
-        read_only_worker = getattr(self, "read_only_market_data_worker", None)
-        read_only_thread = getattr(self, "read_only_market_data_thread", None)
-        if (
-            read_only_worker is not None
-            and read_only_thread is not None
-            and read_only_thread.is_alive()
-            and getattr(read_only_worker, "builder", None) is builder
-        ):
-            return read_only_worker.flush_closed_candles()
-        rows = list(getattr(builder, "closed", ()) or ())
-        if not rows:
-            return count_closed_candles(
-                archive_path, builder.symbol, builder.interval_ms
-            )
-        count = record_closed_candles(
-            archive_path, builder.symbol, rows,
-            interval_ms=builder.interval_ms,
-        )
-        # JSON remains a disposable compatibility cache; SQLite is committed
-        # first so a cache-write failure cannot lose the durable candle history.
-        cache_path = getattr(self, "auto_candle_cache_path", None)
-        if cache_path:
-            try:
-                save_candle_cache(cache_path, builder.symbol, rows)
-            except Exception:
-                pass
-        self._update_engine_health(durable_candle_count=count)
-        return count
+        """No-op by design: market candles are authoritative on the server."""
+        self.auto_candle_archive_path = None
+        self.auto_candle_cache_path = None
+        return 0
 
     def _market_keep_service_intent(self):
         """Build the native same-process Android keepalive service intent."""
