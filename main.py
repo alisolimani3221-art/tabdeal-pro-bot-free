@@ -2421,11 +2421,10 @@ class FuturesAnalyzerApp(App):
                 + intent_warning
             )
             return
-        previous_builder = getattr(self, "auto_candle_builder", None)
-        builder = (
-            previous_builder if getattr(previous_builder, "symbol", None) == symbol
-            else TradeCandleBuilder(symbol, max_candles=2000)
-        )
+        # Always start with an empty builder. Reusing an in-memory builder
+        # could retain candles collected by an older local-stream app version.
+        # The first valid Worker snapshot is the only source allowed to populate it.
+        builder = TradeCandleBuilder(symbol, max_candles=2000)
         # No local cache or SQLite archive is imported. The Worker is the sole
         # source of closed history and the current forming candle.
         cache_import_note = " منبع تاریخچه: فقط سرور؛ کش و آرشیو محلی برای تحلیل خوانده نمی‌شود."
