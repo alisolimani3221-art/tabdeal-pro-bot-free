@@ -664,6 +664,7 @@ def _read_only_market_data_health(app):
             "builder_gaps": 0,
             "builder_reconnect_count": 0,
             "builder_history_clear_count": 0,
+            "builder_last_gap_missing_minutes": None,
             "builder_last_history_clear_reason": "",
             "builder_last_gap_missing_minutes": None,
             "builder_partial_buckets_discarded": 0,
