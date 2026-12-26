@@ -202,6 +202,20 @@ class WorkerShadowMonitor:
                 raise ValueError("Worker readiness counts are invalid")
             if readiness.get("ready") is True and contiguous < 23:
                 raise ValueError("Worker ready flag contradicts candle count")
+            if len(validated) < contiguous:
+                raise ValueError(
+                    "Worker readiness/candles mismatch: readiness reports {} contiguous "
+                    "closed candles but endpoint returned only {}".format(
+                        contiguous, len(validated)
+                    )
+                )
+            reported_last = _safe_int(readiness.get("last_closed_open_time_ms"))
+            if reported_last is not None and (
+                not validated or validated[-1][0] != reported_last
+            ):
+                raise ValueError(
+                    "Worker readiness/candles mismatch: last closed candle timestamp differs"
+                )
             with self._lock:
                 self._state.update({
                     "enabled": True,
