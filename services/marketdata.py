@@ -1,8 +1,8 @@
-"""Sticky Android standby service for market collection after the UI process dies.
+"""Sticky Android standby service for server-only candle polling after UI exit.
 
-The app process remains the primary WebSocket owner while its heartbeat is fresh.
+The app process remains the primary Worker client while its heartbeat is fresh.
 After that process disappears, this separate Android process acquires the shared
-file lease and continues read-only candle collection into the same SQLite archive.
+lease and continues read-only polling of the Cloudflare candle Worker.
 """
 import json
 import os
@@ -12,9 +12,7 @@ import traceback
 
 from jnius import autoclass
 
-from candle_archive import load_latest_contiguous_candles
-from market_candles import TradeCandleBuilder
-from market_data_worker import ReadOnlyMarketDataWorker
+from server_candle_feed import ServerCandleFeed
 from market_stream_lease import MarketStreamLease
 
 
@@ -51,8 +49,7 @@ def _read_config(directory):
     path = os.path.join(directory, "market-service-config.json")
     with open(path, "r", encoding="utf-8") as stream:
         value = json.load(stream)
-    required = ("symbol", "archive_path", "cache_path", "heartbeat_path",
-                "lock_path", "stop_path")
+    required = ("symbol", "heartbeat_path", "lock_path", "stop_path")
     if not isinstance(value, dict) or any(not value.get(key) for key in required):
         raise ValueError("market service config is incomplete")
     return value
@@ -77,13 +74,11 @@ def _write_status(directory, state, detail="", telemetry=None):
     }
     if isinstance(telemetry, dict):
         allowed = (
-            "worker_phase", "websocket_connected", "received_messages",
-            "valid_market_trades", "valid_broadcast_trades",
-            "last_message_received_at_ms", "last_valid_trade_at_ms",
-            "last_valid_broadcast_trade_at_ms", "closed_candles",
-            "durable_candle_count", "connection_attempts",
-            "successful_connections", "last_error", "last_close_code",
-            "last_close_reason", "last_close_origin",
+            "worker_phase", "server_only", "websocket_connected",
+            "upstream_connected", "ready", "builder_ready",
+            "contiguous_closed_candles", "required_closed_candles",
+            "last_success_ms", "last_trade_time_ms", "last_price",
+            "closed_candles", "last_error",
         )
         for key in allowed:
             value = telemetry.get(key)
@@ -127,25 +122,11 @@ def _release_wake_lock(lock):
 
 
 def _make_worker(config, on_health=None):
-    symbol = str(config["symbol"]).upper()
-    builder = TradeCandleBuilder(symbol, max_candles=2000)
-    try:
-        restored = load_latest_contiguous_candles(
-            config["archive_path"], symbol, int(time.time() * 1000),
-            interval_ms=builder.interval_ms, limit=builder.closed.maxlen,
-        )
-        if restored:
-            builder.restore_closed_candles(restored)
-    except Exception:
-        # Keep collection read-only; a bad archive must not create synthetic bars.
-        pass
-    worker = ReadOnlyMarketDataWorker(
-        symbol, config["archive_path"], cache_path=config["cache_path"],
+    """Create the same server-only feed used by the foreground app."""
+    return ServerCandleFeed(
+        str(config["symbol"]).upper(),
         on_health=on_health,
     )
-    worker.builder = builder
-    worker.sync_builder_snapshot()
-    return worker
 
 
 def main():
@@ -181,14 +162,14 @@ def main():
 
             def publish_worker_health(health):
                 now = time.monotonic()
-                connected = bool(health.get("websocket_connected"))
-                trades = int(health.get("valid_market_trades", 0) or 0)
+                connected = bool(health.get("upstream_connected"))
+                ready = bool(health.get("ready"))
                 if not connected:
-                    state = "collector_reconnecting"
-                elif trades > 0:
-                    state = "collecting_market_data"
+                    state = "server_unavailable"
+                elif ready:
+                    state = "server_candle_feed_ready"
                 else:
-                    state = "connected_waiting_for_trade"
+                    state = "server_connected_waiting_for_history"
                 if state != last_status_write["state"] or now - last_status_write["at"] >= 5.0:
                     _write_status(directory, state, telemetry=health)
                     last_status_write["at"] = now
