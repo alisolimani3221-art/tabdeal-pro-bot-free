@@ -1,12 +1,12 @@
 # Tabdeal BTC/USDT Candle Ingest Worker
 
-**Implementation status:** read-only Worker/SQLite Durable Object deployed to the isolated staging Worker. Syntax checks, unit tests, and Wrangler deploy dry-run pass. Live-stream soak testing is underway; Android integration and production deployment remain out of scope.
+**Implementation status:** read-only Worker/SQLite Durable Object deployed to the isolated staging Worker. Syntax checks, unit tests, and Wrangler deploy dry-run pass. Live-stream soak testing is underway; Android server-only integration remains in progress; production deployment remains out of scope.
 
 ## Endpoints
 - Public endpoints are read-only and accept `GET` requests only; other methods return HTTP 405.
 - `GET /health` — upstream connection and last accepted trade status.\n- `GET /diagnostics` — evidence-based fault classification, certainty level, observed evidence, and recommended next action.
-- `GET /v1/markets/BTC_USDT/candles?interval=1m&limit=100` — complete candles in ascending UTC order (limit 1–500).
-- `GET /v1/markets/BTC_USDT/readiness` — newest uninterrupted run of complete candles and the 23-candle readiness gate.
+- `GET /v1/markets/BTC_USDT/candles?interval=1m&limit=100` — complete candles in ascending UTC order (limit 1–500), plus a separate `forming_candle`, `last_price`, `last_trade_time_ms`, and `upstream_connected` snapshot. The forming bucket is never included in the closed `candles` array.
+- `GET /v1/markets/BTC_USDT/readiness` — newest uninterrupted run of complete candles and the 23-candle readiness gate, plus the same separate forming-candle/live-mark fields.
 
 ## Data correctness
 - Connects to `wss://api1.tabdeal.org/special_margin/broadcast/` and sends the plain-text symbol `BTC_USDT` after opening, matching the plain-text subscription format used by the repository's validated Android probe.
