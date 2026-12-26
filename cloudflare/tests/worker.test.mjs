@@ -247,3 +247,28 @@ test("candle API applies limit across mixed valid candles and conflict minutes",
   assert.deepEqual(body.candles.map((row) => row.open_time_ms), [t + 120_000]);
   assert.deepEqual(body.conflicts.map((row) => row.open_time_ms), [t + 60_000]);
 });
+
+
+test("fresh backup preserves readiness when primary remains connected but its trades are stale", async () => {
+  const now = Date.now();
+  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const rows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
+  const stalePrimary = {
+    ...healthy(now),
+    last_accepted_trade_time_ms: now - 60_000
+  };
+  const env = environment(
+    { health: stalePrimary, candles: rows },
+    { health: healthy(now), candles: rows }
+  );
+
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/readiness"
+  ), env);
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.contiguous_closed_candles, 23);
+  assert.equal(body.ready, true);
+  assert.deepEqual(body.ready_sources, ["backup"]);
+});
