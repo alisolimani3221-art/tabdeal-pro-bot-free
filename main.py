@@ -2443,16 +2443,8 @@ class FuturesAnalyzerApp(App):
                 if getattr(self, "read_only_market_data_worker", None) is not worker:
                     return
                 try:
-                    if getattr(self, "read_only_shared_stream_mode", False):
-                        coordinator = getattr(self, "auto_multi_symbol_coordinator", None)
-                        market_status = (
-                            coordinator.status().get(symbol, {})
-                            if coordinator is not None else {}
-                        )
-                        live_builder = market_status.get("builder", {})
-                    else:
-                        with worker._lock:
-                            live_builder = builder.status()
+                    with worker._lock:
+                        live_builder = builder.status()
                 except Exception:
                     live_builder = {}
                 phase = snapshot.get("worker_phase", "running")
@@ -2514,9 +2506,9 @@ class FuturesAnalyzerApp(App):
                 )
                 received = snapshot.get("received_messages", 0)
                 valid = snapshot.get("valid_market_trades", 0)
-                connected = bool(snapshot.get("websocket_connected", False))
+                connected = bool(snapshot.get("upstream_connected", False))
                 message = (
-                    "پایش فقط داده: {} | اتصال WS: {} | کندل‌های بسته‌شده: {} | "
+                    "پایش فقط داده: {} | اتصال سرور: {} | کندل‌های بسته‌شده: {} | "
                     "قابل‌استفاده برای تحلیل: {}/{} | آمادگی: {} | مانع: {} | "
                     "بازیابی شروع نشست: {} | آرشیو دائمی: {} | شروع نشست: {} | "
                     "معاملات معتبر: {} از پیام‌های {} | reconnect: {} | "
@@ -2538,9 +2530,8 @@ class FuturesAnalyzerApp(App):
         worker = ServerCandleFeed(
             symbol, builder=builder, on_health=report_health,
         )
-        # The worker owns a restored builder supplied by the app. Publish its
-        # existing contiguous history immediately; otherwise diagnostics show
-        # zero candles until the first new bar closes despite a warm cache.
+        # The server feed and paper engine share one in-memory builder. It is
+        # populated only after a fully validated Worker snapshot is received.
         worker.sync_builder_snapshot()
         self.read_only_market_data_worker = worker
         self.auto_candle_builder = builder
@@ -2560,7 +2551,7 @@ class FuturesAnalyzerApp(App):
         keepalive_started = self._start_background_market_service()
         message = (
             "پایش فقط داده برای {} شروع شد. قفل معاملات دست‌نخورده است؛ "
-            "فقط معاملات عمومی بازار دریافت و کندل‌های بسته ذخیره می‌شوند."
+            "قیمت و کندل‌ها فقط از سرور دریافت می‌شوند؛ هیچ اتصال مستقیم بازار روی گوشی باز نمی‌شود."
         ).format(symbol)
         if not keepalive_started:
             message += (
@@ -3113,7 +3104,7 @@ class FuturesAnalyzerApp(App):
             )
         else:
             status_text = (
-                "در حال اتصال به جریان معاملات " + symbol + ".\n"
+                "در حال دریافت کندل از سرور برای " + symbol + ".\n"
                 "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ سقف زیان هر معامله: ۱ USDT؛ "
             "سقف زیان روزانه: ۳ USDT با بازنشانی هر روز UTC.\n"
             + warmup_text + "\n" + candle_cache_note
