@@ -199,31 +199,32 @@ class ServerCandleFeed:
 
             # Install only the validated server snapshot. These fields mirror a
             # fully observed forming bucket; no local trade event is synthesized.
-            self.builder.restore_closed_candles(closed)
-            self.builder.current = {
-                "open_time": forming_open,
-                "open": open_price,
-                "high": high,
-                "low": low,
-                "close": close,
-                "volume": volume,
-                "first_timestamp": _integer(forming.get("first_trade_time_ms"), "first trade time"),
-                "last_timestamp": last_trade_ms,
-            }
-            self.builder.last_timestamp_ms = last_trade_ms
-            self.builder.last_sequence = None
-            self.builder._current_sequences = set()
-            self.builder.discard_next_close = False
-            self.builder._restored_partial_bucket = False
-            self.builder._preserve_history_after_partial = False
-            self.builder._resume_bucket = None
-            self.builder._resume_last_timestamp_ms = None
-            self.builder._reconnect_warmup_pending = False
-            self.builder._fresh_contiguous_required = False
-            self.builder._fresh_contiguous_start_open_time = None
-            builder_status = self.builder.status()
-            if builder_status.get("ready") is not True:
-                raise ValueError("validated server snapshot did not produce a ready builder")
+            with self._lock:
+                self.builder.restore_closed_candles(closed)
+                self.builder.current = {
+                    "open_time": forming_open,
+                    "open": open_price,
+                    "high": high,
+                    "low": low,
+                    "close": close,
+                    "volume": volume,
+                    "first_timestamp": _integer(forming.get("first_trade_time_ms"), "first trade time"),
+                    "last_timestamp": last_trade_ms,
+                }
+                self.builder.last_timestamp_ms = last_trade_ms
+                self.builder.last_sequence = None
+                self.builder._current_sequences = set()
+                self.builder.discard_next_close = False
+                self.builder._restored_partial_bucket = False
+                self.builder._preserve_history_after_partial = False
+                self.builder._resume_bucket = None
+                self.builder._resume_last_timestamp_ms = None
+                self.builder._reconnect_warmup_pending = False
+                self.builder._fresh_contiguous_required = False
+                self.builder._fresh_contiguous_start_open_time = None
+                builder_status = self.builder.status()
+                if builder_status.get("ready") is not True:
+                    raise ValueError("validated server snapshot did not produce a ready builder")
 
             return self._set_health({
                 "worker_phase": "ready",
@@ -244,8 +245,9 @@ class ServerCandleFeed:
         except Exception as exc:
             # Fail closed: stale last-good data is not exposed as ready and no
             # local cache/stream is consulted as a fallback.
-            self.builder.current = None
-            snapshot = self.builder.status()
+            with self._lock:
+                self.builder.current = None
+                snapshot = self.builder.status()
             return self._set_health({
                 "worker_phase": "server_unavailable",
                 "websocket_connected": False,
