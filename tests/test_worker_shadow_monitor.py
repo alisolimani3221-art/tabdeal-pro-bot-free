@@ -43,6 +43,7 @@ class WorkerShadowMonitorTests(unittest.TestCase):
 
     @patch("worker_shadow_monitor.requests.get")
     def test_polls_readiness_and_candles_without_touching_local_feed(self, get):
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
         readiness = {
             "symbol": "BTC_USDT", "interval": "1m",
             "required_closed_candles": 23, "contiguous_closed_candles": 23,
@@ -52,14 +53,13 @@ class WorkerShadowMonitorTests(unittest.TestCase):
             "conflict_count": 0, "source_conflict_count": 0,
             "rejected": {"primary": 0, "backup": 0},
         }
-        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
         candles = _server_candle_payload(closed_minute - 22 * 60_000)
         get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
         state = self.monitor.poll_once()
         self.assertEqual(get.call_count, 2)
         self.assertEqual(state["status"], "ready")
         self.assertTrue(state["ready"])
-        self.assertEqual(state["validated_candle_count"], 1)
+        self.assertEqual(state["validated_candle_count"], 23)
         self.assertTrue(state["local_trading_feed_unchanged"])
         with open(self.path, "r", encoding="utf-8") as stream:
             saved = json.load(stream)
