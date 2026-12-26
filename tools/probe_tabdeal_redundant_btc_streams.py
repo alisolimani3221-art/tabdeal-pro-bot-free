@@ -31,10 +31,20 @@ def probe_two_streams(timeout_seconds=900):
                "same_minute_same_payload_duplicates": 0, "cross_minute_sequence_reuses": 0,
                "cross_minute_payload_conflicts": 0, "sequence_order_regressions": 0,
                "last_sequence": None, "latest_trade_ms": None,
+               "trade_field_shapes": {},
                "close_events": 0, "last_close_code": None, "errors": []}
         for name in ("stream_a", "stream_b")
     }
     apps = {}
+
+    def value_type(value):
+        if value is None: return "null"
+        if isinstance(value, bool): return "boolean"
+        if isinstance(value, (int, float)): return "number"
+        if isinstance(value, str): return "string"
+        if isinstance(value, list): return "array"
+        if isinstance(value, dict): return "object"
+        return "other"
 
     def make_callbacks(name):
         def on_open(app):
@@ -44,9 +54,22 @@ def probe_two_streams(timeout_seconds=900):
 
         def on_message(_app, message):
             parsed = parse_trade_message(message, expected_symbol=SYMBOL)
+            field_shapes = {}
+            try:
+                envelope = json.loads(message)
+                trade_obj = envelope.get("trade") if isinstance(envelope, dict) else None
+                if isinstance(trade_obj, dict):
+                    for key, value in trade_obj.items():
+                        field_shapes[str(key)[:80]] = value_type(value)
+            except (TypeError, ValueError):
+                pass
             with lock:
                 row = state[name]
                 row["messages"] += 1
+                for key, kind in field_shapes.items():
+                    counts = row.setdefault("trade_field_shapes", {})
+                    shape = counts.setdefault(key, {})
+                    shape[kind] = shape.get(kind, 0) + 1
                 if not parsed.get("ok"):
                     reason = parsed.get("reason", "unknown")
                     if len(row["errors"]) < 5:
@@ -161,6 +184,7 @@ def probe_two_streams(timeout_seconds=900):
                     "cross_minute_sequence_reuses": row["cross_minute_sequence_reuses"],
                     "cross_minute_payload_conflicts": row["cross_minute_payload_conflicts"],
                     "sequence_order_regressions": row["sequence_order_regressions"],
+                    "trade_field_shapes": row["trade_field_shapes"],
                     "latest_trade_age_ms": (
                         max(0, int(time.time() * 1000) - row["latest_trade_ms"])
                         if row["latest_trade_ms"] is not None else None
