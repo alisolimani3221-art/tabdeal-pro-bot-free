@@ -78,8 +78,20 @@ def probe_two_streams(timeout_seconds=900):
                 row["valid_fresh_trades"] += 1
                 row["latest_trade_ms"] = parsed["timestamp_ms"]
                 # Candidate event key excludes sequence because sequence collisions were observed.
-                event_text = "|".join((parsed["symbol"], str(parsed["timestamp_ms"]), format(parsed["price"], ".16g"), format(parsed["quantity"], ".16g"), parsed.get("side_name") or ""))
-                event_fingerprint = hashlib.sha256(event_text.encode()).hexdigest()
+                raw_fields = trade_obj if isinstance(trade_obj, dict) else {}
+                def raw_first(keys, fallback):
+                    for key in keys:
+                        if raw_fields.get(key) is not None:
+                            return str(raw_fields[key])
+                    return str(fallback)
+                event_parts = (
+                    parsed["symbol"],
+                    raw_first(("updated", "timestamp", "time", "T", "tradeTime", "ts"), parsed["timestamp_ms"]),
+                    raw_first(("price", "p", "tradePrice", "dealPrice"), parsed["price"]),
+                    raw_first(("amount", "quantity", "qty", "q", "volume"), parsed["quantity"]),
+                    str(raw_fields.get("side_name") or ""),
+                )
+                event_fingerprint = hashlib.sha256(json.dumps(event_parts, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
                 event_counts = row["event_fingerprints"]
                 if event_fingerprint in event_counts:
                     row["duplicate_event_fingerprint_messages"] += 1
