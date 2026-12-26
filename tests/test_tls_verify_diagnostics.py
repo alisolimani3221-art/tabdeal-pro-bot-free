@@ -16,16 +16,19 @@ class TLSVerifyDiagnosticsTests(unittest.TestCase):
         self.assertIn('"default_proxy_policy" if certificate_failure', handler)
         self.assertNotIn("CERT_NONE", handler)
 
-    def test_paper_engine_consumes_shared_worker_tls_diagnostics(self):
+    def test_paper_engine_consumes_only_server_candle_snapshots(self):
         source = Path("main.py").read_text(encoding="utf-8")
-        start = source.index("    def _paper_stream_worker(self, symbol, builder, engine):")
-        end = source.index("\n    def ", start + 10)
-        consumer = source[start:end]
-        self.assertIn("shared_market_worker.add_event_listener", consumer)
-        self.assertIn("worker_status.get(\"tls_verify_code\")", consumer)
-        self.assertIn("worker_status.get(\"tls_verify_message\")", consumer)
-        self.assertIn("shared_market_worker.status()", consumer)
-        self.assertNotIn("app.connect(", consumer)
+        feed = Path("server_candle_feed.py").read_text(encoding="utf-8")
+        start = source.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        end = source.index("\\n    def _paper_stream_worker", start)
+        runner = source[start:end]
+        self.assertIn("with worker._lock:", runner)
+        self.assertIn("state = dict(worker._health)", runner)
+        self.assertIn("state.get(\"ready\") is True", runner)
+        self.assertIn("state.get(\"upstream_connected\") is True", runner)
+        self.assertIn("validate_closed_candles", feed)
+        self.assertNotIn("shared_market_worker", runner)
+        self.assertNotIn("websocket.WebSocket", runner)
 
     def test_app_and_diagnostic_versions_are_aligned(self):
         source = Path("main.py").read_text(encoding="utf-8")
