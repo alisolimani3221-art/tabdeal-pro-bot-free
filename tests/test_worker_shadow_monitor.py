@@ -60,6 +60,61 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         self.assertEqual(saved["state"]["status"], "ready")
 
     @patch("worker_shadow_monitor.requests.get")
+    def test_compares_overlapping_server_and_local_candles(self, get):
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
+        readiness = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "required_closed_candles": 23, "contiguous_closed_candles": 23,
+            "ready": True, "upstream_connected": True,
+            "ready_sources": ["primary"],
+        }
+        row = [closed_minute, 100.0, 102.0, 99.0, 101.0, 5.0]
+        candles = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "candles": [{
+                "open_time_ms": row[0], "open": row[1], "high": row[2],
+                "low": row[3], "close": row[4], "volume": row[5],
+            }],
+        }
+        get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
+        monitor = WorkerShadowMonitor(
+            self.path, local_candles_provider=lambda: [row]
+        )
+        state = monitor.poll_once()
+        self.assertEqual(state["local_comparison_status"], "match")
+        self.assertEqual(state["local_overlap_count"], 1)
+        self.assertEqual(state["local_match_count"], 1)
+        self.assertEqual(state["local_mismatch_count"], 0)
+
+    @patch("worker_shadow_monitor.requests.get")
+    def test_reports_local_candle_mismatch_without_changing_server_status(self, get):
+        closed_minute = (int(time.time() * 1000) // 60_000 - 1) * 60_000
+        readiness = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "required_closed_candles": 23, "contiguous_closed_candles": 23,
+            "ready": True, "upstream_connected": True,
+            "ready_sources": ["primary"],
+        }
+        candles = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "candles": [{
+                "open_time_ms": closed_minute, "open": 100.0, "high": 102.0,
+                "low": 99.0, "close": 101.0, "volume": 5.0,
+            }],
+        }
+        get.side_effect = [FakeResponse(readiness), FakeResponse(candles)]
+        local = [closed_minute, 100.0, 102.0, 99.0, 100.5, 5.0]
+        monitor = WorkerShadowMonitor(
+            self.path, local_candles_provider=lambda: [local]
+        )
+        state = monitor.poll_once()
+        self.assertEqual(state["status"], "ready")
+        self.assertEqual(state["local_comparison_status"], "mismatch")
+        self.assertEqual(state["local_overlap_count"], 1)
+        self.assertEqual(state["local_mismatch_count"], 1)
+        self.assertTrue(state["local_trading_feed_unchanged"])
+
+    @patch("worker_shadow_monitor.requests.get")
     def test_rejects_wrong_symbol_and_preserves_local_feed(self, get):
         get.return_value = FakeResponse({
             "symbol": "ETH_USDT", "interval": "1m",
