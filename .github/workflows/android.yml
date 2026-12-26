@@ -442,6 +442,7 @@ jobs:
           python - <<'PY'
           import json
           import math
+          import urllib.error
           import urllib.request
 
           base = "https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
@@ -450,10 +451,14 @@ jobs:
                   base + path,
                   headers={"Accept": "application/json", "Cache-Control": "no-cache", "User-Agent": "TabdealFuturesAnalyzer/1.166 (CI server-feed probe)"},
               )
-              with urllib.request.urlopen(request, timeout=15) as response:
-                  if response.status != 200:
-                      raise SystemExit("Worker returned HTTP {}".format(response.status))
-                  payload = json.loads(response.read().decode("utf-8"))
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      if response.status != 200:
+                          raise SystemExit("Worker returned HTTP {}".format(response.status))
+                      payload = json.loads(response.read().decode("utf-8"))
+              except urllib.error.HTTPError as exc:
+                  body = exc.read().decode("utf-8", "replace")[:1000]
+                  raise SystemExit("Worker HTTP {}: {}".format(exc.code, body))
               if not isinstance(payload, dict):
                   raise SystemExit("Worker response is not a JSON object")
               return payload
