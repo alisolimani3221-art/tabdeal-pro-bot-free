@@ -32,7 +32,11 @@ TECHNICAL_KEYS = (
     "trend", "support", "resistance", "data_kind", "candle_count",
 )
 HEALTH_KEYS = (
-    "worker_phase", "websocket_connected", "retry_attempt", "reconnect_count", "transport_route",
+    "worker_phase", "websocket_connected", "server_only", "upstream_connected",
+    "local_candle_fallback", "android_websocket_disabled", "server_last_price",
+    "last_server_trade_time_ms", "server_last_trade_age_seconds",
+    "ready", "required_closed_candles", "contiguous_closed_candles",
+    "retry_attempt", "reconnect_count", "transport_route",
     "tls_trust_source", "tls_android_system_ca_count", "tls_openssl_default_ca_count",
     "tls_certificate_verification", "tls_hostname_verification",
     "tls_ca_bundle_sha256", "tls_ca_cert_count", "tls_ca_crl_count",
@@ -131,13 +135,21 @@ def _engine_health(app, worker_alive):
         else:
             result[output_key] = None
 
-    selected_age = result["selected_symbol_trade_age_seconds"]
+    server_only = result.get("server_only") is True
+    connection_ok = (
+        result.get("upstream_connected") is True
+        if server_only else result.get("websocket_connected") is True
+    )
+    selected_age = (
+        result.get("server_last_trade_age_seconds")
+        if server_only else result["selected_symbol_trade_age_seconds"]
+    )
     scan_age = result["last_scan_age_seconds"]
     phase = result.get("worker_phase")
     # on_open initially labels the socket as waiting for its first trade. Once
     # selected-symbol ticks arrive, derive the visible phase from actual builder
     # telemetry so the diagnostic cannot remain stuck on that startup label.
-    if (phase == "connected_waiting_for_trade" and result.get("websocket_connected")
+    if (phase == "connected_waiting_for_trade" and connection_ok
             and selected_age is not None and selected_age <= 30
             and result.get("thread_alive", True)):
         closed_count = result.get("candle_count", 0)
@@ -152,13 +164,13 @@ def _engine_health(app, worker_alive):
         state = "BLOCKED_BY_SAFETY"
     elif not worker_alive:
         state = "WORKER_STOPPED"
-    elif not result.get("websocket_connected"):
+    elif not connection_ok:
         state = "CONNECTING_OR_DISCONNECTED"
     elif selected_age is None:
         state = "WAITING_FOR_SELECTED_SYMBOL_TRADE"
     elif selected_age > 30:
         state = "SELECTED_SYMBOL_STALE"
-    elif not result.get("builder_ready"):
+    elif (server_only and result.get("ready") is not True) or not result.get("builder_ready"):
         state = "WARMING_UP"
     elif scan_age is None:
         state = "WAITING_FOR_FIRST_SCAN"
@@ -174,13 +186,13 @@ def _engine_health(app, worker_alive):
     )
     if isinstance(selected_status, dict):
         history_ready = selected_status.get("market_history_ready") is True
-        if (not history_ready and result.get("websocket_connected")
+        if (not history_ready and connection_ok
                 and selected_age is not None and selected_age <= 30
                 and state not in ("BLOCKED_BY_SAFETY", "WORKER_STOPPED",
                                   "CONNECTING_OR_DISCONNECTED")):
             state = "WARMING_UP"
             result["worker_phase"] = "collecting_one_minute_history"
-        result["health_state"] = state
+    result["health_state"] = state
     if isinstance(selected_status, dict):
         builder_status = selected_status.get("builder")
         builder_status = builder_status if isinstance(builder_status, dict) else {}
@@ -293,6 +305,11 @@ def build_worker_status_line(app):
     }
     state = health.get("health_state", "UNKNOWN")
     state_text = state_labels.get(state, state)
+    if health.get("server_only") is True:
+        connection_text = "متصل" if health.get("upstream_connected") else "قطع/درحال اتصال"
+        return "ALIVE؛ سلامت داده سرور: {}؛ اتصال Worker: {}؛ منبع: فقط سرور؛ مرحله: {}".format(
+            state_text, connection_text, str(health.get("worker_phase") or "نامشخص")[:64]
+        )
     socket_text = "متصل" if health.get("websocket_connected") else "قطع/درحال اتصال"
     phase = str(health.get("worker_phase") or "نامشخص")[:64]
     return "ALIVE؛ سلامت جریان: {}؛ WebSocket: {}؛ مرحله: {}".format(
