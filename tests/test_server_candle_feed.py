@@ -1,0 +1,115 @@
+import unittest
+from unittest.mock import patch
+
+from market_candles import TradeCandleBuilder
+from server_candle_feed import ServerCandleFeed
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+class ServerCandleFeedTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 1_800_000_000_000
+        self.last_closed = self.now - 60_000
+        self.closed = []
+        for index in range(23):
+            stamp = self.now - (23 - index) * 60_000
+            price = 100.0 + index
+            self.closed.append({
+                "open_time_ms": stamp,
+                "open": price,
+                "high": price + 1,
+                "low": price - 1,
+                "close": price + 0.5,
+                "volume": 10.0,
+            })
+        self.forming = {
+            "open_time_ms": self.now,
+            "open": 123.5, "high": 125.0, "low": 123.0,
+            "close": 124.5, "volume": 2.0,
+            "first_trade_time_ms": self.now + 1_000,
+            "last_trade_time_ms": self.now + 2_000,
+            "partial": False,
+        }
+        self.readiness = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "required_closed_candles": 23,
+            "contiguous_closed_candles": 23,
+            "ready": True, "upstream_connected": True,
+            "last_closed_open_time_ms": self.last_closed,
+        }
+        self.candles = {
+            "symbol": "BTC_USDT", "interval": "1m",
+            "candles": self.closed,
+            "forming_candle": self.forming,
+            "last_price": 124.5,
+            "last_trade_time_ms": self.now + 2_000,
+            "upstream_connected": True,
+        }
+        self.responses = [FakeResponse(self.readiness), FakeResponse(self.candles)]
+        self.get = lambda *args, **kwargs: self.responses.pop(0)
+        self.builder = TradeCandleBuilder("BTC_USDT")
+        self.feed = ServerCandleFeed(
+            builder=self.builder, request_get=self.get,
+            clock_ms=lambda: self.now + 2_500,
+        )
+
+    def test_installs_only_server_closed_history_and_server_forming_candle(self):
+        state = self.feed.poll_once()
+        self.assertTrue(state["ready"])
+        self.assertTrue(state["server_only"])
+        self.assertEqual(state["closed_candles"], 23)
+        self.assertEqual(self.builder.closed[-1][0], self.last_closed)
+        self.assertEqual(self.builder.current["open_time"], self.now)
+        self.assertEqual(self.builder.current["close"], 124.5)
+        self.assertTrue(self.builder.is_ready)
+        self.assertEqual(len(self.builder.candles_for_analysis()), 24)
+
+    def test_disconnected_or_not_ready_server_fails_closed(self):
+        self.readiness["ready"] = False
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertFalse(state["upstream_connected"])
+        self.assertIsNone(self.builder.current)
+        self.assertIn("server history or upstream is not ready", state["last_error"])
+
+    def test_mismatched_forming_timestamp_is_rejected(self):
+        self.forming["open_time_ms"] += 60_000
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertIsNone(self.builder.current)
+        self.assertIn("not adjacent", state["last_error"])
+
+    def test_stale_server_mark_is_rejected(self):
+        self.candles["last_trade_time_ms"] = self.now - 60_000
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertIsNone(self.builder.current)
+        self.assertIn("stale or in the future", state["last_error"])
+
+    def test_network_failure_never_uses_local_archive_as_fallback(self):
+        def fail(*args, **kwargs):
+            raise TimeoutError("server timeout")
+        feed = ServerCandleFeed(
+            builder=TradeCandleBuilder("BTC_USDT"),
+            request_get=fail, clock_ms=lambda: self.now,
+        )
+        state = feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertFalse(state["upstream_connected"])
+        self.assertEqual(state["worker_phase"], "server_unavailable")
+        self.assertEqual(feed.builder.closed, [])
+        self.assertEqual(feed.builder.current, None)
+
+
+if __name__ == "__main__":
+    unittest.main()
