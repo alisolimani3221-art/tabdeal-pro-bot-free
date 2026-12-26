@@ -156,6 +156,7 @@ export default {
       if (!result.ok) return json({ error: "all_streams_unavailable" }, 503);
       return json({ symbol: SYMBOL, interval: "1m", ordering: "ascending",
         candles: result.merged.candles, conflicts: result.merged.conflicts,
+        source_conflicts: result.merged.source_conflicts,
         rejected: result.merged.rejected, sources: Object.fromEntries(STREAMS.map((name) => [name, result.results[name].ok ? "available" : result.results[name].error]))
       });
     }
@@ -177,6 +178,7 @@ export default {
         ready_sources: readySources,
         last_accepted_trade_time_ms: health.last_accepted_trade_time_ms,
         conflict_count: candleResult.merged.conflicts.length,
+        source_conflict_count: candleResult.merged.source_conflicts.length,
         rejected: candleResult.merged.rejected,
         last_closed_open_time_ms: candleResult.merged.candles.length
           ? candleResult.merged.candles[candleResult.merged.candles.length - 1].open_time_ms : null
