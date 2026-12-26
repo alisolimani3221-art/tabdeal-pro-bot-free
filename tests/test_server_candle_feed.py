@@ -107,7 +107,7 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertFalse(state["ready"])
         self.assertFalse(state["upstream_connected"])
         self.assertEqual(state["worker_phase"], "server_unavailable")
-        self.assertEqual(feed.builder.closed, [])
+        self.assertEqual(len(feed.builder.closed), 0)
         self.assertEqual(feed.builder.current, None)
 
 
