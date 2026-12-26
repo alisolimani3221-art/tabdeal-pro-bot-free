@@ -561,3 +561,34 @@ test('connect alarm keeps a pending handshake alive until its timeout window exp
   assert.equal(alarms.length, 1);
   assert.ok(alarms[0] > Date.now());
 });
+
+test('candles endpoint exposes a separate live forming candle and server mark', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const now = Date.now();
+  const open = Math.floor(now / 60_000) * 60_000;
+  const firstTrade = open + 100;
+  const lastTrade = Math.max(firstTrade, now - 500);
+  object.connected = true;
+  object.socket = {};
+  object.current = {
+    open_time_ms: open, open: 100, high: 105, low: 98, close: 103, volume: 2,
+    first_trade_time_ms: firstTrade, last_trade_time_ms: lastTrade,
+    partial: false, sequences: [], source_session: 'live-session'
+  };
+  object.lastAcceptedTradeMs = lastTrade;
+
+  const response = await object.fetch(new Request('https://do.internal/candles?limit=10'));
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.candles.length, 0);
+  assert.equal(body.forming_candle.open_time_ms, open);
+  assert.equal(body.forming_candle.partial, false);
+  assert.equal(body.last_price, 103);
+  assert.equal(body.last_trade_time_ms, lastTrade);
+  assert.equal(body.upstream_connected, true);
+  assert.ok(Number.isSafeInteger(body.server_time_ms));
+});
+
