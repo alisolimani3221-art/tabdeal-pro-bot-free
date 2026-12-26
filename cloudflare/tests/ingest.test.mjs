@@ -312,6 +312,45 @@ test('keepalive alarm reconnects when the upstream trade stream is stale', async
   assert.equal(alarms.length, 1);
 });
 
+test('queued messages from a closed socket are discarded before candle cleanup', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+  object.sessionId = 'closing-session';
+
+  object.queueSocketMessage(socket, trade(Date.now(), '90000'));
+  await object.handleSocketClose(socket, { code: 1006, reason: 'closed', wasClean: false });
+  await object.messageQueue;
+
+  assert.equal(object.socket, null);
+  assert.equal(object.connected, false);
+  assert.equal(object.diagnostics.message_count, 0);
+  assert.equal(object.current, null);
+});
+
+test('socket close waits for an in-flight message then persists the candle as partial', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+  object.current = {
+    open_time_ms: 1_800_000_000_000, open: 100, high: 102, low: 99, close: 101, volume: 1,
+    first_trade_time_ms: 1_800_000_001_000, last_trade_time_ms: 1_800_000_040_000,
+    partial: false, sequences: [], source_session: 'closing-session'
+  };
+  await object.handleSocketClose(socket, { code: 1006, reason: 'closed', wasClean: false });
+
+  assert.equal(object.current.partial, true);
+  assert.equal((await ctx.storage.get('current_candle')).partial, true);
+});
+
 test('socket close diagnostics persist across Durable Object reconstruction', async () => {
   const { ctx } = makeContext();
   const object = new BtcCandleDurableObject(ctx, {});
@@ -321,8 +360,7 @@ test('socket close diagnostics persist across Durable Object reconstruction', as
   object.connected = true;
   object.connecting = false;
 
-  object.handleSocketClose(socket, { code: 1006, reason: 'network reset', wasClean: false });
-  await new Promise((resolve) => setImmediate(resolve));
+  await object.handleSocketClose(socket, { code: 1006, reason: 'network reset', wasClean: false });
 
   const restored = new BtcCandleDurableObject(ctx, {});
   await restored.restorePromise;
