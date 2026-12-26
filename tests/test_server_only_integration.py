@@ -25,8 +25,8 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(legacy_socket, 0)
         self.assertLess(dispatch, legacy_socket)
         self.assertIn("def _server_only_paper_stream_worker", main)
-        self.assertIn("android_websocket_disabled=True", method)
-        self.assertIn("local_candle_fallback=False", method)
+        self.assertIn("android_websocket_disabled=True", main)
+        self.assertIn("local_candle_fallback=False", main)
 
     def test_server_runner_uses_only_validated_worker_snapshots(self):
         feed = Path("server_candle_feed.py").read_text(encoding="utf-8")
