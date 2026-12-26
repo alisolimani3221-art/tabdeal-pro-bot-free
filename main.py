@@ -3338,6 +3338,7 @@ class FuturesAnalyzerApp(App):
         last_scanned_closed_open = None
         last_technical = None
         last_scan_monotonic = None
+        last_position_checkpoint = 0.0
         last_status_publish = 0.0
 
         self._update_engine_health(
@@ -3493,8 +3494,16 @@ class FuturesAnalyzerApp(App):
                         # the next fully closed server bar supplies OHLC checks.
                         position_entry_closed_open = last_closed_open
                     tick_result = engine.process_tick(symbol, price)
-                    if tick_result is not None:
+                    checkpoint_now = time.monotonic()
+                    if (
+                        tick_result is not None
+                        or checkpoint_now - last_position_checkpoint >= 1.0
+                    ):
+                        # Persist mark-to-market and risk excursions even when
+                        # the tick does not yet trigger an exit event.
                         self._persist_paper_engine_state(engine)
+                        last_position_checkpoint = checkpoint_now
+                    if tick_result is not None:
                         if tick_result.get("event") in ("CLOSED", "STOPPED"):
                             position_entry_closed_open = None
                             last_scanned_closed_open = last_closed_open
