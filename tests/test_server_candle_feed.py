@@ -136,6 +136,24 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertIn("disagrees with forming candle", state["last_error"])
         self.assertIsNone(self.builder.current)
 
+    def test_readiness_snapshot_one_minute_older_than_candles_is_accepted(self):
+        self.readiness["last_closed_open_time_ms"] = self.last_closed - 60_000
+        state = self.feed.poll_once()
+        self.assertTrue(state["ready"])
+        self.assertEqual(self.builder.closed[-1][0], self.last_closed)
+
+    def test_readiness_snapshot_ahead_of_candles_is_rejected(self):
+        self.readiness["last_closed_open_time_ms"] = self.last_closed + 60_000
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertIn("snapshots differ by more than one minute", state["last_error"])
+
+    def test_readiness_snapshot_more_than_one_minute_behind_is_rejected(self):
+        self.readiness["last_closed_open_time_ms"] = self.last_closed - 120_000
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertIn("snapshots differ by more than one minute", state["last_error"])
+
     def test_network_failure_never_uses_local_archive_as_fallback(self):
         def fail(*args, **kwargs):
             raise TimeoutError("server timeout")
