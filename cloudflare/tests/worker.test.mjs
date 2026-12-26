@@ -292,3 +292,34 @@ test("readiness stays blocked when both sources miss the same minute", async () 
   assert.equal(body.ready, false);
   assert.equal(body.conflict_count, 0);
 });
+
+test("readiness exposes a source-local duplicate conflict while failing over to the clean stream", async () => {
+  const now = Date.now();
+  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const primaryRows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
+  const backupRows = primaryRows.map((row) => ({ ...row, source_session: "backup-session" }));
+  primaryRows.push({ ...primaryRows[10], close: primaryRows[10].close + 2 });
+
+  const env = environment(
+    { health: healthy(now), candles: primaryRows },
+    { health: healthy(now), candles: backupRows }
+  );
+  const readinessResponse = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/readiness"
+  ), env);
+  const readiness = await readinessResponse.json();
+
+  assert.equal(readiness.ready, true);
+  assert.equal(readiness.contiguous_closed_candles, 23);
+  assert.equal(readiness.conflict_count, 0);
+  assert.equal(readiness.source_conflict_count, 1);
+
+  const candlesResponse = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/candles?interval=1m&limit=100"
+  ), env);
+  const candles = await candlesResponse.json();
+  assert.equal(candles.source_conflicts.length, 1);
+  assert.equal(candles.source_conflicts[0].source, "primary");
+  assert.equal(candles.candles[10].selected_source, "backup");
+});
+
