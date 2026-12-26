@@ -89,7 +89,7 @@ class TabdealApiContractTests(unittest.TestCase):
         source = self.read("main.py")
         feed = self.read("server_candle_feed.py")
         self.assertIn("ServerCandleFeed", source)
-        self.assertIn("self.poll_once()", feed)
+        self.assertIn("            self.poll_once()", feed)
         self.assertIn("readiness", feed)
         self.assertIn("candles?interval=1m", feed)
         self.assertIn("restore_closed_candles(closed)", feed)
