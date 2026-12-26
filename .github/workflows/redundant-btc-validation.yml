@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - cloudflare-diagnostics-durable-counters-20261225
+      - cloudflare-dual-stream-live-contract-20261226
     paths:
       - "tools/probe_tabdeal_redundant_btc_streams.py"
       - ".github/workflows/redundant-btc-validation.yml"
