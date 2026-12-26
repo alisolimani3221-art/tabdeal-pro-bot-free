@@ -24,10 +24,12 @@ def _safe_int(value):
 
 
 class WorkerShadowMonitor:
-    def __init__(self, state_path, symbol="BTC_USDT", base_url=WORKER_BASE_URL):
+    def __init__(self, state_path, symbol="BTC_USDT", base_url=WORKER_BASE_URL,
+                 local_candles_provider=None):
         self.state_path = state_path
         self.symbol = str(symbol).upper()
         self.base_url = str(base_url).rstrip("/")
+        self.local_candles_provider = local_candles_provider
         self._stop = threading.Event()
         self._thread = None
         self._lock = threading.Lock()
@@ -45,6 +47,10 @@ class WorkerShadowMonitor:
             "server_candle_count": 0,
             "server_last_closed_open_time_ms": None,
             "validated_candle_count": 0,
+            "local_overlap_count": 0,
+            "local_match_count": 0,
+            "local_mismatch_count": 0,
+            "local_comparison_status": "not_configured",
             "conflict_count": None,
             "source_conflict_count": None,
             "rejected": None,
@@ -134,6 +140,61 @@ class WorkerShadowMonitor:
             validated = validate_closed_candles(
                 normalized_rows, now_ms, interval_ms=60_000, limit=MAX_CANDLES
             )
+            comparison = {
+                "local_overlap_count": 0,
+                "local_match_count": 0,
+                "local_mismatch_count": 0,
+                "local_comparison_status": "not_configured",
+            }
+            if self.local_candles_provider is not None:
+                try:
+                    local_rows = self.local_candles_provider()
+                    local_by_time = {}
+                    for local_row in local_rows or []:
+                        if isinstance(local_row, dict):
+                            values = [
+                                local_row.get("open_time_ms"), local_row.get("open"),
+                                local_row.get("high"), local_row.get("low"),
+                                local_row.get("close"), local_row.get("volume"),
+                            ]
+                        else:
+                            values = list(local_row)
+                        if len(values) == 6 and _safe_int(values[0]) is not None:
+                            local_by_time[values[0]] = values[1:]
+                    overlaps = matches = mismatches = 0
+                    for server_row in validated:
+                        stamp, *server_values = server_row
+                        if stamp not in local_by_time:
+                            continue
+                        overlaps += 1
+                        same = True
+                        for left, right in zip(server_values, local_by_time[stamp]):
+                            try:
+                                a, b = float(left), float(right)
+                                tolerance = max(1e-8, max(abs(a), abs(b)) * 1e-8)
+                                if not (math.isfinite(a) and math.isfinite(b)) or abs(a-b) > tolerance:
+                                    same = False
+                                    break
+                            except (TypeError, ValueError, OverflowError):
+                                same = False
+                                break
+                        if same:
+                            matches += 1
+                        else:
+                            mismatches += 1
+                    comparison = {
+                        "local_overlap_count": overlaps,
+                        "local_match_count": matches,
+                        "local_mismatch_count": mismatches,
+                        "local_comparison_status": (
+                            "no_overlap" if overlaps == 0 else
+                            "mismatch" if mismatches else "match"
+                        ),
+                    }
+                except Exception as compare_exc:
+                    comparison["local_comparison_status"] = (
+                        "error: {}: {}".format(type(compare_exc).__name__, str(compare_exc)[:100])
+                    )
             contiguous = _safe_int(readiness.get("contiguous_closed_candles"))
             required = _safe_int(readiness.get("required_closed_candles"))
             if contiguous is None or required != 23:
@@ -155,6 +216,7 @@ class WorkerShadowMonitor:
                     "server_candle_count": len(raw_rows),
                     "server_last_closed_open_time_ms": _safe_int(readiness.get("last_closed_open_time_ms")),
                     "validated_candle_count": len(validated),
+                    **comparison,
                     "conflict_count": _safe_int(readiness.get("conflict_count")),
                     "source_conflict_count": _safe_int(readiness.get("source_conflict_count")),
                     "rejected": readiness.get("rejected") if isinstance(readiness.get("rejected"), dict) else None,
