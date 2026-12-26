@@ -173,3 +173,39 @@ test("backup keeps readiness available during primary Durable Object fetch failu
   assert.equal(afterRecovery.streams.primary.upstream, "connected");
   assert.equal(afterRecovery.streams.backup.upstream, "connected");
 });
+
+test("readiness is blocked when two sources disagree on one of the latest 23 candles", async () => {
+  const now = Date.now();
+  const t = Math.floor((now - 24 * 60_000) / 60_000) * 60_000;
+  const primaryRows = Array.from({ length: 23 }, (_, i) => candle(t + i * 60_000));
+  const backupRows = primaryRows.map((row) => ({ ...row }));
+  backupRows[22] = { ...backupRows[22], close: backupRows[22].close + 1 };
+  const env = environment(
+    { health: healthy(now), candles: primaryRows },
+    { health: healthy(now), candles: backupRows }
+  );
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/readiness"
+  ), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.conflict_count, 1);
+  assert.equal(body.contiguous_closed_candles, 22);
+  assert.equal(body.ready, false);
+});
+
+test("candle API reports a quarantined source conflict instead of choosing a winner", async () => {
+  const t = 1_800_000_000_000;
+  const env = environment(
+    { health: healthy(), candles: [candle(t)] },
+    { health: healthy(), candles: [candle(t, { volume: 9 })] }
+  );
+  const response = await worker.fetch(new Request(
+    "https://worker.test/v1/markets/BTC_USDT/candles?interval=1m&limit=100"
+  ), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.candles, []);
+  assert.equal(body.conflicts.length, 1);
+  assert.equal(body.conflicts[0].reason, "source_candle_conflict");
+});
