@@ -129,6 +129,7 @@ class ServerCandleFeed:
 
     def poll_once(self):
         now_ms = int(self.clock_ms())
+        readiness = None
         try:
             readiness = self._request_json(
                 "/v1/markets/{}/readiness".format(self.symbol)
@@ -228,7 +229,7 @@ class ServerCandleFeed:
 
             return self._set_health({
                 "worker_phase": "ready",
-                "websocket_connected": True,
+                "websocket_connected": False,
                 "upstream_connected": True,
                 "ready": True,
                 "builder_ready": True,
@@ -251,7 +252,10 @@ class ServerCandleFeed:
             return self._set_health({
                 "worker_phase": "server_unavailable",
                 "websocket_connected": False,
-                "upstream_connected": False,
+                "upstream_connected": bool(
+                    isinstance(readiness, dict)
+                    and readiness.get("upstream_connected") is True
+                ),
                 "ready": False,
                 "builder_ready": False,
                 "last_error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
