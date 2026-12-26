@@ -2943,9 +2943,9 @@ class FuturesAnalyzerApp(App):
             else:
                 builder = TradeCandleBuilder(symbol, max_candles=2000)
             self.auto_candle_archive_path = None
-            candle_cache_note = (
+            server_history_note = (
                 "تاریخچهٔ کندل فقط از سرور دریافت می‌شود؛ "
-                "هیچ کش یا آرشیو محلی وارد تحلیل نخواهد شد."
+                "هیچ کش یا آرشیو محلی وارد تحلیل نمی‌شود."
             )
             self._update_engine_health(
                 analysis_required_candles=int(builder.status().get("analysis_required_candles", 23)),
@@ -2956,9 +2956,6 @@ class FuturesAnalyzerApp(App):
                 durable_candle_count=0,
             )
             self.auto_candle_cache_path = None
-            self.auto_candle_cache_last_open_time = (
-                None
-            )
             state_path = os.path.join(self.user_data_dir, "paper-engine-state.json")
             if os.path.isfile(state_path):
                 with open(state_path, "r", encoding="utf-8") as state_file:
@@ -3009,14 +3006,10 @@ class FuturesAnalyzerApp(App):
                                     + type(exc).__name__ + ": " + str(exc)[:160])
             return
         self.auto_stop_event.clear()
-        # Tabdeal broadcast is subscribed to exactly the selected symbol.
-        # No other market is assumed to arrive on this socket.
+        # The server candle feed is pinned to BTC_USDT; no phone-side
+        # market subscription or alternate symbol stream is used.
         self.auto_engine = engine
         self.auto_candle_builder = builder
-        # The stream worker creates its MultiSymbolPaperCoordinator asynchronously.
-        # Clear any coordinator left by a previous run; the UI start callback must
-        # never reference the worker's local variable before that worker is ready.
-        self.auto_multi_symbol_coordinator = None
         # Ensure the read-only server poller exists before the engine thread starts.
         monitor_thread = getattr(self, "read_only_market_data_thread", None)
         if monitor_thread is None or not monitor_thread.is_alive():
@@ -3040,8 +3033,7 @@ class FuturesAnalyzerApp(App):
                 "منبع کندل سرور راه‌اندازی نشد؛ موتور بدون داده معتبر سرور شروع نمی‌شود."
             )
             return
-        # Keep the engine's durable builder as the active analysis builder;
-        # the read-only worker retains its own persistence builder internally.
+        # Keep the server-populated builder as the sole analysis builder.
         self.auto_candle_builder = builder
         self.auto_trader_thread = threading.Thread(
             target=self._paper_stream_worker_guarded,
@@ -3076,17 +3068,9 @@ class FuturesAnalyzerApp(App):
         contiguous_count = min(
             int(startup_builder_status.get("contiguous_closed_candles", 0)), 23
         )
-        # The worker may not have finished constructing its coordinator yet.
-        # Startup status is informational only: never let a missing asynchronous
-        # object raise on Kivy's UI thread and close the whole application.
-        active_coordinator = getattr(self, "auto_multi_symbol_coordinator", None)
-        selected_history = {}
-        if active_coordinator is not None:
-            try:
-                selected_history = active_coordinator.status().get(symbol, {})
-            except Exception:
-                selected_history = {}
-        if selected_history.get("market_history_ready") is True:
+        # The server feed owns the same builder used by the paper consumer.
+        # Use its actual readiness rather than any obsolete local-stream coordinator.
+        if startup_builder_status.get("ready") is True:
             warmup_text = (
                 "تاریخچهٔ پیوستهٔ یک‌دقیقه‌ای آماده است؛ ورود فقط با سیگنال کندل بستهٔ ۱m بررسی می‌شود."
             )
@@ -3099,7 +3083,7 @@ class FuturesAnalyzerApp(App):
             status_text = (
                 "پایش خودکار فقط‌داده فعال است؛ موتور برای مدیریت موقعیت احتمالی زنده است، "
                 "اما ورودهای جدید قفل‌اند. برای فعال‌کردن معامله، دکمه شروع را دستی بزنید.\n"
-                + warmup_text + "\n" + candle_cache_note
+                + warmup_text + "\n" + server_history_note
                 + " هیچ سفارش واقعی ارسال نمی‌شود."
             )
         else:
@@ -3107,7 +3091,7 @@ class FuturesAnalyzerApp(App):
                 "در حال دریافت کندل از سرور برای " + symbol + ".\n"
                 "حالت: فقط آزمایشی؛ سرمایه مجازی: {:.2f} USDT؛ سقف زیان هر معامله: ۱ USDT؛ "
             "سقف زیان روزانه: ۳ USDT با بازنشانی هر روز UTC.\n"
-            + warmup_text + "\n" + candle_cache_note
+            + warmup_text + "\n" + server_history_note
             + " هیچ سفارش واقعی ارسال نمی‌شود."
         ).format(self.capital_usdt)
         if not keepalive_started:
