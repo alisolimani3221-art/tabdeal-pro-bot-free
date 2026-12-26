@@ -248,6 +248,8 @@ class WorkerShadowMonitor:
                     "enabled": True,
                     "status": "error",
                     "last_check_ms": now_ms,
+                    "ready": False,
+                    "upstream_connected": False,
                     "error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
                     "local_trading_feed_unchanged": True,
                 })
