@@ -123,8 +123,16 @@ class WorkerShadowMonitor:
             raw_rows = candles_payload.get("candles")
             if not isinstance(raw_rows, list):
                 raise ValueError("Worker candles field is not a list")
+            normalized_rows = []
+            for row in raw_rows:
+                if not isinstance(row, dict):
+                    raise ValueError("Worker candle row is not an object")
+                normalized_rows.append([
+                    row.get("open_time_ms"), row.get("open"), row.get("high"),
+                    row.get("low"), row.get("close"), row.get("volume")
+                ])
             validated = validate_closed_candles(
-                raw_rows, now_ms, interval_ms=60_000, limit=MAX_CANDLES
+                normalized_rows, now_ms, interval_ms=60_000, limit=MAX_CANDLES
             )
             contiguous = _safe_int(readiness.get("contiguous_closed_candles"))
             required = _safe_int(readiness.get("required_closed_candles"))
