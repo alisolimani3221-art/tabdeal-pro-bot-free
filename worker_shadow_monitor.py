@@ -1,0 +1,262 @@
+"""Read-only shadow client for the Cloudflare BTC candle Worker.
+
+This module never supplies candles to the trading engine. It polls the Worker,
+validates the returned closed OHLCV rows, and stores a compact diagnostic
+snapshot for the in-app diagnostics screen.
+"""
+import json
+import math
+import os
+import threading
+import time
+
+import requests
+
+from candle_history import validate_closed_candles
+
+WORKER_BASE_URL = "https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
+POLL_INTERVAL_SECONDS = 30
+REQUEST_TIMEOUT = (5.0, 10.0)
+MAX_CANDLES = 100
+
+
+def _safe_int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+class WorkerShadowMonitor:
+    def __init__(self, state_path, symbol="BTC_USDT", base_url=WORKER_BASE_URL,
+                 local_candles_provider=None):
+        self.state_path = state_path
+        self.symbol = str(symbol).upper()
+        self.base_url = str(base_url).rstrip("/")
+        self.local_candles_provider = local_candles_provider
+        self._stop = threading.Event()
+        self._thread = None
+        self._lock = threading.Lock()
+        self._state = {
+            "enabled": True,
+            "status": "waiting",
+            "last_check_ms": None,
+            "last_success_ms": None,
+            "error": None,
+            "ready": False,
+            "required_closed_candles": 23,
+            "contiguous_closed_candles": 0,
+            "upstream_connected": False,
+            "ready_sources": [],
+            "server_candle_count": 0,
+            "server_last_closed_open_time_ms": None,
+            "validated_candle_count": 0,
+            "local_overlap_count": 0,
+            "local_match_count": 0,
+            "local_mismatch_count": 0,
+            "local_comparison_status": "not_configured",
+            "conflict_count": None,
+            "source_conflict_count": None,
+            "rejected": None,
+            "local_trading_feed_unchanged": True,
+        }
+        self._load()
+
+    def _load(self):
+        try:
+            with open(self.state_path, "r", encoding="utf-8") as stream:
+                saved = json.load(stream)
+            if isinstance(saved, dict) and saved.get("symbol") == self.symbol:
+                self._state.update(saved.get("state", {}))
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def snapshot(self):
+        with self._lock:
+            result = dict(self._state)
+            result["ready_sources"] = list(self._state.get("ready_sources") or [])
+            return result
+
+    def start(self):
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, name="worker-shadow-monitor", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _save(self):
+        try:
+            directory = os.path.dirname(os.path.abspath(self.state_path))
+            os.makedirs(directory, exist_ok=True)
+            temporary = self.state_path + ".tmp"
+            payload = {"schema": 1, "symbol": self.symbol, "state": self.snapshot()}
+            with open(temporary, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, separators=(",", ":"), allow_nan=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.state_path)
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def _request_json(self, path):
+        response = requests.get(
+            self.base_url + path,
+            headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+            timeout=REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+        value = response.json()
+        if not isinstance(value, dict):
+            raise ValueError("Worker response is not a JSON object")
+        return value
+
+    def poll_once(self):
+        now_ms = int(time.time() * 1000)
+        try:
+            readiness = self._request_json(
+                "/v1/markets/{}/readiness".format(self.symbol)
+            )
+            if readiness.get("symbol") != self.symbol or readiness.get("interval") != "1m":
+                raise ValueError("Worker readiness symbol/interval mismatch")
+            candles_payload = self._request_json(
+                "/v1/markets/{}/candles?interval=1m&limit={}".format(
+                    self.symbol, MAX_CANDLES
+                )
+            )
+            if candles_payload.get("symbol") != self.symbol or candles_payload.get("interval") != "1m":
+                raise ValueError("Worker candle symbol/interval mismatch")
+            raw_rows = candles_payload.get("candles")
+            if not isinstance(raw_rows, list):
+                raise ValueError("Worker candles field is not a list")
+            normalized_rows = []
+            for row in raw_rows:
+                if not isinstance(row, dict):
+                    raise ValueError("Worker candle row is not an object")
+                normalized_rows.append([
+                    row.get("open_time_ms"), row.get("open"), row.get("high"),
+                    row.get("low"), row.get("close"), row.get("volume")
+                ])
+            validated = validate_closed_candles(
+                normalized_rows, now_ms, interval_ms=60_000, limit=MAX_CANDLES
+            )
+            comparison = {
+                "local_overlap_count": 0,
+                "local_match_count": 0,
+                "local_mismatch_count": 0,
+                "local_comparison_status": "not_configured",
+            }
+            if self.local_candles_provider is not None:
+                try:
+                    local_rows = self.local_candles_provider()
+                    local_by_time = {}
+                    for local_row in local_rows or []:
+                        if isinstance(local_row, dict):
+                            values = [
+                                local_row.get("open_time_ms"), local_row.get("open"),
+                                local_row.get("high"), local_row.get("low"),
+                                local_row.get("close"), local_row.get("volume"),
+                            ]
+                        else:
+                            values = list(local_row)
+                        if len(values) == 6 and _safe_int(values[0]) is not None:
+                            local_by_time[values[0]] = values[1:]
+                    overlaps = matches = mismatches = 0
+                    for server_row in validated:
+                        stamp, *server_values = server_row
+                        if stamp not in local_by_time:
+                            continue
+                        overlaps += 1
+                        same = True
+                        for left, right in zip(server_values, local_by_time[stamp]):
+                            try:
+                                a, b = float(left), float(right)
+                                tolerance = max(1e-8, max(abs(a), abs(b)) * 1e-8)
+                                if not (math.isfinite(a) and math.isfinite(b)) or abs(a-b) > tolerance:
+                                    same = False
+                                    break
+                            except (TypeError, ValueError, OverflowError):
+                                same = False
+                                break
+                        if same:
+                            matches += 1
+                        else:
+                            mismatches += 1
+                    comparison = {
+                        "local_overlap_count": overlaps,
+                        "local_match_count": matches,
+                        "local_mismatch_count": mismatches,
+                        "local_comparison_status": (
+                            "no_overlap" if overlaps == 0 else
+                            "mismatch" if mismatches else "match"
+                        ),
+                    }
+                except Exception as compare_exc:
+                    comparison["local_comparison_status"] = (
+                        "error: {}: {}".format(type(compare_exc).__name__, str(compare_exc)[:100])
+                    )
+            contiguous = _safe_int(readiness.get("contiguous_closed_candles"))
+            required = _safe_int(readiness.get("required_closed_candles"))
+            if contiguous is None or required != 23:
+                raise ValueError("Worker readiness counts are invalid")
+            if readiness.get("ready") is True and contiguous < 23:
+                raise ValueError("Worker ready flag contradicts candle count")
+            upstream_connected = readiness.get("upstream_connected")
+            if readiness.get("ready") is True and upstream_connected is not True:
+                raise ValueError("Worker ready flag contradicts upstream connection state")
+            if len(validated) < contiguous:
+                raise ValueError(
+                    "Worker readiness/candles mismatch: readiness reports {} contiguous "
+                    "closed candles but endpoint returned only {}".format(
+                        contiguous, len(validated)
+                    )
+                )
+            reported_last = _safe_int(readiness.get("last_closed_open_time_ms"))
+            if reported_last is not None and (
+                not validated or validated[-1][0] != reported_last
+            ):
+                raise ValueError(
+                    "Worker readiness/candles mismatch: last closed candle timestamp differs"
+                )
+            with self._lock:
+                self._state.update({
+                    "enabled": True,
+                    "status": "ready" if readiness.get("ready") is True else "connected_not_ready",
+                    "last_check_ms": now_ms,
+                    "last_success_ms": now_ms,
+                    "error": None,
+                    "ready": readiness.get("ready") is True,
+                    "required_closed_candles": required,
+                    "contiguous_closed_candles": contiguous,
+                    "upstream_connected": readiness.get("upstream_connected") is True,
+                    "ready_sources": readiness.get("ready_sources") if isinstance(readiness.get("ready_sources"), list) else [],
+                    "server_candle_count": len(raw_rows),
+                    "server_last_closed_open_time_ms": _safe_int(readiness.get("last_closed_open_time_ms")),
+                    "validated_candle_count": len(validated),
+                    **comparison,
+                    "conflict_count": _safe_int(readiness.get("conflict_count")),
+                    "source_conflict_count": _safe_int(readiness.get("source_conflict_count")),
+                    "rejected": readiness.get("rejected") if isinstance(readiness.get("rejected"), dict) else None,
+                    "local_trading_feed_unchanged": True,
+                })
+            self._save()
+            return self.snapshot()
+        except Exception as exc:
+            with self._lock:
+                self._state.update({
+                    "enabled": True,
+                    "status": "error",
+                    "last_check_ms": now_ms,
+                    "ready": False,
+                    "upstream_connected": False,
+                    "error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
+                    "local_trading_feed_unchanged": True,
+                })
+            self._save()
+            return self.snapshot()
+
+    def _run(self):
+        while not self._stop.is_set():
+            self.poll_once()
+            self._stop.wait(POLL_INTERVAL_SECONDS)
