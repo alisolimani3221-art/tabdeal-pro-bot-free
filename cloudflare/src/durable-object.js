@@ -7,6 +7,8 @@ const MAX_BACKOFF_MS = 5 * 60_000;
 const REQUIRED_CANDLES = 23;
 const MAX_LIMIT = 500;
 const KEEPALIVE_ALARM_MS = 60_000;
+const CONNECT_TIMEOUT_MS = 30_000;
+const CONNECT_RECHECK_MS = 10_000;
 const TRADE_VALIDATION_REASONS = new Set([
   "invalid_or_missing_symbol", "symbol_mismatch", "invalid_price_or_quantity",
   "invalid_timestamp", "stale_or_future_trade", "invalid_sequence"
@@ -29,6 +31,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     )`);
     this.current = null; this.socket = null; this.connected = false; this.connecting = false; this.closing = false;
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
+    this.connectionAttemptStartedAtMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
     this.messageQueue = Promise.resolve();
     this.diagnosticsWrite = Promise.resolve();
@@ -105,9 +108,11 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.connecting = true; this.manualRotation = false;
     try {
       const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
+      this.connectionAttemptStartedAtMs = Date.now();
+      this.ctx.storage.setAlarm(this.connectionAttemptStartedAtMs + CONNECT_TIMEOUT_MS);
       socket.addEventListener("open", () => {
         if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
-        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
+        this.connected = true; this.connecting = false; this.connectionAttemptStartedAtMs = null; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
         const previousSessionId = this.diagnostics.last_session_id;
         const previousOpen = this.diagnostics.last_open_time_ms;
         const previousClose = this.diagnostics.last_close_time_ms;
@@ -134,7 +139,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         else closing.catch(() => { this.lastError = "socket_close_cleanup_failed"; });
       });
     } catch (error) {
-      this.connecting = false; this.lastError = `websocket_constructor:${error?.name || "Error"}`;
+      this.connecting = false; this.connectionAttemptStartedAtMs = null; this.lastError = `websocket_constructor:${error?.name || "Error"}`;
       this.saveDiagnostics({ last_disconnect_cause: "websocket_constructor_error" });
       this.scheduleReconnect();
     }
@@ -171,6 +176,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.socket = null;
     this.connected = false;
     this.connecting = false;
+    this.connectionAttemptStartedAtMs = null;
     this.closing = true;
 
     // Prevent a public read from opening a replacement socket while the old
@@ -205,7 +211,26 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
 
   async alarm() {
     await this.restorePromise;
-    this.saveDiagnostics({ last_alarm_time_ms: Date.now(), alarm_count: this.diagnostics.alarm_count + 1 });
+    const now = Date.now();
+    this.saveDiagnostics({ last_alarm_time_ms: now, alarm_count: this.diagnostics.alarm_count + 1 });
+    if (this.connecting) {
+      const attemptAge = Number.isSafeInteger(this.connectionAttemptStartedAtMs)
+        ? now - this.connectionAttemptStartedAtMs : Infinity;
+      if (this.socket && attemptAge < CONNECT_TIMEOUT_MS) {
+        this.ctx.storage.setAlarm(now + CONNECT_RECHECK_MS);
+        return;
+      }
+      const timedOutSocket = this.socket;
+      this.socket = null;
+      this.connecting = false;
+      this.connected = false;
+      this.connectionAttemptStartedAtMs = null;
+      this.lastError = "upstream_connect_timeout";
+      try { timedOutSocket?.close(1011, "connect_timeout"); } catch {}
+      await this.saveDiagnostics({ last_disconnect_cause: "websocket_connect_timeout" });
+      this.scheduleReconnect();
+      return;
+    }
     if (this.connected && this.socket) {
       const tradeAge = Number.isSafeInteger(this.lastAcceptedTradeMs) ? Date.now() - this.lastAcceptedTradeMs : Infinity;
       if (tradeAge <= 30_000) {
@@ -219,6 +244,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.socket = null;
       this.connected = false;
       this.connecting = false;
+      this.connectionAttemptStartedAtMs = null;
       // Match the close-event cleanup barrier: do not persist a partial candle
       // while a message that already passed socket ownership is still mutating it.
       // Also block a public read from opening a replacement socket mid-cleanup.
