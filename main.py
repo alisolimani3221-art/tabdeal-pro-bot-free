@@ -141,6 +141,7 @@ from market_format import format_market_value
 from market_candles import TradeCandleBuilder
 from candle_history import (load_candle_cache, save_candle_cache,
                             validate_closed_candles, archive_candle_cache)
+from worker_shadow_monitor import WorkerShadowMonitor
 from candle_archive import (record_closed_candles, count_closed_candles,
                             load_latest_contiguous_candles)
 from paper_risk_diagnostics import build_paper_risk_diagnostic_lines
@@ -1973,6 +1974,7 @@ class FuturesAnalyzerApp(App):
             "آخرین بررسی اتصال: " + str(getattr(self, "last_diagnostic_time", "نامشخص")),
             "وضعیت کلید امن API: " + credential_status,
             "آزمایش مسیر بازیابی کندل: " + str(getattr(self, "history_probe_status", "هنوز اجرا نشده؛ فقط با درخواست دستی اجرا می‌شود"))[:240],
+            "اتصال سایه‌ای سرور: " + self._worker_shadow_diagnostic_line(),
         ]
         lines.extend(paper_risk_lines)
         lines.extend(build_engine_health_report_lines(self))
@@ -5716,6 +5718,23 @@ class FuturesAnalyzerApp(App):
                 pass
             return None
 
+    def _worker_shadow_diagnostic_line(self):
+        monitor = getattr(self, "worker_shadow_monitor", None)
+        if monitor is None:
+            return "NOT STARTED"
+        state = monitor.snapshot()
+        return (
+            "status={}; ready={}; candles={}/{}; upstream_connected={}; "
+            "ready_sources={}; validated={}; conflicts={}; error={}"
+        ).format(
+            state.get("status"), state.get("ready"),
+            state.get("contiguous_closed_candles"),
+            state.get("required_closed_candles"),
+            state.get("upstream_connected"), state.get("ready_sources"),
+            state.get("validated_candle_count"), state.get("conflict_count"),
+            state.get("error") or "none"
+        )
+
     def _on_start_unprotected(self):
         # Stop a stale keepalive only when this process has no live market worker.
         # If the Activity is recreated while the same-process worker is alive,
@@ -5778,6 +5797,18 @@ class FuturesAnalyzerApp(App):
                 )
         except Exception:
             pass
+        # Read-only shadow connection: compare Worker candles without feeding
+        # them into the local candle builder or paper trading engine.
+        try:
+            if getattr(self, "worker_shadow_monitor", None) is None:
+                shadow_path = os.path.join(self.user_data_dir, "worker-shadow-state.json")
+                self.worker_shadow_monitor = WorkerShadowMonitor(shadow_path)
+            self.worker_shadow_monitor.start()
+        except Exception as shadow_exc:
+            self.worker_shadow_start_error = "{}: {}".format(
+                type(shadow_exc).__name__, str(shadow_exc)[:160]
+            )
+
         # Restore the saved mode. Clean installs default to paper simulation;
         # explicit read-only or stopped choices are preserved.
         self._resume_paper_monitor_if_requested()
