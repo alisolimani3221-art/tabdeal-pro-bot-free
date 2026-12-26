@@ -19,14 +19,14 @@ from trade_stream_probe import BROADCAST_URL, parse_trade_message
 SYMBOL = "BTC_USDT"
 
 
-def probe_two_streams(timeout_seconds=900):
+def probe_two_streams(timeout_seconds=1200):
     if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 30 <= timeout_seconds <= 1200:
         raise ValueError("timeout_seconds must be an integer from 30 to 1200")
 
     lock = threading.Lock()
     state = {
         name: {"connected": False, "messages": 0, "valid_fresh_trades": 0,
-               "sequence_missing": 0, "sequences": {}, "event_fingerprints": {}, "duplicate_event_fingerprint_messages": 0, "duplicate_sequence_messages": 0,
+               "sequence_missing": 0, "sequences": {}, "event_fingerprints": {}, "event_fingerprint_sequences": {}, "duplicate_event_fingerprint_messages": 0, "duplicate_event_fingerprint_same_sequence_messages": 0, "duplicate_event_fingerprint_different_sequence_messages": 0, "trade_id_field_names": set(), "duplicate_sequence_messages": 0,
                "sequence_payload_conflicts": 0, "same_minute_sequence_payload_conflicts": 0,
                "same_minute_same_payload_duplicates": 0, "cross_minute_sequence_reuses": 0,
                "cross_minute_payload_conflicts": 0, "sequence_order_regressions": 0,
@@ -70,6 +70,9 @@ def probe_two_streams(timeout_seconds=900):
                     counts = row.setdefault("trade_field_shapes", {})
                     shape = counts.setdefault(key, {})
                     shape[kind] = shape.get(kind, 0) + 1
+                    normalized_key = key.lower().replace("_", "")
+                    if normalized_key in {"id", "tradeid", "tradeuuid", "dealid", "matchid", "executionid"} or normalized_key.endswith("tradeid") or normalized_key.endswith("dealid"):
+                        row["trade_id_field_names"].add(key)
                 if not parsed.get("ok"):
                     reason = parsed.get("reason", "unknown")
                     if len(row["errors"]) < 5:
@@ -93,12 +96,19 @@ def probe_two_streams(timeout_seconds=900):
                 )
                 event_fingerprint = hashlib.sha256(json.dumps(event_parts, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
                 event_counts = row["event_fingerprints"]
+                sequence = parsed.get("sequence")
                 if event_fingerprint in event_counts:
                     row["duplicate_event_fingerprint_messages"] += 1
+                    previous_sequences = row["event_fingerprint_sequences"].setdefault(event_fingerprint, set())
+                    if sequence in previous_sequences:
+                        row["duplicate_event_fingerprint_same_sequence_messages"] += 1
+                    else:
+                        row["duplicate_event_fingerprint_different_sequence_messages"] += 1
+                    previous_sequences.add(sequence)
                     event_counts[event_fingerprint] += 1
                 else:
                     event_counts[event_fingerprint] = 1
-                sequence = parsed.get("sequence")
+                    row["event_fingerprint_sequences"][event_fingerprint] = {sequence}
                 if sequence is None:
                     row["sequence_missing"] += 1
                 else:
@@ -202,6 +212,9 @@ def probe_two_streams(timeout_seconds=900):
                     "distinct_sequence_count": len(row["sequences"]),
                     "distinct_event_fingerprint_count": len(row["event_fingerprints"]),
                     "duplicate_event_fingerprint_messages": row["duplicate_event_fingerprint_messages"],
+                    "duplicate_event_fingerprint_same_sequence_messages": row["duplicate_event_fingerprint_same_sequence_messages"],
+                    "duplicate_event_fingerprint_different_sequence_messages": row["duplicate_event_fingerprint_different_sequence_messages"],
+                    "trade_id_field_names": sorted(row["trade_id_field_names"]),
                     "duplicate_sequence_messages": row["duplicate_sequence_messages"],
                     "sequence_payload_conflicts": row["sequence_payload_conflicts"],
                     "same_minute_sequence_payload_conflicts": row["same_minute_sequence_payload_conflicts"],
