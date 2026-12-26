@@ -205,11 +205,15 @@ class WorkerShadowMonitor:
             upstream_connected = readiness.get("upstream_connected")
             if readiness.get("ready") is True and upstream_connected is not True:
                 raise ValueError("Worker ready flag contradicts upstream connection state")
-            if len(validated) < contiguous:
+            # The readiness endpoint reports the total contiguous history available
+            # upstream, while the candles endpoint is deliberately capped at
+            # MAX_CANDLES. Compare the returned window with the minimum required
+            # for analysis, not with the uncapped upstream total.
+            if len(validated) < required:
                 raise ValueError(
-                    "Worker readiness/candles mismatch: readiness reports {} contiguous "
-                    "closed candles but endpoint returned only {}".format(
-                        contiguous, len(validated)
+                    "Worker candle history is insufficient: readiness requires at least "
+                    "{} contiguous closed candles but endpoint returned only {}".format(
+                        required, len(validated)
                     )
                 )
             reported_last = _safe_int(readiness.get("last_closed_open_time_ms"))
