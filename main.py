@@ -89,8 +89,7 @@ except Exception as _external_log_error:
         except Exception:
             pass
 
-from android_tls import (mount_tabdeal_tls_compat,
-                         tabdeal_websocket_ssl_options_with_diagnostics)
+from android_tls import mount_tabdeal_tls_compat
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
 APP_VERSION = "1.166"  # Field-level diagnostics for local/server candle comparison
@@ -139,12 +138,8 @@ from risk_analysis import (analyze_klines, analyze_live_one_minute,
                             calculate_position_risk, recommend_leverage)
 from market_format import format_market_value
 from market_candles import TradeCandleBuilder
-from candle_history import (load_candle_cache, save_candle_cache,
-                            validate_closed_candles, archive_candle_cache)
 from worker_shadow_monitor import WorkerShadowMonitor
 from server_candle_feed import ServerCandleFeed
-from candle_archive import (record_closed_candles, count_closed_candles,
-                            load_latest_contiguous_candles)
 from paper_risk_diagnostics import build_paper_risk_diagnostic_lines
 from paper_trader import (PaperTradingEngine, diagnose_signal,
                           prepare_live_market_snapshot, paper_scan_due,
@@ -2359,9 +2354,8 @@ class FuturesAnalyzerApp(App):
                     "رشتهٔ موتور در وضعیت پایان یا توقف ایمنی است؛ ابتدا باید خروج آن کامل شود."
                 )
                 return
-            # Reuse the already-open public market stream. The paper engine's
-            # pause flag blocks new entries while preserving tick-based risk
-            # management and any existing simulated position.
+            # Reuse the already-running server feed. The paper engine's pause
+            # flag blocks new entries while preserving open-position protection.
             engine = getattr(self, "auto_engine", None)
             if engine is None:
                 self.update_auto_status(
@@ -2387,8 +2381,8 @@ class FuturesAnalyzerApp(App):
             persist_intent("paper_monitor")
             self.read_only_shared_stream_mode = True
             self.update_auto_status(
-                "پایش فقط داده فعال شد؛ از همان اتصال بازار استفاده می‌شود و "
-                "اتصال تکراری ساخته نشد. ورود معاملات آزمایشی جدید قفل است؛ "
+                "پایش فقط داده فعال شد؛ همان دریافت‌کنندهٔ سرور حفظ شد و "
+                "درخواست تکراری ساخته نشد. ورود معاملات آزمایشی جدید قفل است؛ "
                 "مدیریت حد ضرر و خروج موقعیت باز ادامه دارد. برای بازگشت به "
                 "معامله آزمایشی، دکمه «شروع آزمایش» را بزنید."
                 + intent_warning
@@ -2411,7 +2405,7 @@ class FuturesAnalyzerApp(App):
                 or worker_phase in ("stopping", "stopped", "unavailable", "stop_timeout")
             ):
                 self.update_auto_status(
-                    "رشتهٔ پایش قبلی هنوز در حال خروج است؛ برای جلوگیری از WebSocket تکراری، "
+                    "رشتهٔ پایش قبلی هنوز در حال خروج است؛ برای جلوگیری از دریافت تکراری سرور، "
                     "تا پایان توقف آن صبر کنید."
                 )
                 return
@@ -2910,9 +2904,8 @@ class FuturesAnalyzerApp(App):
                 + type(exc).__name__ + ": " + str(exc)[:120]
             )
             return
-        # Keep a healthy read-only socket alive until the paper engine has
-        # completed its own verified WebSocket handshake. If the engine cannot
-        # connect, the working monitor remains available instead of going dark.
+        # Keep the independent server HTTP feed alive before attaching the
+        # paper consumer. The Android app never opens a market WebSocket.
         symbol = str(self.current_symbol).strip().upper()
         if symbol != "BTC_USDT":
             self.update_auto_status(
@@ -2944,17 +2937,12 @@ class FuturesAnalyzerApp(App):
         try:
             previous_builder = getattr(self, "auto_candle_builder", None)
             if previous_builder is not None and previous_builder.symbol == symbol:
-                # The read-only worker owns this exact builder and WebSocket.
-                # Starting the paper consumer is not a socket reconnect: resetting
-                # here falsely discards continuity every time the engine attaches.
-                # Real reconnects are handled only by the worker's on_open callback.
+                # The server feed owns this exact builder. Reusing it preserves
+                # only the current server snapshot; no phone-side stream exists.
                 builder = previous_builder
             else:
                 builder = TradeCandleBuilder(symbol, max_candles=2000)
-            candle_cache_path = None
-            candle_archive_path = None
             self.auto_candle_archive_path = None
-            restored_candle_count = 0
             candle_cache_note = (
                 "تاریخچهٔ کندل فقط از سرور دریافت می‌شود؛ "
                 "هیچ کش یا آرشیو محلی وارد تحلیل نخواهد شد."
@@ -2969,7 +2957,7 @@ class FuturesAnalyzerApp(App):
             )
             self.auto_candle_cache_path = None
             self.auto_candle_cache_last_open_time = (
-                builder.closed[-1][0] if restored_candle_count else None
+                None
             )
             state_path = os.path.join(self.user_data_dir, "paper-engine-state.json")
             if os.path.isfile(state_path):
@@ -3029,8 +3017,7 @@ class FuturesAnalyzerApp(App):
         # Clear any coordinator left by a previous run; the UI start callback must
         # never reference the worker's local variable before that worker is ready.
         self.auto_multi_symbol_coordinator = None
-        # Ensure the read-only collector exists before the engine thread starts.
-        # Its WebSocket is the sole market transport for both monitoring and paper logic.
+        # Ensure the read-only server poller exists before the engine thread starts.
         monitor_thread = getattr(self, "read_only_market_data_thread", None)
         if monitor_thread is None or not monitor_thread.is_alive():
             self.start_read_only_market_data()
@@ -3044,12 +3031,13 @@ class FuturesAnalyzerApp(App):
         ):
             self.auto_stop_event.set()
             self._update_engine_health(
-                worker_phase="blocked_shared_stream_unavailable",
+                worker_phase="blocked_server_feed_unavailable",
                 websocket_connected=False,
-                last_stream_error="could_not_start_read_only_shared_websocket",
+                server_only=True,
+                last_stream_error="could_not_start_server_candle_feed",
             )
             self.update_auto_status(
-                "پایش فقط داده و وب‌سوکت مشترک راه‌اندازی نشد؛ موتور بدون اتصال مستقل شروع نمی‌شود."
+                "منبع کندل سرور راه‌اندازی نشد؛ موتور بدون داده معتبر سرور شروع نمی‌شود."
             )
             return
         # Keep the engine's durable builder as the active analysis builder;
@@ -4274,8 +4262,8 @@ class FuturesAnalyzerApp(App):
             self.start_auto_paper_trader(entries_paused=True)
             return True
         if mode == "paper":
-            # Start the read-only collector first; the paper engine then consumes
-            # that exact socket instead of opening a second TLS/WebSocket session.
+            # Start the read-only server collector first; the paper engine then
+            # consumes its validated snapshots without opening a phone WebSocket.
             if not data_alive:
                 self.start_read_only_market_data()
             if getattr(self, "_paper_auto_start_pending", False):
@@ -4290,8 +4278,8 @@ class FuturesAnalyzerApp(App):
 
             Clock.schedule_once(start_paper, 0.5)
             self.update_auto_status(
-                "راه‌اندازی خودکار موتور آزمایشی آغاز شد؛ اتصال پایش فقط‌داده تا "
-                "برقراری واقعی WebSocket موتور حفظ می‌شود. هیچ سفارش واقعی ارسال نمی‌شود."
+                "راه‌اندازی خودکار موتور آزمایشی آغاز شد؛ دریافت کندل از سرور تا "
+                "آماده‌شدن تاریخچهٔ معتبر حفظ می‌شود. هیچ سفارش واقعی ارسال نمی‌شود."
             )
             return True
         self.update_auto_status("حالت ذخیره‌شده ناشناخته است؛ موتور خودکار شروع نشد.")
