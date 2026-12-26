@@ -155,6 +155,7 @@ class ServerCandleFeed:
             raw_rows = payload.get("candles")
             if not isinstance(raw_rows, list):
                 raise ValueError("Worker candles field is not a list")
+            server_now_ms = _integer(payload.get("server_time_ms"), "Worker server time")
             rows = []
             for item in raw_rows:
                 if not isinstance(item, dict):
@@ -164,7 +165,7 @@ class ServerCandleFeed:
                     item.get("low"), item.get("close"), item.get("volume"),
                 ])
             closed = validate_closed_candles(
-                rows, now_ms, interval_ms=60_000, limit=MAX_CANDLES
+                rows, server_now_ms, interval_ms=60_000, limit=MAX_CANDLES
             )
             if len(closed) < REQUIRED_CANDLES:
                 raise ValueError("server endpoint returned fewer than 23 validated closed candles")
@@ -189,7 +190,7 @@ class ServerCandleFeed:
             if low > min(open_price, close) or high < max(open_price, close) or low > high:
                 raise ValueError("forming candle OHLC range is inconsistent")
             last_trade_ms = _integer(payload.get("last_trade_time_ms"), "last trade time")
-            age_ms = now_ms - last_trade_ms
+            age_ms = server_now_ms - last_trade_ms
             if age_ms < -5_000 or age_ms > 30_000:
                 raise ValueError("server live mark is stale or in the future")
             if payload.get("upstream_connected") is not True:
