@@ -3330,7 +3330,9 @@ class FuturesAnalyzerApp(App):
             return
 
         symbol = str(symbol).strip().upper()
-        if isinstance(engine.position, dict) and str(engine.position.get("symbol", "")).upper() != symbol:
+        if isinstance(engine.position, dict) and str(
+            engine.position.get("symbol", "")
+        ).strip().upper() != symbol:
             self._update_engine_health(
                 worker_phase="blocked_server_symbol_mismatch",
                 server_only=True,
@@ -3342,10 +3344,7 @@ class FuturesAnalyzerApp(App):
                 ), 0
             )
             return
-        position_entry_closed_open = None
-        last_scanned_closed_open = None
-        last_technical = None
-        last_empty_scan = 0.0
+
         persisted_state_age = getattr(engine, "persisted_state_age_seconds", None)
         startup_recovery_requires_flatten = bool(
             engine.position is not None
@@ -3356,21 +3355,26 @@ class FuturesAnalyzerApp(App):
             )
         )
         data_gap_pending = startup_recovery_requires_flatten
+        position_entry_closed_open = None
+        last_scanned_closed_open = None
+        last_technical = None
         last_status_publish = 0.0
+
         self._update_engine_health(
+            worker_phase="server_only_connecting",
+            server_only=True,
+            local_candle_fallback=False,
+            android_websocket_disabled=True,
             persisted_position_checkpoint_age_seconds=(
                 round(persisted_state_age, 3)
                 if isinstance(persisted_state_age, (int, float))
                 and math.isfinite(persisted_state_age) else None
             ),
             persisted_position_recovery_requires_flatten=startup_recovery_requires_flatten,
-            worker_phase="server_only_connecting",
-            server_only=True,
-            local_candle_fallback=False,
-            android_websocket_disabled=True,
         )
 
         while not self.auto_stop_event.is_set():
+            # Read a coherent server snapshot and its matching in-memory builder.
             with worker._lock:
                 state = dict(worker._health)
                 builder_status = builder.status()
@@ -3378,13 +3382,14 @@ class FuturesAnalyzerApp(App):
                 last_closed_open = (
                     int(builder.closed[-1][0]) if builder.closed else None
                 )
-            now_ms = int(time.time() * 1000)
+
+            local_now_ms = int(time.time() * 1000)
             success_ms = state.get("last_success_ms")
             fresh = (
                 state.get("ready") is True
                 and state.get("upstream_connected") is True
                 and isinstance(success_ms, int)
-                and 0 <= now_ms - success_ms <= 10_000
+                and 0 <= local_now_ms - success_ms <= 10_000
             )
             if not fresh:
                 data_gap_pending = True
@@ -3392,9 +3397,12 @@ class FuturesAnalyzerApp(App):
                     worker_phase="waiting_for_server_candles",
                     server_only=True,
                     websocket_connected=False,
+                    upstream_connected=bool(state.get("upstream_connected")),
                     builder_ready=False,
                     candle_count=int(state.get("contiguous_closed_candles", 0) or 0),
-                    last_stream_error=str(state.get("last_error") or "server_snapshot_not_fresh")[:180],
+                    last_stream_error=str(
+                        state.get("last_error") or "server_snapshot_not_fresh"
+                    )[:180],
                 )
                 if time.monotonic() - last_status_publish >= 10.0:
                     last_status_publish = time.monotonic()
@@ -3408,17 +3416,12 @@ class FuturesAnalyzerApp(App):
                     return
                 continue
 
-            price = state.get("last_price")
             forming = state.get("forming_candle")
-            if not isinstance(forming, dict):
-                data_gap_pending = True
-                if self.auto_stop_event.wait(0.5):
-                    return
-                continue
             try:
-                price = float(price)
+                price = float(state.get("last_price"))
+                if not isinstance(forming, dict):
+                    raise ValueError("server forming candle is missing")
                 forming_open = int(forming.get("open_time_ms"))
-                last_closed_open = int(builder.closed[-1][0])
                 if not math.isfinite(price) or price <= 0:
                     raise ValueError("invalid server live mark")
                 if builder_status.get("ready") is not True or last_closed_open is None:
@@ -3443,6 +3446,188 @@ class FuturesAnalyzerApp(App):
                         engine.halt_for_data_gap(symbol, price)
                         self._persist_paper_engine_state(engine)
                     except Exception as exc:
+                        try:
+                            engine.emergency_close(
+                                "server reconnect reconciliation failed: {}".format(
+                                    type(exc).__name__
+                                ),
+                                exit_source="SERVER_DATA_GAP_RECONCILIATION_FAILURE",
+                            )
+                            self._persist_paper_engine_state(engine)
+                        except Exception:
+                            pass
+                        self._update_engine_health(
+                            worker_phase="halted_after_server_gap",
+                            last_stream_error="{}: {}".format(
+                                type(exc).__name__, str(exc)[:120]
+                            ),
+                        )
+                        return
+                data_gap_pending = False
+                position_entry_closed_open = None
+                # Skip the candle immediately after a data gap. New entries
+                # resume only after the next completed server bar.
+                last_scanned_closed_open = last_closed_open
+
+            if engine.halted:
+                if engine.halt_reason == "DATA_GAP" and engine.position is None:
+                    try:
+                        engine.rearm_after_data_gap()
+                        self._persist_paper_engine_state(engine)
+                    except Exception as exc:
+                        self._update_engine_health(
+                            worker_phase="server_ready_waiting_for_risk_rearm",
+                            last_stream_error="{}: {}".format(
+                                type(exc).__name__, str(exc)[:120]
+                            ),
+                        )
+                        if self.auto_stop_event.wait(1.0):
+                            return
+                        continue
+                else:
+                    self._update_engine_health(
+                        worker_phase="halted_by_safety",
+                        server_only=True,
+                        last_stream_error=str(engine.halt_reason or "paper_engine_halted"),
+                    )
+                    return
+
+            try:
+                # Tick-level position protection uses the server live mark.
+                # Entry analysis is evaluated once per newly closed 1m candle.
+                tick_result = None
+                if engine.position is not None:
+                    if position_entry_closed_open is None:
+                        # Restored positions start with price-only protection;
+                        # the next fully closed server bar supplies OHLC checks.
+                        position_entry_closed_open = last_closed_open
+                    tick_result = engine.process_tick(symbol, price)
+                    if tick_result is not None:
+                        self._persist_paper_engine_state(engine)
+                        if tick_result.get("event") in ("CLOSED", "STOPPED"):
+                            position_entry_closed_open = None
+                            last_scanned_closed_open = last_closed_open
+
+                should_scan = last_scanned_closed_open != last_closed_open
+                result = {
+                    "events": [],
+                    "equity": engine.equity,
+                    "closed_trades": len(engine.closed_trades),
+                    "halted": engine.halted,
+                }
+                technical = last_technical
+                event_text = ""
+
+                if should_scan and not self.auto_stop_event.is_set() and not engine.halted:
+                    technical = analyze_live_one_minute(candles)
+                    if not isinstance(technical, dict):
+                        raise ValueError("server candle analysis did not return a snapshot")
+                    technical["symbol"] = symbol
+                    technical = prepare_live_market_snapshot(technical, price)
+                    technical["candle_open_time"] = last_closed_open
+
+                    # A completed bar is eligible for OHLC stop/target checks
+                    # only if the position existed before that bar began.
+                    if (
+                        engine.position is not None
+                        and position_entry_closed_open is not None
+                        and last_closed_open > position_entry_closed_open
+                    ):
+                        closed_bar = builder.closed[-1]
+                        technical["candle_open"] = float(closed_bar[1])
+                        technical["candle_high"] = float(closed_bar[2])
+                        technical["candle_low"] = float(closed_bar[3])
+
+                    if self.auto_stop_event.is_set():
+                        return
+                    result = engine.process_scan([technical])
+                    self._persist_paper_engine_state(engine)
+                    last_scanned_closed_open = last_closed_open
+                    last_technical = technical
+
+                    events = result.get("events", [])
+                    if events:
+                        event = events[-1]
+                        if event.get("event") == "OPENED":
+                            position_entry_closed_open = last_closed_open
+                            pos = event["position"]
+                            event_text = (
+                                "معاملهٔ مجازی باز شد: {} {}؛ حد ضرر: {:.8g}؛ هدف: {:.8g}؛ اهرم: {}x."
+                            ).format(
+                                pos["symbol"],
+                                "خرید" if pos["side"] == "BULLISH" else "فروش",
+                                pos["stop"], pos["target"], pos["leverage"],
+                            )
+                        elif event.get("event") == "CLOSED":
+                            position_entry_closed_open = None
+                            trade = event["trade"]
+                            event_text = (
+                                "معاملهٔ مجازی بسته شد: علت={}؛ سود/زیان خالص={:.4f} USDT."
+                            ).format(trade["reason"], trade["net_pnl"])
+
+                if tick_result is not None and not event_text:
+                    if tick_result.get("event") == "CLOSED" and tick_result.get("trade"):
+                        trade = tick_result["trade"]
+                        event_text = (
+                            "معاملهٔ مجازی بسته شد: علت={}؛ سود/زیان خالص={:.4f} USDT."
+                        ).format(trade["reason"], trade["net_pnl"])
+                    elif tick_result.get("halted"):
+                        event_text = "قفل ایمنی موتور آزمایشی فعال شد: {}.".format(
+                            tick_result.get("halt_reason") or "unknown"
+                        )
+
+                if engine.position is None:
+                    position_entry_closed_open = None
+
+                self._update_engine_health(
+                    worker_phase="server_only_scanning",
+                    server_only=True,
+                    local_candle_fallback=False,
+                    android_websocket_disabled=True,
+                    websocket_connected=False,
+                    upstream_connected=True,
+                    builder_ready=bool(builder_status.get("ready")),
+                    candle_count=int(builder_status.get("contiguous_closed_candles", 0)),
+                    retained_closed_candle_count=int(builder_status.get("closed_candles", 0)),
+                    last_scan_at=time.monotonic() if should_scan else None,
+                    candidate_count=1 if should_scan else 0,
+                    candidate_symbols=[symbol],
+                    last_server_trade_time_ms=state.get("last_trade_time_ms"),
+                    server_last_price=price,
+                )
+
+                signal = (
+                    technical.get("signal", "NEUTRAL")
+                    if isinstance(technical, dict) else "در انتظار کندل بسته"
+                )
+                status_text = (
+                    "موتور آزمایشی فعال است؛ منبع داده: فقط سرور Cloudflare.\n"
+                    "نماد: {} | سیگنال: {} | قیمت سرور: {:.8g}\n"
+                    "کندل‌های بسته و پیوسته: {} | اتصال سرور: برقرار\n"
+                    "سرمایه مجازی: {:.4f} USDT | معاملات بسته: {}\n"
+                    "{} هیچ سفارش واقعی ارسال نمی‌شود."
+                ).format(
+                    symbol, signal, price,
+                    builder_status.get("contiguous_closed_candles", 0),
+                    result.get("equity", engine.equity),
+                    result.get("closed_trades", len(engine.closed_trades)),
+                    event_text,
+                )
+                if event_text or should_scan or time.monotonic() - last_status_publish >= 10.0:
+                    last_status_publish = time.monotonic()
+                    Clock.schedule_once(
+                        lambda dt, value=status_text: self.update_auto_status(value), 0
+                    )
+
+                if (tick_result and tick_result.get("halted")) or (
+                    result.get("halted") and engine.halt_reason != "DATA_GAP"
+                ):
+                    self._update_engine_health(
+                        worker_phase="halted_by_safety",
+                        last_stream_error=str(engine.halt_reason or "paper_engine_halted"),
+                    )
+                    return
+            except Exception as exc:
                 try:
                     engine.emergency_close(
                         "server-only scan failure: {}".format(type(exc).__name__),
