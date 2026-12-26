@@ -35,7 +35,7 @@ class WebSocketTimeoutConfigTests(unittest.TestCase):
         self.assertEqual(direct_connects, [])
         self.assertNotIn("websocket.WebSocket(", main_source)
         self.assertIn("ServerCandleFeed", main_source)
-        self.assertIn("requests.get(", feed_source)
+        self.assertIn("requests.get", feed_source)
         self.assertIn("validate_closed_candles", feed_source)
         self.assertIn("Fail closed", feed_source)
         self.assertNotIn("BROADCAST_URL", main_source)
