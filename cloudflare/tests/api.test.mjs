@@ -17,15 +17,17 @@ test('rejects unknown paths and invalid candle parameters', async () => {
         open_time_ms: bucket - (23 - i) * 60000,
         open: 100, high: 102, low: 99, close: 101, volume: 1,
       }));
+      const firstTrade = Math.max(bucket + 1, now - 2000);
+      const lastTrade = Math.max(firstTrade + 1, now - 1000);
       const forming = {
         open_time_ms: bucket, open: 101, high: 102, low: 100, close: 101,
-        volume: 1, first_trade_time_ms: now - 2000,
-        last_trade_time_ms: now - 1000, partial: false,
+        volume: 1, first_trade_time_ms: firstTrade,
+        last_trade_time_ms: lastTrade, partial: false,
       };
       return new Response(JSON.stringify({
         symbol: 'BTC_USDT', interval: '1m', candles,
         forming_candle: forming, last_price: 101,
-        last_trade_time_ms: now - 1000,
+        last_trade_time_ms: lastTrade,
         upstream_connected: true, server_time_ms: now,
       }), { headers: { 'content-type': 'application/json' } });
     } }),
