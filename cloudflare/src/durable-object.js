@@ -481,7 +481,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       const previous = this.current;
       if (!previous.partial) this.persistComplete(previous);
       const nextMinuteCanBeComplete = canCertifyCompleteMinute(previous, bucket, this.connectionOpenedAtMs);
-      this.current = { ...newCandle(trade, !nextMinuteCanBeComplete), source_session: this.sessionId };
+      this.current = { ...newCandle(trade, resuming || !nextMinuteCanBeComplete), source_session: this.sessionId };
     }
 
     this.reconnectPending = false;
