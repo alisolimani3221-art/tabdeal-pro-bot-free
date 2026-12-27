@@ -46,6 +46,7 @@ jobs:
               print("APP_FEED_SAMPLE="+json.dumps(row,sort_keys=True))
               time.sleep(3)
           print("APP_FEED_SUMMARY="+json.dumps({
+            "worker_url":"staging.alisolimani3221.workers.dev",
             "samples":len(samples),
             "ready_samples":sum(x["ready"] is True for x in samples),
             "builder_ready_samples":sum(x["builder_ready"] is True for x in samples),
