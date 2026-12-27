@@ -19,11 +19,11 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           import json, time, urllib.request, urllib.error
-          base = "https://tabdeal-btc-candle-ingest-staging.alisolimani3222.workers.dev"
+          base = "https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
           samples=[]
           for i in range(20):
               sample={"index":i,"at_ms":int(time.time()*1000)}
-              for name,path in (("health","/health"),("readiness","/readiness"),("candles","/candles?limit=60")):
+              for name,path in (("health","/health"),("readiness","/v1/markets/BTC_USDT/readiness"),("candles","/v1/markets/BTC_USDT/candles?interval=1m&limit=60")):
                   try:
                       req=urllib.request.Request(base+path,headers={"Accept":"application/json","Cache-Control":"no-cache"})
                       with urllib.request.urlopen(req,timeout=12) as response:
