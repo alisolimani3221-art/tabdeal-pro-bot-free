@@ -353,8 +353,8 @@ export class PaperTradingEngine {
   }
   emergencyClose(detail = "operator requested emergency stop", exitSource = null) {
     this.halted = true; this.haltReason = "EMERGENCY_STOP";
-    this.haltDetail = String(detail).replace(/\\s+/g, " ").slice(0, 240) || "unspecified emergency stop";
-    if (this.position && typeof exitSource === "string" && exitSource.trim()) this.position.exit_source = exitSource.replace(/\\s+/g, " ").slice(0, 48);
+    this.haltDetail = String(detail).replace(/\s+/g, " ").slice(0, 240) || "unspecified emergency stop";
+    if (this.position && typeof exitSource === "string" && exitSource.trim()) this.position.exit_source = exitSource.replace(/\s+/g, " ").slice(0, 48);
     return this.position ? this.close(this.position.last_price, "EMERGENCY_STOP") : { event: "STOPPED", trade: null };
   }
   haltForDataGap(symbol, price) {
