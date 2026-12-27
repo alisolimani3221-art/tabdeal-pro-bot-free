@@ -174,3 +174,24 @@ test("DATA_GAP halt rearms only after the latest 23 server candles are contiguou
   assert.equal(instance.paperEngine.halted,false);
   assert.equal(instance.paperEngine.haltReason,null);
 });
+
+test("bounded reconnect gap keeps an open paper position under normal tick protection", async () => {
+  const engine = new PaperTradingEngine();
+  const candidate = { symbol:"BTC_USDT", signal:"BULLISH", price:101, signal_price:101,
+    sma10:100, sma20:99, rsi14:56, atr14:0.8, closed_candles:23,
+    candle_open_time:1_500_000, zone_confirmed:true, zone_rejection:true,
+    zone_type:"DEMAND", zone_low:100.2, zone_high:100.6,
+    zone_distance_atr:0.5, zone_pivot_open_time:1_440_000 };
+  engine.processScan([candidate]);
+  const sql = new FakeSql();
+  sql.paperPayload = JSON.stringify(engine.exportState());
+  const DO = createBtcCandleDurableObjectClass(class {});
+  const instance = new DO(makeContext(sql), {});
+  await instance.restorePromise;
+  instance.paperPersistedRecoveryPending = false;
+  instance.lastPaperScanMonotonicMs = performance.now();
+  instance.processPaperTrade({price:100.5,timestamp_ms:Date.now()},{gapDetected:true,riskGapDetected:false});
+  assert.equal(instance.paperEngine.halted,false);
+  assert.notEqual(instance.paperEngine.position,null);
+  assert.equal(instance.paperEngine.position.last_price,100.5);
+});
