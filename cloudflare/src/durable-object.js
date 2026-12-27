@@ -31,6 +31,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
     this.messageQueue = Promise.resolve();
+    this.reconnectPending = true;
+    this.paperPersistedRecoveryPending = false; this.paperPersistedStateAgeSeconds = null;
     this.paperEngine = null; this.paperRestoreError = null; this.paperLastEvent = null;
     this.lastPaperScanMonotonicMs = 0;
     this.instanceId = crypto.randomUUID();
@@ -70,6 +72,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       if (persisted && typeof persisted.payload === "string") {
         try {
           this.paperEngine = PaperTradingEngine.restoreState(JSON.parse(persisted.payload));
+          this.paperPersistedRecoveryPending = Boolean(this.paperEngine.position);
+          this.paperPersistedStateAgeSeconds = this.paperEngine.persistedStateAgeSeconds;
           // Restored open positions are flattened at the first fresh upstream trade,
           // never at a stale pre-restart mark. The restored candle is forced partial,
           // so processPaperTrade receives a data-gap flag on that first update.
@@ -81,6 +85,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         }
       } else {
         this.paperEngine = new PaperTradingEngine({ capital: 8, maxTradeLossUsdt: 1, dailyLossLimitUsdt: 3, maxLeverage: 3, feeRate: 0.0005, slippageRate: 0.0002 });
+        this.paperPersistedRecoveryPending = false; this.paperPersistedStateAgeSeconds = null;
         this.persistPaperState();
       }
     });
@@ -324,6 +329,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (this.socket !== socket) return;
     this.connected = false;
     this.connecting = false;
+    this.reconnectPending = true;
     const closeCode = Number.isInteger(event.code) ? event.code : null;
     const closeReason = typeof event.reason === "string" ? event.reason.slice(0, 160) : "";
     // Tabdeal intentionally rotates this public broadcast with a normal 1000
