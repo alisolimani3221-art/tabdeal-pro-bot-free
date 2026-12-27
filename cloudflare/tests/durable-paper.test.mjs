@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createBtcCandleDurableObjectClass } from "../src/durable-object.js";
+import { PaperTradingEngine } from "../src/paper-engine.js";
 
 class FakeWebSocket {
   constructor() { this.listeners = {}; }
@@ -78,6 +79,39 @@ test("Durable Object fails closed instead of resetting a corrupted paper checkpo
     assert.equal(state.halted, true);
     assert.equal(state.restore_error, "paper_state_restore_failed");
     assert.equal(sql.paperPayload, JSON.stringify({ schema_version: 7, cash: -1 }));
+  } finally {
+    if (prior === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = prior;
+  }
+});
+
+test("restored open paper position is flattened and halted on reconnect data gap", async () => {
+  const prior = globalThis.WebSocket;
+  globalThis.WebSocket = FakeWebSocket;
+  try {
+    const engine = new PaperTradingEngine();
+    const candidate = { symbol:"BTC_USDT", signal:"BULLISH", price:101, signal_price:101,
+      sma10:100, sma20:99, rsi14:56, atr14:0.8, closed_candles:23,
+      candle_open_time:1_500_000, zone_confirmed:true, zone_rejection:true,
+      zone_type:"DEMAND", zone_low:100.2, zone_high:100.6,
+      zone_distance_atr:0.5, zone_pivot_open_time:1_440_000 };
+    const opened = engine.processScan([candidate]);
+    assert.equal(opened.events[0].event,"OPENED");
+    const sql = new FakeSql();
+    sql.paperPayload = JSON.stringify(engine.exportState());
+    const current = { open_time_ms:1_500_000, open:101, high:101, low:101, close:101,
+      volume:1, first_trade_time_ms:1_500_001, last_trade_time_ms:1_500_002,
+      source_session:"old", partial:false, sequences:[] };
+    const DO = createBtcCandleDurableObjectClass(class {});
+    const instance = new DO(makeContext(sql,current), {});
+    await instance.restorePromise;
+    instance.processPaperTrade({price:100.5,timestamp_ms:1_500_003},true);
+    const status = instance.paperHealth();
+    assert.equal(status.halted,true);
+    assert.equal(status.halt_reason,"DATA_GAP");
+    assert.equal(status.open_position,null);
+    assert.equal(status.closed_trades,1);
+    assert.equal(status.live_orders_enabled,false);
   } finally {
     if (prior === undefined) delete globalThis.WebSocket;
     else globalThis.WebSocket = prior;
