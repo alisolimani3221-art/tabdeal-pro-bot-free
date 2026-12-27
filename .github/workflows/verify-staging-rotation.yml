@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - name: Poll deployed staging Worker for 30 minutes
+      - name: Poll deployed staging Worker and capture lifecycle diagnostics
         shell: bash
         run: |
           set -euo pipefail
@@ -25,10 +25,10 @@ jobs:
             TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             HEALTH="$(curl --fail --silent --show-error --max-time 15 "$BASE/health")"
             READY="$(curl --fail --silent --show-error --max-time 15 "$BASE/v1/markets/BTC_USDT/readiness")"
-            CANDLES="$(curl --fail --silent --show-error --max-time 15 "$BASE/v1/markets/BTC_USDT/candles?interval=1m&limit=60")"
+            CANDLES="$(curl --fail --silent --show-error --max-time 15 "$BASE/v1/markets/BTC_USDT/candles?interval=1m&limit=100")"
             echo "POST_DEPLOY_ROTATION_SAMPLE $i $TS"
-            echo "$HEALTH" | jq -c '{upstream_connected, reconnect_failures, socket_diagnostics: ((.socket_diagnostics // {}) | {instance_id, previous_instance_id, instance_started_at_ms, instance_boot_count, instance_reconstruction_detected, session_id, previous_session_id, last_open_reason, last_close_code, last_close_reason, normal_rotation_count, last_normal_rotation_time_ms, last_socket_lost_without_close_at_ms, last_socket_lost_without_close_reason, last_socket_lost_without_close_session_id, last_socket_lost_without_close_instance_id, last_disconnect_cause})}'
-            echo "$READY" | jq -c '{symbol, interval, contiguous_closed_candles, ready, upstream_connected, current_candle_partial, last_closed_open_time_ms, last_error}'
-            echo "$CANDLES" | jq -c '{symbol, interval, count:(.candles|length), first_open_time_ms:(.candles[0].open_time_ms), last_open_time_ms:(.candles[-1].open_time_ms)}'
+            echo "$HEALTH" | jq -c '{upstream, reconnect_failures, last_error, socket_diagnostics: ((.socket_diagnostics // {}) | {instance_id, previous_instance_id, instance_started_at_ms, instance_boot_count, instance_reconstruction_detected, last_open_time_ms, last_close_time_ms, last_session_id, previous_session_id, last_session_instance_id, last_open_instance_id, last_open_reason, last_message_time_ms, message_count, invalid_message_count, last_invalid_message_reason, last_alarm_time_ms, alarm_count, last_close_code, last_close_reason, normal_rotation_count, last_normal_rotation_time_ms, last_socket_lost_without_close_at_ms, last_socket_lost_without_close_reason, last_socket_lost_session_id, last_socket_lost_instance_id, last_disconnect_cause})}'
+            echo "$READY" | jq -c '{symbol, interval, contiguous_closed_candles, ready, upstream_connected, current_candle_partial, last_accepted_trade_time_ms, last_closed_open_time_ms, last_error}'
+            echo "$CANDLES" | jq -c '[.candles[].open_time_ms] as $t | {symbol, interval, count:($t|length), first_open_time_ms:$t[0], last_open_time_ms:$t[-1], gaps:[range(1;($t|length)) as $i | select(($t[$i]-$t[$i-1]) != 60000) | {after_open_time_ms:$t[$i-1], before_open_time_ms:$t[$i], missing_minutes:(($t[$i]-$t[$i-1])/60000-1)}]}'
             sleep 30
           done
