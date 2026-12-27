@@ -195,7 +195,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   paperSnapshot() {
     const rows = this.sql.exec("SELECT open_time_ms, open, high, low, close, volume, first_trade_time_ms, last_trade_time_ms, source_session, status FROM candles ORDER BY open_time_ms DESC LIMIT ?", MAX_LIMIT).toArray().reverse();
     const forming = this.current ? { open_time_ms: this.current.open_time_ms, open: this.current.open, high: this.current.high, low: this.current.low, close: this.current.close, volume: this.current.volume, first_trade_time_ms: this.current.first_trade_time_ms, last_trade_time_ms: this.current.last_trade_time_ms, partial: Boolean(this.current.partial), source_session: this.current.source_session || null } : null;
-    return { symbol: SYMBOL, interval: "1m", candles: rows, forming_candle: forming, contiguous_closed_candles: contiguousTailCount(rows), last_trade_time_ms: this.lastAcceptedTradeMs, server_time_ms: Date.now(), upstream_connected: this.connected };
+    return { symbol: SYMBOL, interval: "1m", candles: rows, forming_candle: forming, contiguous_closed_candles: contiguousTailCount(rows), last_trade_time_ms: this.lastAcceptedTradeMs, server_time_ms: Date.now(), upstream_connected: this.connected, reconnect_check_pending: this.reconnectPending };
   }
 
   processPaperTrade(trade, { gapDetected = false, riskGapDetected = false } = {}) {
