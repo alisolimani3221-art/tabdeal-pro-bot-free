@@ -178,7 +178,8 @@ export class PaperTradingEngine {
     this.cash += gross - exitFee;
     const closedAt = timestamp();
     const openedAt = p.entry_time_utc ? Date.parse(p.entry_time_utc) : NaN;
-    const duration = Number.isFinite(openedAt) ? Math.max(0, (Date.parse(closedAt) - openedAt) / 1000) : null;
+    const elapsed = Number.isFinite(openedAt) ? (Date.parse(closedAt) - openedAt) / 1000 : NaN;
+    const duration = Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null;
     const maxFavorable = positive(p.max_favorable_price ?? p.entry, "maximum favorable price");
     const maxAdverse = positive(p.max_adverse_price ?? p.entry, "maximum adverse price");
     const mfe = p.side === "BULLISH" ? Math.max(0,(maxFavorable-p.entry)/p.entry*100) : Math.max(0,(p.entry-maxFavorable)/p.entry*100);
@@ -350,19 +351,31 @@ export class PaperTradingEngine {
       open_position: clone(this.position), closed_trades: this.closedTrades.length,
       halted: this.halted, halt_reason: this.haltReason };
   }
-  emergencyClose(detail = "operator requested emergency stop") {
+  emergencyClose(detail = "operator requested emergency stop", exitSource = null) {
     this.halted = true; this.haltReason = "EMERGENCY_STOP";
-    this.haltDetail = String(detail).replace(/\s+/g, " ").slice(0, 240) || "unspecified emergency stop";
+    this.haltDetail = String(detail).replace(/\\s+/g, " ").slice(0, 240) || "unspecified emergency stop";
+    if (this.position && typeof exitSource === "string" && exitSource.trim()) this.position.exit_source = exitSource.replace(/\\s+/g, " ").slice(0, 48);
     return this.position ? this.close(this.position.last_price, "EMERGENCY_STOP") : { event: "STOPPED", trade: null };
   }
   haltForDataGap(symbol, price) {
     if (this.halted || !this.position || String(symbol).toUpperCase() !== this.position.symbol) return null;
-    this.position.last_price = positive(price, "reconnect tick");
+    const latest = positive(price, "reconnect tick");
+    this.stateSavedAtUtc = timestamp();
+    const p = this.position;
+    p.last_price = latest;
+    if (p.side === "BULLISH") {
+      p.max_favorable_price = Math.max(p.max_favorable_price ?? p.entry, latest);
+      p.max_adverse_price = Math.min(p.max_adverse_price ?? p.entry, latest);
+    } else {
+      p.max_favorable_price = Math.min(p.max_favorable_price ?? p.entry, latest);
+      p.max_adverse_price = Math.max(p.max_adverse_price ?? p.entry, latest);
+    }
     this.halted = true; this.haltReason = "DATA_GAP";
     this.haltDetail = "market data gap; position flattened at first fresh reconnect tick";
-    const closed = this.close(price, "DATA_GAP");
+    const closed = this.close(latest, "DATA_GAP");
     return { ...closed, halted: true, halt_reason: this.haltReason, cash: this.cash, equity: this.equity };
   }
+
   rearmAfterDataGap() {
     if (!this.halted || this.haltReason !== "DATA_GAP" || this.position) throw new Error("DATA_GAP recovery is not available");
     if (utcDate() < this.dailyLossDate) throw new Error("UTC clock rollback");
