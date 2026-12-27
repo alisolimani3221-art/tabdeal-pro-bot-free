@@ -11,7 +11,7 @@ export function isServerPaperSnapshotReady(payload, now = Date.now()) {
   if (!payload || typeof payload !== "object" || payload.symbol !== "BTC_USDT" ||
       payload.interval !== "1m" || payload.upstream_connected !== true ||
       !Array.isArray(payload.candles) || payload.candles.length < 23 ||
-      !payload.forming_candle || payload.forming_candle.partial !== false) return false;
+      !payload.forming_candle) return false;
   // Only the active 23-candle decision window must be contiguous. Older
   // reconnect gaps outside that window are historical and must not block recovery.
   const rows = payload.candles.slice(-23);
