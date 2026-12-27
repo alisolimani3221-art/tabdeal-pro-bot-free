@@ -157,6 +157,18 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.sql.exec("INSERT INTO paper_engine_state (id, payload, updated_at_ms) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at_ms = excluded.updated_at_ms", payload, Date.now());
   }
 
+  persistPaperStateOrDisable() {
+    try {
+      this.persistPaperState();
+    } catch {
+      // If the checkpoint cannot be committed, stop this in-memory engine.
+      // A later reconstruction will force a data-gap close before any new entry.
+      this.paperEngine = null;
+      this.paperRestoreError = "paper_state_persist_failed";
+      this.lastError = this.paperRestoreError;
+    }
+  }
+
   paperHealth() {
     const e = this.paperEngine;
     return { engine: "server_paper_v1", available: Boolean(e), restore_error: this.paperRestoreError, paper_only: true, live_orders_enabled: false,
@@ -177,7 +189,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   processPaperTrade(trade, gapDetected = false) {
     const e = this.paperEngine;
     if (!e) return;
-    if (gapDetected && e.position) { this.paperLastEvent = e.haltForDataGap(SYMBOL, trade.price); this.persistPaperState(); return; }
+    if (gapDetected && e.position) { this.paperLastEvent = e.haltForDataGap(SYMBOL, trade.price); this.persistPaperStateOrDisable(); return; }
     if (e.position) { const tick = e.processTick(SYMBOL, trade.price); if (tick) this.paperLastEvent = tick; }
     const monotonic = performance.now();
     if (!e.halted && monotonic - this.lastPaperScanMonotonicMs >= PAPER_SCAN_INTERVAL_MS) {
@@ -186,7 +198,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       const candidate = buildPaperCandidate(snapshot, trade.price, snapshot.server_time_ms);
       if (candidate) { const scan = e.processScan([candidate]); if (scan.events.length) this.paperLastEvent = scan.events[scan.events.length - 1]; }
     }
-    this.persistPaperState();
+    this.persistPaperStateOrDisable();
   }
   health() {
     return { service: "tabdeal-btc-candle-ingest", mode: "read_only", trading_enabled: false,
