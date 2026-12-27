@@ -93,7 +93,7 @@ class ServerCandleFeed:
             headers={
                 "Accept": "application/json",
                 "Cache-Control": "no-cache",
-                "User-Agent": "TabdealFuturesAnalyzer/1.166 (Android; server-only candle feed)",
+                "User-Agent": "TabdealFuturesAnalyzer/1.167 (Android; atomic server snapshot)",
             },
             timeout=REQUEST_TIMEOUT,
         )
