@@ -138,6 +138,8 @@ class ServerCandleFeed:
         try:
             # One Durable Object request returns readiness, closed history and
             # the forming candle from the same in-memory/SQLite snapshot.
+            # This replaces the former separate /readiness and /candles?interval=1m
+            # reads, whose independent snapshots could disagree during rollover.
             snapshot = self._request_json(
                 "/v1/markets/{}/snapshot?interval=1m&limit={}".format(
                     self.symbol, MAX_CANDLES
@@ -276,6 +278,7 @@ class ServerCandleFeed:
                 "builder_status": builder_status,
             })
         except Exception as exc:
+            # Fail closed: never expose stale candles or consult a local fallback.
             with self._lock:
                 self.builder.current = None
                 snapshot_status = self.builder.status()
