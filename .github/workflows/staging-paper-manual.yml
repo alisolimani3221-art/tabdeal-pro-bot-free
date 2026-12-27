@@ -1,0 +1,99 @@
+name: Staging Paper Manual Diagnostic
+
+'on':
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read staging diagnostics (read-only)
+        env:
+          WORKER_URL: https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev
+        run: |
+          node --input-type=module <<'NODE'
+          const base = process.env.WORKER_URL;
+          const paths = {
+            health: "/health",
+            diagnostics: "/diagnostics",
+            paper: "/paper/state",
+            snapshot: "/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500"
+          };
+          const result = {};
+          for (const [key, path] of Object.entries(paths)) {
+            const response = await fetch(base + path, {
+              headers: { "cache-control": "no-cache" },
+              signal: AbortSignal.timeout(20000)
+            });
+            const body = await response.json();
+            result[key] = { http_status: response.status, body };
+            if (!response.ok) throw new Error(key + " HTTP " + response.status + ": " + JSON.stringify(body));
+          }
+          const { health, diagnostics, paper, snapshot } = Object.fromEntries(
+            Object.entries(result).map(([key, value]) => [key, value.body])
+          );
+          const candles = Array.isArray(snapshot.candles) ? snapshot.candles : [];
+          const gaps = [];
+          const sessions = [];
+          for (let i = 1; i < candles.length; i++) {
+            const a = candles[i - 1];
+            const b = candles[i];
+            const delta = Number(b.open_time_ms) - Number(a.open_time_ms);
+            if (delta > 60000 && delta % 60000 === 0) {
+              gaps.push({
+                after: a.open_time_ms,
+                before: b.open_time_ms,
+                missing_minutes: delta / 60000 - 1,
+                previous_session: a.source_session ?? null,
+                next_session: b.source_session ?? null
+              });
+            }
+            if (a.source_session && b.source_session && a.source_session !== b.source_session) {
+              sessions.push({
+                previous_time: a.open_time_ms,
+                current_time: b.open_time_ms,
+                previous_session: a.source_session,
+                current_session: b.source_session,
+                minute_delta: delta / 60000
+              });
+            }
+          }
+          const socket = diagnostics.socket_diagnostics || health.socket_diagnostics || {};
+          console.log(JSON.stringify({
+            checked_at: new Date().toISOString(),
+            paper_engine: paper.engine ?? null,
+            paper_available: paper.available ?? null,
+            paper_only: paper.paper_only ?? null,
+            live_orders_enabled: paper.live_orders_enabled ?? null,
+            halted: paper.halted ?? null,
+            halt_reason: paper.halt_reason ?? null,
+            trading_enabled: health.trading_enabled ?? null,
+            upstream: health.upstream ?? null,
+            snapshot_upstream_connected: snapshot.upstream_connected ?? null,
+            contiguous_closed_candles: snapshot.contiguous_closed_candles ?? null,
+            required_closed_candles: snapshot.required_closed_candles ?? null,
+            snapshot_ready: snapshot.ready ?? null,
+            candle_rows_returned: candles.length,
+            missing_minute_gaps: gaps,
+            gap_count: gaps.length,
+            session_changes: sessions,
+            session_change_count: sessions.length,
+            forming_candle: snapshot.forming_candle ?? null,
+            last_trade_age_ms: Number.isSafeInteger(snapshot.server_time_ms) && Number.isSafeInteger(snapshot.last_trade_time_ms) ? snapshot.server_time_ms - snapshot.last_trade_time_ms : null,
+            socket: {
+              last_close_code: socket.last_close_code ?? null,
+              last_close_reason: socket.last_close_reason ?? null,
+              normal_rotation_count: socket.normal_rotation_count ?? null,
+              previous_session_missing_close: socket.previous_session_missing_close ?? null,
+              last_open_reason: socket.last_open_reason ?? null,
+              instance_restart_detected: socket.instance_restart_detected ?? null
+            }
+          }, null, 2));
+          if (paper.paper_only !== true || paper.live_orders_enabled !== false || health.trading_enabled !== false) {
+            throw new Error("CRITICAL SAFETY INVARIANT FAILURE");
+          }
+          NODE
