@@ -66,6 +66,34 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (url.pathname === "/health") return json(this.health());
     if (url.pathname === "/diagnostics") { const health = this.health(); return json({ ...health, diagnosis: diagnoseStream(health) }); }
     if (url.pathname === "/readiness") return json(this.readiness());
+    if (url.pathname === "/snapshot") {
+      const limit = Math.max(1, Math.min(MAX_LIMIT, Number(url.searchParams.get("limit") || 100)));
+      const readiness = this.readiness();
+      const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
+        first_trade_time_ms, last_trade_time_ms, source_session, status
+        FROM candles ORDER BY open_time_ms DESC LIMIT ?`, limit).toArray().reverse();
+      return json({
+        ...readiness,
+        candles: rows,
+        ordering: "ascending",
+        forming_candle: this.current ? {
+          open_time_ms: this.current.open_time_ms,
+          open: this.current.open,
+          high: this.current.high,
+          low: this.current.low,
+          close: this.current.close,
+          volume: this.current.volume,
+          first_trade_time_ms: this.current.first_trade_time_ms,
+          last_trade_time_ms: this.current.last_trade_time_ms,
+          partial: Boolean(this.current.partial),
+          source_session: this.current.source_session || null,
+        } : null,
+        last_price: this.current && Number.isFinite(this.current.close) ? this.current.close : null,
+        last_trade_time_ms: this.lastAcceptedTradeMs,
+        upstream_connected: this.connected,
+        server_time_ms: Date.now(),
+      });
+    }
     if (url.pathname === "/candles") {
       const limit = Math.max(1, Math.min(MAX_LIMIT, Number(url.searchParams.get("limit") || 100)));
       const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
