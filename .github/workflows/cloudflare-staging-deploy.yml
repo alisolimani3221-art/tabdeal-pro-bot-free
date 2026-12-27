@@ -58,8 +58,10 @@ jobs:
               health = await get('/health');
               paper = await get('/paper/state');
               diagnostics = await get('/diagnostics');
-              if (paper.available === true && paper.paper_only === true && paper.live_orders_enabled === false) break;
-              throw new Error('Paper engine safety/availability check failed: ' + JSON.stringify(paper));
+              health = await get('/health');
+              if (paper.available === true && paper.paper_only === true && paper.live_orders_enabled === false &&
+                  health.upstream === 'connected' && health.paper_engine?.available === true) break;
+              throw new Error('Paper engine or upstream readiness check failed: ' + JSON.stringify({paper, upstream:health.upstream, health_paper:health.paper_engine}));
             } catch (error) {
               if (attempt === 8) throw error;
               console.log('Smoke test attempt ' + attempt + ' failed: ' + error.message);
@@ -69,6 +71,7 @@ jobs:
           if (paper.available !== true) throw new Error('Paper engine is not available');
           if (paper.paper_only !== true || paper.live_orders_enabled !== false) throw new Error('Live-order safety invariant failed');
           if (!diagnostics.paper_engine || diagnostics.paper_engine.available !== true) throw new Error('Diagnostics does not expose the active paper engine');
+if (health.upstream !== 'connected' || health.paper_engine?.available !== true) throw new Error('Server upstream is not connected or health does not expose the active paper engine');
           console.log(JSON.stringify({
             paper_engine: paper.engine,
             paper_available: paper.available,
@@ -76,6 +79,6 @@ jobs:
             live_orders_enabled: paper.live_orders_enabled,
             halted: paper.halted,
             halt_reason: paper.halt_reason,
-            upstream_connected: health.upstream_connected ?? health.connected ?? null
+            upstream_connected: health.upstream === 'connected'
           }, null, 2));
           NODE
