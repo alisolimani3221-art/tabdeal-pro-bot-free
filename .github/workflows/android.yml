@@ -179,6 +179,7 @@ on:
       - 'market_stream_lease.py'
       - 'services/**'
       - 'candle_history.py'
+      - 'server_candle_feed.py'
       - 'candle_archive.py'
       - 'multi_symbol_paper_coordinator.py'
       - 'buildozer.spec'
