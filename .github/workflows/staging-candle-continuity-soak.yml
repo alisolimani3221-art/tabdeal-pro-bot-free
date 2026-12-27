@@ -25,7 +25,7 @@ jobs:
               sample={"index":i,"at_ms":int(time.time()*1000)}
               for name,path in (("health","/health"),("readiness","/v1/markets/BTC_USDT/readiness"),("candles","/v1/markets/BTC_USDT/candles?interval=1m&limit=60")):
                   try:
-                      req=urllib.request.Request(base+path,headers={"Accept":"application/json","Cache-Control":"no-cache"})
+                      req=urllib.request.Request(base+path,headers={"Accept":"application/json","Cache-Control":"no-cache","User-Agent":"TabdealFuturesAnalyzer/1.166 (Android; server-only candle feed)"})
                       with urllib.request.urlopen(req,timeout=12) as response:
                           data=json.loads(response.read(250000).decode("utf-8"))
                           sample[name+"_http"]=response.status
@@ -39,7 +39,11 @@ jobs:
                               stamps=sorted(x.get("open_time_ms") for x in rows if isinstance(x,dict) and isinstance(x.get("open_time_ms"),int))
                               sample["candles_tail_contiguous"]=bool(len(stamps)>=2 and all(stamps[k]-stamps[k-1]==60000 for k in range(1,len(stamps))))
                   except Exception as e:
-                      sample[name+"_error"]=type(e).__name__+":"+str(e)[:120]
+                      detail=type(e).__name__+":"+str(e)[:120]
+                      if hasattr(e,"read"):
+                          try: detail += " body="+e.read(1000).decode("utf-8","replace")
+                          except Exception: pass
+                      sample[name+"_error"]=detail
               samples.append(sample)
               print("STAGING_SOAK_SAMPLE="+json.dumps(sample,sort_keys=True))
               if i<19: time.sleep(30)
