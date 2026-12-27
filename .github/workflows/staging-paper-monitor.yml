@@ -52,7 +52,7 @@ jobs:
           if (snapshot.ready !== true || snapshot.contiguous_closed_candles < 23) failures.push("candle history not ready: " + (snapshot.contiguous_closed_candles ?? "unknown") + "/23");
 
           const candles = Array.isArray(snapshot.candles) ? snapshot.candles : [];
-          const tail = candles.slice(-60);
+          const tail = candles;
           const gaps = [];
           const sessionChanges = [];
           for (let i = 1; i < tail.length; i++) {
@@ -103,8 +103,12 @@ jobs:
               last_open_reason: socket.last_open_reason ?? null,
               instance_restart_detected: socket.instance_restart_detected ?? null
             },
-            recent_gaps_last_60_candles: gaps,
-            recent_session_changes_last_60_candles: sessionChanges,
+            snapshot_candle_rows: candles.length,
+  gaps_in_returned_snapshot: gaps,
+  gap_count_in_returned_snapshot: gaps.length,
+            session_changes_in_returned_snapshot: sessionChanges,
+  session_change_count_in_returned_snapshot: sessionChanges.length,
+  forming_candle: snapshot.forming_candle ?? null,
             failures
           };
           console.log(JSON.stringify(report, null, 2));
