@@ -125,14 +125,20 @@ test("paper engine disables itself if durable checkpoint writes fail", async () 
   try {
     const DO = createBtcCandleDurableObjectClass(class {});
     const sql = new FakeSql();
-    const instance = new DO(makeContext(sql), {});
+    const kv = new Map();
+    const instance = new DO(makeContext(sql,null,kv), {});
     await instance.restorePromise;
     sql.failWrite = true;
     instance.processPaperTrade({price:100,timestamp_ms:Date.now()},false);
+    await Promise.resolve();
     assert.equal(instance.paperEngine,null);
     assert.equal(instance.paperRestoreError,"paper_state_persist_failed");
     assert.equal(instance.paperHealth().available,false);
     assert.equal(instance.paperHealth().halted,true);
+    const restarted = new DO(makeContext(sql,null,kv), {});
+    await restarted.restorePromise;
+    assert.equal(restarted.paperEngine,null);
+    assert.equal(restarted.paperRestoreError,"paper_state_persist_failed");
   } finally {
     if (prior === undefined) delete globalThis.WebSocket;
     else globalThis.WebSocket = prior;
