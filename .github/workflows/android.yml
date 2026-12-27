@@ -84,6 +84,7 @@ on:
       - android-worker-shadow-connection-20261226
       - fix-worker-shadow-capped-history-20261226
       - server-only-candle-feed-20261226
+      - fix/atomic-app-candle-snapshot-v167-20261227
       - fix/websocket-graceful-rotation-reconnect-20261224
       - fix/diagnostic-contiguous-candle-count-20261221
       - feature/v1.150-candle-zone-entry-20261218
