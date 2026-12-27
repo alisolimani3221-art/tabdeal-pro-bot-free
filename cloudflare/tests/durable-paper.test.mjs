@@ -11,7 +11,7 @@ class FakeWebSocket {
 }
 
 class FakeSql {
-  constructor() { this.paperPayload = null; }
+  constructor() { this.paperPayload = null; this.failWrite = false; }
   exec(query, ...args) {
     if (query.includes("INSERT INTO paper_engine_state")) {
       this.paperPayload = args[0];
@@ -112,6 +112,26 @@ test("restored open paper position is flattened and halted on reconnect data gap
     assert.equal(status.open_position,null);
     assert.equal(status.closed_trades,1);
     assert.equal(status.live_orders_enabled,false);
+  } finally {
+    if (prior === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = prior;
+  }
+});
+
+test("paper engine disables itself if durable checkpoint writes fail", async () => {
+  const prior = globalThis.WebSocket;
+  globalThis.WebSocket = FakeWebSocket;
+  try {
+    const DO = createBtcCandleDurableObjectClass(class {});
+    const sql = new FakeSql();
+    const instance = new DO(makeContext(sql), {});
+    await instance.restorePromise;
+    sql.failWrite = true;
+    instance.processPaperTrade({price:100,timestamp_ms:Date.now()},false);
+    assert.equal(instance.paperEngine,null);
+    assert.equal(instance.paperRestoreError,"paper_state_persist_failed");
+    assert.equal(instance.paperHealth().available,false);
+    assert.equal(instance.paperHealth().halted,true);
   } finally {
     if (prior === undefined) delete globalThis.WebSocket;
     else globalThis.WebSocket = prior;
