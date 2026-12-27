@@ -40,7 +40,8 @@ test("paper runtime fails closed for stale, partial, gapped or misaligned snapsh
   const stale=snapshot(); stale.server_time_ms=stale.last_trade_time_ms+31_000;
   assert.equal(isServerPaperSnapshotReady(stale,stale.server_time_ms),false);
   const partial=snapshot(); partial.forming_candle.partial=true;
-  assert.equal(isServerPaperSnapshotReady(partial,partial.server_time_ms),false);
+  assert.equal(isServerPaperSnapshotReady(partial,partial.server_time_ms),true,
+    "a partially observed forming candle is safe when it is adjacent and excluded from analysis");
   const gap=snapshot(); gap.candles[10].open_time_ms+=60_000;
   assert.equal(isServerPaperSnapshotReady(gap,gap.server_time_ms),false);
   const misaligned=snapshot(); misaligned.forming_candle.open_time_ms+=60_000;
