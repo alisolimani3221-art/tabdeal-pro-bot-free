@@ -168,7 +168,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.sql.exec("INSERT INTO paper_engine_state (id, payload, updated_at_ms) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at_ms = excluded.updated_at_ms", payload, Date.now());
   }
 
-  persistPaperStateOrDisable() {
+  async persistPaperStateOrDisable() {
     try {
       this.persistPaperState();
     } catch {
@@ -177,7 +177,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.paperEngine = null;
       this.paperRestoreError = "paper_state_persist_failed";
       this.lastError = this.paperRestoreError;
-      this.ctx.storage.put("paper_engine_disabled", this.paperRestoreError).catch(() => {});
+      try { await this.ctx.storage.put("paper_engine_disabled", this.paperRestoreError); } catch {}
     }
   }
 
@@ -198,13 +198,13 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     return { symbol: SYMBOL, interval: "1m", candles: rows, forming_candle: forming, contiguous_closed_candles: contiguousTailCount(rows), last_trade_time_ms: this.lastAcceptedTradeMs, server_time_ms: Date.now(), upstream_connected: this.connected, reconnect_check_pending: this.reconnectPending };
   }
 
-  processPaperTrade(trade, { gapDetected = false, riskGapDetected = false } = {}) {
+  async processPaperTrade(trade, { gapDetected = false, riskGapDetected = false } = {}) {
     const e = this.paperEngine;
     if (!e) return;
     try {
       if (riskGapDetected && e.position) {
         this.paperLastEvent = e.haltForDataGap(SYMBOL, trade.price);
-        this.persistPaperStateOrDisable();
+        await this.persistPaperStateOrDisable();
         return;
       }
       // A bounded reconnect gap invalidates new-entry history, but an existing
@@ -233,13 +233,13 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           if (scan.events.length) this.paperLastEvent = scan.events[scan.events.length - 1];
         }
       }
-      this.persistPaperStateOrDisable();
+      await this.persistPaperStateOrDisable();
     } catch {
       // Strategy, accounting, or storage faults must never leave a runnable engine.
       this.paperEngine = null;
       this.paperRestoreError = "paper_runtime_error";
       this.lastError = this.paperRestoreError;
-      this.ctx.storage.put("paper_engine_disabled", this.paperRestoreError).catch(() => {});
+      try { await this.ctx.storage.put("paper_engine_disabled", this.paperRestoreError); } catch {}
     }
   }
 
@@ -491,7 +491,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.reconnectPending = false;
     this.lastAcceptedTradeMs = trade.timestamp_ms;
     await this.ctx.storage.put("current_candle", this.current);
-    this.processPaperTrade(trade, { gapDetected, riskGapDetected });
+    await this.processPaperTrade(trade, { gapDetected, riskGapDetected });
   }
 
   persistComplete(candle) {
