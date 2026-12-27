@@ -262,6 +262,9 @@ test("reconnect policy preserves a position for one or two missing minutes but f
     assert.equal(shortGap.halted,false);
     assert.notEqual(shortGap.open_position,null);
     assert.equal(shortGap.open_position.last_price,100.5);
+    const boundaryGap = await run(2);
+    assert.equal(boundaryGap.halted,false);
+    assert.notEqual(boundaryGap.open_position,null);
     const longGap = await run(3);
     assert.equal(longGap.halted,true);
     assert.equal(longGap.halt_reason,"DATA_GAP");
