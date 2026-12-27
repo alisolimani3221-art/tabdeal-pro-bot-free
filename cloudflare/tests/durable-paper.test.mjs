@@ -275,3 +275,32 @@ test("reconnect policy preserves a position for one or two missing minutes but f
     else globalThis.WebSocket = prior;
   }
 });
+
+test("daily paper loss lock resets only after UTC day rollover and fresh server history", async () => {
+  const engine = new PaperTradingEngine();
+  engine.dailyLossDate = new Date(Date.now()-86_400_000).toISOString().slice(0,10);
+  engine.halted = true;
+  engine.haltReason = "DAILY_MAX_LOSS";
+  engine.haltDetail = "fixed UTC daily paper loss limit reached";
+  const sql = new FakeSql();
+  sql.paperPayload = JSON.stringify(engine.exportState());
+  const DO = createBtcCandleDurableObjectClass(class {});
+  const instance = new DO(makeContext(sql), {});
+  await instance.restorePromise;
+  const start = 1_798_270_200_000;
+  const candles = Array.from({length:23},(_,i)=>({
+    open_time_ms:start+i*60_000,open:100,high:101,low:99,close:100,volume:1
+  }));
+  const formingOpen = start+23*60_000, first = formingOpen+1000, last = formingOpen+2000;
+  instance.paperSnapshot = () => ({symbol:"BTC_USDT",interval:"1m",candles,
+    contiguous_closed_candles:23,forming_candle:{open_time_ms:formingOpen,open:100,
+      high:101,low:99,close:100,volume:1,first_trade_time_ms:first,
+      last_trade_time_ms:last,partial:true},
+    last_trade_time_ms:last,server_time_ms:last+1000,upstream_connected:true,
+    reconnect_check_pending:false});
+  instance.lastPaperScanMonotonicMs = performance.now();
+  instance.processPaperTrade({price:100.25,timestamp_ms:last+500},{});
+  assert.equal(instance.paperEngine.halted,false);
+  assert.equal(instance.paperEngine.dailyLossDate,new Date().toISOString().slice(0,10));
+  assert.equal(instance.paperEngine.dailyStartEquity,8);
+});
