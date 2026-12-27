@@ -11,10 +11,22 @@ test('rejects unknown paths and invalid candle parameters', async () => {
     idFromName: (name) => name,
     get: () => ({ fetch: async (url) => {
       snapshotForwarded.push(url);
+      const now = Date.now();
+      const bucket = now - (now % 60000);
+      const candles = Array.from({ length: 23 }, (_, i) => ({
+        open_time_ms: bucket - (23 - i) * 60000,
+        open: 100, high: 102, low: 99, close: 101, volume: 1,
+      }));
+      const forming = {
+        open_time_ms: bucket, open: 101, high: 102, low: 100, close: 101,
+        volume: 1, first_trade_time_ms: now - 2000,
+        last_trade_time_ms: now - 1000, partial: false,
+      };
       return new Response(JSON.stringify({
-        symbol: 'BTC_USDT', interval: '1m', candles: [],
-        forming_candle: null, last_price: null, last_trade_time_ms: null,
-        upstream_connected: false, server_time_ms: Date.now(),
+        symbol: 'BTC_USDT', interval: '1m', candles,
+        forming_candle: forming, last_price: 101,
+        last_trade_time_ms: now - 1000,
+        upstream_connected: true, server_time_ms: now,
       }), { headers: { 'content-type': 'application/json' } });
     } }),
   } };
@@ -23,8 +35,8 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.deepEqual(snapshotForwarded, ['https://do.internal/candles?limit=500']);
   const snapshotPayload = await snapshot.json();
   assert.equal(snapshotPayload.required_closed_candles, 23);
-  assert.equal(snapshotPayload.contiguous_closed_candles, 0);
-  assert.equal(snapshotPayload.ready, false);
+  assert.equal(snapshotPayload.contiguous_closed_candles, 23);
+  assert.equal(snapshotPayload.ready, true);
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=501'), {})).status, 400);
   const forwarded = [];
   const env = { BTC_CANDLES: {
