@@ -28,6 +28,15 @@ export default {
       const health = await response.json();
       return json({ ...health, diagnosis: diagnoseStream(health) });
     }
+    if (url.pathname === `/v1/markets/${SYMBOL}/snapshot`) {
+      if (url.searchParams.get("interval") !== "1m") return json({ error: "unsupported_interval", supported: ["1m"] }, 400);
+      const rawLimit = url.searchParams.get("limit") ?? "100";
+      if (!/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      const limit = Number(rawLimit);
+      if (limit < 1 || limit > MAX_LIMIT) return json({ error: "limit_out_of_range", max: MAX_LIMIT }, 400);
+      const id = env.BTC_CANDLES.idFromName(SYMBOL);
+      return env.BTC_CANDLES.get(id).fetch(`https://do.internal/snapshot?limit=${limit}`);
+    }
     if (url.pathname === `/v1/markets/${SYMBOL}/candles`) {
       if (url.searchParams.get("interval") !== "1m") return json({ error: "unsupported_interval", supported: ["1m"] }, 400);
       const rawLimit = url.searchParams.get("limit") ?? "100";
