@@ -26,6 +26,14 @@ test("paper runtime accepts only fresh contiguous server snapshots",()=>{
   assert.equal(candidate.signal_price,100);
   assert.equal(candidate.price,100.25);
   assert.equal(candidate.candle_high,100.25);
+  const oldGap = snapshot();
+  const firstOpen = oldGap.candles[0].open_time_ms;
+  oldGap.candles.unshift(
+    {open_time_ms:firstOpen-180_000,open:100,high:101,low:99,close:100,volume:1},
+    {open_time_ms:firstOpen-120_000,open:100,high:101,low:99,close:100,volume:1}
+  );
+  assert.equal(isServerPaperSnapshotReady(oldGap,oldGap.server_time_ms),true,
+    "historical gaps outside the latest 23 closed candles must not block recovery");
 });
 
 test("paper runtime fails closed for stale, partial, gapped or misaligned snapshots",()=>{
