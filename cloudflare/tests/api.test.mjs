@@ -5,6 +5,16 @@ import worker from '../src/worker.js';
 test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal((await worker.fetch(new Request('https://worker.invalid/nope'), {})).status, 404);
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=5m'), {})).status, 400);
+  assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=5m'), {})).status, 400);
+  const snapshotForwarded = [];
+  const snapshotEnv = { BTC_CANDLES: {
+    idFromName: (name) => name,
+    get: () => ({ fetch: async (url) => { snapshotForwarded.push(url); return new Response('{}'); } }),
+  } };
+  const snapshot = await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500'), snapshotEnv);
+  assert.equal(snapshot.status, 200);
+  assert.deepEqual(snapshotForwarded, ['https://do.internal/snapshot?limit=500']);
+  assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=501'), {})).status, 400);
   const forwarded = [];
   const env = { BTC_CANDLES: {
     idFromName: (name) => name,
@@ -49,7 +59,7 @@ test('diagnostics are served from the stable health route for a live DO instance
 });
 
 test('public API rejects non-GET methods consistently', async () => {
-  for (const path of ['/health', '/diagnostics', '/v1/markets/BTC_USDT/candles?interval=1m', '/v1/markets/BTC_USDT/readiness']) {
+  for (const path of ['/health', '/diagnostics', '/v1/markets/BTC_USDT/candles?interval=1m', '/v1/markets/BTC_USDT/readiness', '/v1/markets/BTC_USDT/snapshot?interval=1m']) {
     const response = await worker.fetch(new Request('https://worker.invalid' + path, { method: 'POST' }), {});
     assert.equal(response.status, 405);
     assert.equal(response.headers.get('allow'), 'GET');
