@@ -3,7 +3,7 @@ import hmac
 import unittest
 from urllib.parse import parse_qs, urlparse
 
-from tabdeal_account import _signed_get, read_futures_account
+from tabdeal_account import _signed_get, _server_time_ms, read_futures_account
 
 
 class FakeResponse:
@@ -32,6 +32,11 @@ class FakeSession:
 
 
 class TabdealAccountTests(unittest.TestCase):
+    def test_server_time_sync_reads_documented_millisecond_timestamp(self):
+        session = FakeSession([FakeResponse({"serverTime": 1770000000123})])
+        self.assertEqual(_server_time_ms(session), 1770000000123)
+        self.assertEqual(session.calls[0][0], "https://api1.tabdeal.org/r/fapi/v1/time")
+
     def test_signed_get_uses_read_gateway_header_and_valid_hmac_signature(self):
         session = FakeSession([FakeResponse({"ok": True})])
         result = _signed_get("/v3/account", "test-key", "test-secret",
@@ -80,28 +85,6 @@ class TabdealAccountTests(unittest.TestCase):
         self.assertEqual(urlparse(session.calls[0][0]).path, "/r/fapi/v3/account")
         self.assertEqual(urlparse(session.calls[1][0]).path, "/r/fapi/v3/positionRisk")
 
-    def test_account_reader_unwraps_data_envelope_and_wallet_alias(self):
-        session = FakeSession([
-            FakeResponse({"data": {
-                "wallet_balance": "75.25",
-                "available_balance": "60.0",
-                "unrealized_pnl": "1.5",
-            }}),
-            FakeResponse({"data": [
-                {"symbol": "BTC_USDT", "positionAmt": "0.01"}
-            ]}),
-        ])
-        result = read_futures_account("test-key", "test-secret", session=session)
-        self.assertEqual(result["wallet_balance"], "75.25")
-        self.assertEqual(result["available_balance"], "60.0")
-        self.assertEqual(len(result["positions"]), 1)
-
-    def test_account_reader_reports_missing_wallet_field_clearly(self):
-        session = FakeSession([FakeResponse({"data": {"assets": []}})])
-        with self.assertRaisesRegex(RuntimeError, "no recognized wallet balance field"):
-            read_futures_account("test-key", "test-secret", session=session)
-        self.assertEqual(len(session.calls), 1)
-
     def test_signed_get_rejects_missing_credentials_before_network(self):
         session = FakeSession([])
         with self.assertRaises(ValueError):
@@ -114,6 +97,134 @@ class TabdealAccountTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             _signed_get("/v3/account", "key", "secret", session=session)
         self.assertTrue(response.closed)
+
+    def test_tabdeal_code_1300_name_error_is_reported_as_server_internal_error(self):
+        response = FakeResponse({
+            "code": 1300,
+            "msg": "name 'market' is not defined",
+        })
+        session = FakeSession([response])
+        with self.assertRaisesRegex(
+            RuntimeError, "Tabdeal server internal error.*undefined market variable"
+        ):
+            _signed_get("/v3/account", "key", "secret", session=session)
+        self.assertTrue(response.closed)
+
+    def test_account_reader_rejects_missing_wallet_fields(self):
+        session = FakeSession([
+            FakeResponse({"availableBalance": "10"}),
+            FakeResponse([]),
+        ])
+        with self.assertRaisesRegex(RuntimeError, "totalWalletBalance"):
+            read_futures_account("key", "secret", session=session)
+
+    def test_account_reader_rejects_unknown_positions_wrapper(self):
+        session = FakeSession([
+            FakeResponse({
+                "totalWalletBalance": "10",
+                "availableBalance": "9",
+            }),
+            FakeResponse({"unexpected": []}),
+        ])
+        with self.assertRaisesRegex(RuntimeError, "positions response wrapper"):
+            read_futures_account("key", "secret", session=session)
+
+    def test_account_reader_rejects_malformed_position_rows(self):
+        account = FakeResponse({
+            "totalWalletBalance": "10",
+            "availableBalance": "9",
+        })
+        for row in ({"positionAmt": "1"}, {"symbol": "BTCUSDT", "positionAmt": "NaN"}):
+            with self.subTest(row=row):
+                session = FakeSession([account, FakeResponse([row])])
+                with self.assertRaises(RuntimeError):
+                    read_futures_account("key", "secret", session=session)
+
+    def test_account_reader_accepts_documented_positions_list_and_zero_rows(self):
+        session = FakeSession([
+            FakeResponse({
+                "totalWalletBalance": "10.25",
+                "availableBalance": "8.5",
+                "totalUnrealizedProfit": "-0.25",
+            }),
+            FakeResponse([
+                {"symbol": "BTCUSDT", "positionAmt": "0"},
+                {"symbol": "ETHUSDT", "positionAmt": "-0.2",
+                 "entryPrice": "3000", "markPrice": "2990",
+                 "unrealizedProfit": "-2", "leverage": "2"},
+            ]),
+        ])
+        result = read_futures_account("key", "secret", session=session)
+        self.assertEqual(result["unrealized_pnl"], "-0.25")
+        self.assertEqual(len(result["positions"]), 1)
+        self.assertEqual(result["positions"][0]["symbol"], "ETHUSDT")
+        self.assertEqual(result["positions"][0]["amount"], "-0.2")
+
+    def test_account_reader_uses_usdt_asset_when_aggregate_fields_are_absent(self):
+        session = FakeSession([
+            FakeResponse({
+                "canTrade": True,
+                "assets": [
+                    {"asset": "BTC", "walletBalance": "0.01",
+                     "availableBalance": "0.009"},
+                    {"asset": "USDT", "walletBalance": "75.25",
+                     "availableBalance": "62.5", "unrealizedProfit": "-1.25"},
+                ],
+                "positions": [],
+            }),
+            FakeResponse([]),
+        ])
+        result = read_futures_account("key", "secret", session=session)
+        self.assertEqual(result["wallet_balance"], "75.25")
+        self.assertEqual(result["available_balance"], "62.5")
+        self.assertEqual(result["unrealized_pnl"], "-1.25")
+        self.assertEqual(result["positions"], [])
+
+    def test_account_reader_accepts_wrapped_assets_only_response(self):
+        session = FakeSession([
+            FakeResponse({
+                "data": {
+                    "assets": [
+                        {"asset": "USDT", "walletBalance": "18",
+                         "availableBalance": "15", "unrealizedProfit": "0.5"}
+                    ],
+                    "canTrade": True,
+                }
+            }),
+            FakeResponse([]),
+        ])
+        result = read_futures_account("key", "secret", session=session)
+        self.assertEqual(result["wallet_balance"], "18")
+        self.assertEqual(result["available_balance"], "15")
+        self.assertEqual(result["unrealized_pnl"], "0.5")
+
+    def test_account_reader_does_not_sum_non_usdt_assets(self):
+        session = FakeSession([
+            FakeResponse({
+                "assets": [
+                    {"asset": "BTC", "walletBalance": "2",
+                     "availableBalance": "1"}
+                ]
+            }),
+            FakeResponse([]),
+        ])
+        with self.assertRaisesRegex(RuntimeError, "USDT"):
+            read_futures_account("key", "secret", session=session)
+
+    def test_account_reader_rejects_duplicate_usdt_assets(self):
+        session = FakeSession([
+            FakeResponse({
+                "assets": [
+                    {"asset": "USDT", "walletBalance": "10",
+                     "availableBalance": "9"},
+                    {"asset": "USDT", "walletBalance": "20",
+                     "availableBalance": "18"},
+                ]
+            }),
+            FakeResponse([]),
+        ])
+        with self.assertRaisesRegex(RuntimeError, "duplicate USDT"):
+            read_futures_account("key", "secret", session=session)
 
 
 if __name__ == "__main__":

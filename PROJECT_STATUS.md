@@ -73,11 +73,46 @@ Last updated: 2026-11-18
 
 Use this ledger and prior verified results as the baseline. Do not repeat passed device/CI checks without a relevant code change or a specific regression report. Update this file with new evidence after each completed test. Never describe queued builds, untested features, or CI-only results as device-verified.
 
+## v1.28 read-only account and credential hardening (2026-11-20)
 
-## Latest verification — 2026-11-20, v1.27
+- Active build branch: `audit/v1.28-readonly-account-hardening`.
+- Source commit used for APK: `bee368632c06ca147925fddc55d5c0f4ddf0bb9c`.
+- GitHub Actions run #561 (`44672111461`) completed successfully. All 29 job steps succeeded, including Python compilation, full regression tests, version consistency, live public API smoke test, 96/96 live order-book scan, read-only trade broadcast probe, Android packaging, persistent signing verification, APK/font checks, and artifact upload.
+- Live stream report: connected to BTC_USDT, 4 messages received, all 4 valid; no live orders.
+- Android package version: 1.28; versionCode: 128; arm64-v8a release.
+- APK artifact ID: `14600958693`; extracted file: `futuresanalyzer-1.28-arm64-v8a-release.apk`; size: 21,212,692 bytes; SHA-256: `4139df173d5bf65421c7bb9df3c6ddf6b3d49b0be3a7be3e71b2ba1e1a7711ec`.
+- APK signing certificate SHA-256: `9a:41:c3:22:95:b7:72:3e:e8:df:ad:d4:c4:0e:e7:db:dc:a9:fb:8a:6c:62:e4:3a:ab:c0:9c:9b:ef:74:1a:e5`; matches the established release signer.
+- APK private bundle contains NotoNaskhArabic-Regular, NotoSansArabic-Regular, and NotoSans-Regular fonts.
+- Hardening: use PyJNIus-supported `bytearray` for Java `byte[]` parameters; add a non-secret secure-credential decryptability status to on-device diagnostics; strictly validate account/position response shapes and finite numeric fields; preserve exact decimal position amounts.
+- Still requires physical-device confirmation: save a read-only API key, close/reopen the app, confirm diagnostics reports successful encrypted credential recovery, then read wallet/positions. No API key or secret has been collected in chat.
+- Live order placement remains disabled. Do not enable it based on paper-trading or public-market tests.
 
-- User-provided Android v1.27 diagnostic at 2026-11-20 07:23:48 local: Persian and Latin fonts loaded; RTL libraries/shaping OK; BTC_USDT order book parsed; 5 bids and 5 asks; website, market ping, market info, and depth all HTTP 200; paper trader reported RUNNING.
-- GitHub Actions run #551 (run ID 44669166862), commit 449801435c10cb7653a985a56d0231b20005671c, completed successfully on 2026-11-20. Regression suite, Python compilation, version consistency, public API smoke test, live read-only order-book scan for every active futures market, read-only trade-stream probe, Persian font/RTL packaging, signed release APK build, signature verification, and APK artifact upload all passed.
-- Release APK artifact: Futures-Analyzer-APK, artifact ID 14599591664, extracted file `futuresanalyzer-1.27-arm64-v8a-release.apk`, size 21,209,580 bytes; SHA-256 `fd26e76bfd0511b8cacb0b2d3c9631ca2a61a4eebbca0dbb282f5a93a6814e5f`.
-- CI success and the user's device diagnostic are separate evidence. Still not device-verified: secure API credential persistence, private account read-only authentication/balance/positions, long-duration background/reconnect behavior, and full paper-trading lifecycle on the phone. Keep live order placement disabled until safety validation and explicit authorization.
-- Continuity: use the active repository `alisolimani3221-art/tabdeal-pro-bot-free`; the older `tabdeal-pro-bot` repository contains a retired Android workflow. Do not repeat the old failed builds or already-passed v1.27 checks without a relevant code change/regression.
+## v1.57 device diagnostic — 2026-11-28 09:06 Asia/Tehran
+
+User-provided diagnostic from the installed Android/Kivy app:
+- Persian and Latin fonts load successfully; RTL libraries and shaping are OK.
+- Selected market BTC_USDT. Order book is healthy: 66 successful automatic snapshots, 5 bid rows, 5 ask rows, no polling error; website, market ping, market info, depth status and depth HTTP all report 200; JSON depth parser reports 5 bids / 5 asks.
+- Secure API credentials decrypt successfully.
+- WebSocket and Python market worker report alive. 2,515 messages received; 2,411 valid all-market trades; 852 valid selected-symbol trades; 94 durable archived candles.
+- Only 0/23 contiguous 1-minute candles are currently eligible for analysis; 5m/15m history is not ready; candle builder is not ready. Four reconnects and four partial-candle discards occurred. Last reset reason: first_partial_bucket_discarded. Duplicate sequence rejections: 8; out-of-order: 1.
+- Paper engine remains safely halted with DATA_GAP, no open position, 7 closed paper trades. Do not re-arm or enable live orders until continuity and all safety gates are verified.
+- Latest transport error: WebSocketAddressException [Errno 7] No address associated with hostname. REST order-book success does not prove DNS/WebSocket transport stability.
+
+### Interpretation and verified capability boundary
+- The candle builder intentionally discards a candle that was only partially observed across a disconnect. It then clears the active contiguous indicator window rather than fabricating OHLCV or bridging a missing minute. Repeated reconnects therefore explain the 0/23 warm-up state; this is a safety fail-closed behavior, not evidence that the durable SQLite archive has been deleted.
+- CI probe in workflow run 46101691858 tested https://api1.tabdeal.org/r/fapi/v1/klines for BTC_USDT and BTCUSDT; both returned HTTP 404. No validated public Futures kline history endpoint is available in the tested API surface. Do not invent a backfill route or rebuild missing candles from order-book midpoint.
+- Primary near-term reliability fix is to keep the existing same-process market worker alive in Android background, reducing avoidable app lifecycle interruptions. DNS/network reconnect failures still need resilient retry and on-device verification.
+
+### Android foreground-service SDK lookup fix
+- On branch `fix/android-foreground-market-service-v156-20261127`, `main.py` now obtains the nested SDK version class using PyJNIus name `android.os.Build$VERSION` instead of looking for `VERSION` on the outer `android.os.Build` class. This directly targets the user's reported `AttributeError: type object 'android.os.Build' has no attribute 'VERSION'`.
+- Added a regression assertion in `tests/test_android_background_keepalive.py`.
+- Commits: `8506eddbe4fe6a77800788f8c9da5fdff633c5a0` (code), `16169dbec5ba42fcb91fd81af573ebe4edddb567` (test).
+- Workflow run 46112999348 was triggered for the updated branch and was still in progress at ledger update time. Do not call the SDK fix or new APK verified until its tests/build/signature checks pass and the user confirms device behavior.
+- PR #93 remains open; same-process native foreground service and background lifecycle changes are awaiting the new CI run and actual Galaxy A22 verification.
+
+### Next steps
+1. Complete run 46112999348 and inspect every CI/build/signing step.
+2. If CI succeeds, distribute only the newly built signed APK from that run and verify its package/version/signature.
+3. On-device: start paper monitor, background the app, wait several minutes, return, and confirm service status, socket uptime, reconnect count, and candles do not reset merely because the UI was backgrounded.
+4. Continue diagnosing DNS/WebSocket transport failures separately. Do not claim 1m/5m/15m readiness until a real continuous validated history is observed.
+5. Preserve paper-only mode; no live exchange orders.

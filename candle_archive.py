@@ -1,155 +1,140 @@
-"""Durable SQLite archive for finalized market candles.
+"""Durable SQLite archive of verified closed futures candles.
 
-Only finalized OHLCV rows are stored. Writes are idempotent by symbol,
-interval and candle open time; conflicting duplicate rows fail closed.
+This archive is deliberately separate from the bounded contiguous warm-up cache.
+Rows remain available for diagnostics after a gap, but are never loaded directly
+into indicators. Duplicate writes are idempotent by (symbol, interval, open_time).
 """
 import math
 import os
-import re
 import sqlite3
-import threading
-from contextlib import contextmanager
 
 
-class CandleArchiveError(RuntimeError):
-    pass
+def _connect(path):
+    if not isinstance(path, str) or not path:
+        raise ValueError("archive path must be nonempty")
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    db = sqlite3.connect(path, timeout=10.0)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=FULL")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS closed_candles (
+            symbol TEXT NOT NULL,
+            interval_ms INTEGER NOT NULL,
+            open_time INTEGER NOT NULL,
+            open REAL NOT NULL,
+            high REAL NOT NULL,
+            low REAL NOT NULL,
+            close REAL NOT NULL,
+            volume REAL NOT NULL,
+            PRIMARY KEY (symbol, interval_ms, open_time)
+        )
+    """)
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_closed_candles_symbol_time
+        ON closed_candles(symbol, interval_ms, open_time)
+    """)
+    return db
 
 
-class CandleArchive:
-    def __init__(self, path, max_rows=5000):
-        if not isinstance(path, str) or not path.strip():
-            raise ValueError("archive path is required")
-        if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 52:
-            raise ValueError("max_rows must be an integer >= 52")
-        self.path = os.path.abspath(path)
-        self.max_rows = max_rows
-        self._lock = threading.RLock()
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self._initialize()
-
-    @contextmanager
-    def _connection(self):
-        connection = sqlite3.connect(self.path, timeout=10)
-        try:
-            connection.execute("PRAGMA busy_timeout=10000")
-            connection.execute("PRAGMA synchronous=FULL")
-            with connection:
-                yield connection
-        finally:
-            connection.close()
-
-    def _initialize(self):
-        try:
-            with self._lock, self._connection() as db:
-                db.execute("PRAGMA journal_mode=WAL")
-                db.execute("""
-                    CREATE TABLE IF NOT EXISTS candles (
-                        symbol TEXT NOT NULL,
-                        interval_ms INTEGER NOT NULL,
-                        open_time INTEGER NOT NULL,
-                        open REAL NOT NULL,
-                        high REAL NOT NULL,
-                        low REAL NOT NULL,
-                        close REAL NOT NULL,
-                        volume REAL NOT NULL,
-                        PRIMARY KEY (symbol, interval_ms, open_time)
-                    )
-                """)
-                db.execute("CREATE INDEX IF NOT EXISTS idx_candles_time ON candles(symbol, interval_ms, open_time DESC)")
-        except (OSError, sqlite3.Error) as exc:
-            raise CandleArchiveError("cannot initialize candle archive") from exc
-
-    @staticmethod
-    def _validate(symbol, interval_ms, row):
-        if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
-            raise ValueError("symbol must be an exchange-native USDT futures symbol")
-        if isinstance(interval_ms, bool) or not isinstance(interval_ms, int) or interval_ms <= 0:
-            raise ValueError("interval_ms must be positive")
+def _validated_rows(symbol, rows, interval_ms):
+    if not isinstance(symbol, str) or not symbol.endswith("_USDT"):
+        raise ValueError("invalid futures symbol")
+    if isinstance(interval_ms, bool) or not isinstance(interval_ms, int) or interval_ms <= 0:
+        raise ValueError("invalid candle interval")
+    if not isinstance(rows, (list, tuple)):
+        raise ValueError("rows must be a list")
+    result = []
+    for row in rows:
         if not isinstance(row, (list, tuple)) or len(row) != 6:
-            raise ValueError("candle row must contain six OHLCV fields")
+            raise ValueError("each closed candle must contain six fields")
+        stamp = row[0]
+        if isinstance(stamp, bool) or not isinstance(stamp, (int, float)):
+            raise ValueError("invalid candle timestamp")
+        stamp = int(stamp)
+        if stamp <= 0 or stamp % interval_ms:
+            raise ValueError("candle timestamp is not interval-aligned")
         values = []
-        for value in row:
+        for value in row[1:]:
             if isinstance(value, bool):
-                raise ValueError("boolean candle values are invalid")
-            try:
-                number = float(value)
-            except (TypeError, ValueError, OverflowError):
-                raise ValueError("candle values must be finite numbers")
-            if not math.isfinite(number):
-                raise ValueError("candle values must be finite numbers")
+                raise ValueError("invalid OHLCV value")
+            number = float(value)
+            if not math.isfinite(number) or number < 0:
+                raise ValueError("OHLCV values must be finite and nonnegative")
             values.append(number)
-        if (values[0] <= 0 or not values[0].is_integer()
-                or values[0] > 9_223_372_036_854_775_807
-                or int(values[0]) % interval_ms != 0
-                or any(v <= 0 for v in values[1:])
-                ):
-            raise ValueError("invalid or unaligned candle timestamp or OHLCV value")
-        if values[2] < max(values[1], values[4], values[3]) or values[3] > min(values[1], values[4]):
-            raise ValueError("inconsistent candle high/low")
-        return int(values[0]), *values[1:]
+        op, high, low, close, volume = values
+        if min(op, high, low, close) <= 0 or high < max(op, close, low) or low > min(op, close, high):
+            raise ValueError("invalid OHLC relationship")
+        result.append((symbol, interval_ms, stamp, op, high, low, close, volume))
+    return result
 
-    def save_closed(self, symbol, interval_ms, row):
-        values = self._validate(symbol, interval_ms, row)
-        try:
-            with self._lock, self._connection() as db:
-                existing = db.execute(
-                    "SELECT open,high,low,close,volume FROM candles WHERE symbol=? AND interval_ms=? AND open_time=?",
-                    (symbol, interval_ms, values[0]),
-                ).fetchone()
-                if existing is not None:
-                    if any(not math.isclose(float(a), float(b), rel_tol=1e-12, abs_tol=1e-12)
-                           for a, b in zip(existing, values[1:])):
-                        raise CandleArchiveError("conflicting duplicate closed candle")
-                    return False
-                db.execute(
-                    "INSERT INTO candles(symbol,interval_ms,open_time,open,high,low,close,volume) VALUES(?,?,?,?,?,?,?,?)",
-                    (symbol, interval_ms, *values),
-                )
-                db.execute(
-                    "DELETE FROM candles WHERE symbol=? AND interval_ms=? AND open_time NOT IN "
-                    "(SELECT open_time FROM candles WHERE symbol=? AND interval_ms=? ORDER BY open_time DESC LIMIT ?)",
-                    (symbol, interval_ms, symbol, interval_ms, self.max_rows),
-                )
-            return True
-        except CandleArchiveError:
-            raise
-        except (OSError, sqlite3.Error) as exc:
-            raise CandleArchiveError("could not durably save closed candle") from exc
 
-    def count(self, symbol, interval_ms):
-        if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9]+_USDT", symbol):
-            raise ValueError("symbol must be an exchange-native USDT futures symbol")
-        if isinstance(interval_ms, bool) or not isinstance(interval_ms, int) or interval_ms <= 0:
-            raise ValueError("interval_ms must be positive")
-        try:
-            with self._lock, self._connection() as db:
-                row = db.execute(
-                    "SELECT COUNT(*) FROM candles WHERE symbol=? AND interval_ms=?",
-                    (symbol, interval_ms),
-                ).fetchone()
-            return int(row[0])
-        except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
-            raise CandleArchiveError("could not count archived candles") from exc
+def record_closed_candles(path, symbol, rows, interval_ms=60_000):
+    """Persist complete closed rows; repeated snapshots never double-count."""
+    values = _validated_rows(symbol, rows, interval_ms)
+    if not values:
+        return count_closed_candles(path, symbol, interval_ms)
+    db = _connect(path)
+    try:
+        with db:
+            db.executemany(
+                "INSERT OR IGNORE INTO closed_candles "
+                "(symbol, interval_ms, open_time, open, high, low, close, volume) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", values
+            )
+            return db.execute(
+                "SELECT COUNT(*) FROM closed_candles WHERE symbol=? AND interval_ms=?",
+                (symbol, interval_ms),
+            ).fetchone()[0]
+    finally:
+        db.close()
 
-    def load_recent(self, symbol, interval_ms, limit=None):
-        count = self.max_rows if limit is None else limit
-        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-            raise ValueError("limit must be positive")
-        try:
-            with self._lock, self._connection() as db:
-                rows = db.execute(
-                    "SELECT open_time,open,high,low,close,volume FROM candles "
-                    "WHERE symbol=? AND interval_ms=? ORDER BY open_time DESC LIMIT ?",
-                    (symbol, interval_ms, min(count, self.max_rows)),
-                ).fetchall()
-            ordered = []
-            for row in reversed(rows):
-                try:
-                    ordered.append(list(self._validate(symbol, interval_ms, row)))
-                except (TypeError, ValueError, OverflowError) as exc:
-                    raise CandleArchiveError("archive contains an invalid candle row") from exc
-            return ordered
-        except CandleArchiveError:
-            raise
-        except (OSError, sqlite3.Error) as exc:
-            raise CandleArchiveError("could not read candle archive") from exc
+
+def count_closed_candles(path, symbol, interval_ms=60_000):
+    """Return the durable distinct-candle count, independent of warm-up state."""
+    if not os.path.isfile(path):
+        return 0
+    db = _connect(path)
+    try:
+        return db.execute(
+            "SELECT COUNT(*) FROM closed_candles WHERE symbol=? AND interval_ms=?",
+            (symbol, interval_ms),
+        ).fetchone()[0]
+    finally:
+        db.close()
+
+
+def load_latest_contiguous_candles(path, symbol, now_ms, interval_ms=60_000, limit=500):
+    """Load only the newest contiguous closed run from the durable archive.
+
+    Older archived runs remain stored for diagnostics, but a gap is never
+    bridged. The live builder must still confirm continuity on its first tick.
+    """
+    if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+        raise ValueError("now_ms must be a positive integer")
+    if isinstance(interval_ms, bool) or not isinstance(interval_ms, int) or interval_ms <= 0:
+        raise ValueError("invalid candle interval")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be a positive integer")
+    if not isinstance(symbol, str) or not symbol.endswith("_USDT"):
+        raise ValueError("invalid futures symbol")
+    if not os.path.isfile(path):
+        return []
+    db = _connect(path)
+    try:
+        rows = db.execute(
+            "SELECT open_time, open, high, low, close, volume "
+            "FROM closed_candles WHERE symbol=? AND interval_ms=? "
+            "AND open_time < ? ORDER BY open_time DESC LIMIT ?",
+            (symbol, interval_ms, now_ms - (now_ms % interval_ms), limit),
+        ).fetchall()
+    finally:
+        db.close()
+    rows.reverse()
+    if not rows:
+        return []
+    start = 0
+    for index in range(1, len(rows)):
+        if rows[index][0] - rows[index - 1][0] != interval_ms:
+            start = index
+    return [list(row) for row in rows[start:]]
