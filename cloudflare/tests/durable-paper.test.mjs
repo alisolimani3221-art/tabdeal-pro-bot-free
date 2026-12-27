@@ -144,3 +144,33 @@ test("paper engine disables itself if durable checkpoint writes fail", async () 
     else globalThis.WebSocket = prior;
   }
 });
+
+test("DATA_GAP halt rearms only after the latest 23 server candles are contiguous and fresh", async () => {
+  const engine = new PaperTradingEngine();
+  const candidate = { symbol:"BTC_USDT", signal:"BULLISH", price:101, signal_price:101,
+    sma10:100, sma20:99, rsi14:56, atr14:0.8, closed_candles:23,
+    candle_open_time:1_500_000, zone_confirmed:true, zone_rejection:true,
+    zone_type:"DEMAND", zone_low:100.2, zone_high:100.6,
+    zone_distance_atr:0.5, zone_pivot_open_time:1_440_000 };
+  engine.processScan([candidate]);
+  engine.haltForDataGap("BTC_USDT",100.5);
+  const sql = new FakeSql();
+  sql.paperPayload = JSON.stringify(engine.exportState());
+  const DO = createBtcCandleDurableObjectClass(class {});
+  const instance = new DO(makeContext(sql), {});
+  await instance.restorePromise;
+  const start = 1_798_270_200_000;
+  const candles = Array.from({length:23},(_,i)=>({
+    open_time_ms:start+i*60_000,open:100,high:101,low:99,close:100,volume:1
+  }));
+  const formingOpen = start+23*60_000, first = formingOpen+1000, last = formingOpen+2000;
+  instance.paperSnapshot = () => ({symbol:"BTC_USDT",interval:"1m",candles,
+    contiguous_closed_candles:23,forming_candle:{open_time_ms:formingOpen,open:100,
+      high:101,low:99,close:100,volume:1,first_trade_time_ms:first,
+      last_trade_time_ms:last,partial:false},
+    last_trade_time_ms:last,server_time_ms:last+1000,upstream_connected:true});
+  instance.lastPaperScanMonotonicMs = performance.now();
+  instance.processPaperTrade({price:100.25,timestamp_ms:last+500},false);
+  assert.equal(instance.paperEngine.halted,false);
+  assert.equal(instance.paperEngine.haltReason,null);
+});
