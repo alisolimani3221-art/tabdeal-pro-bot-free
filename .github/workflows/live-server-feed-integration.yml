@@ -1,0 +1,58 @@
+name: Live server candle feed integration
+
+on:
+  push:
+    branches:
+      - probe-tabdeal-public-klines-20261227
+
+permissions:
+  contents: read
+
+jobs:
+  live-feed:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout server-only app source
+        uses: actions/checkout@v4
+        with:
+          ref: server-only-candle-feed-20261226
+      - name: Install HTTP dependency
+        run: python -m pip install requests
+      - name: Poll actual staging Worker through app ServerCandleFeed
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python - <<'PY'
+          import json, time
+          from market_candles import TradeCandleBuilder
+          from server_candle_feed import ServerCandleFeed
+          builder=TradeCandleBuilder("BTC_USDT",max_candles=2000)
+          feed=ServerCandleFeed(builder=builder,poll_interval=3)
+          samples=[]
+          for i in range(20):
+              state=feed.poll_once()
+              row={
+                "sample":i,
+                "ready":state.get("ready"),
+                "builder_ready":state.get("builder_ready"),
+                "upstream_connected":state.get("upstream_connected"),
+                "closed_candles":state.get("closed_candles"),
+                "contiguous":state.get("contiguous_closed_candles"),
+                "last_error":state.get("last_error"),
+                "last_price":state.get("last_price"),
+                "server_time_ms":state.get("server_time_ms"),
+              }
+              samples.append(row)
+              print("APP_FEED_SAMPLE="+json.dumps(row,sort_keys=True))
+              time.sleep(3)
+          print("APP_FEED_SUMMARY="+json.dumps({
+            "samples":len(samples),
+            "ready_samples":sum(x["ready"] is True for x in samples),
+            "builder_ready_samples":sum(x["builder_ready"] is True for x in samples),
+            "upstream_samples":sum(x["upstream_connected"] is True for x in samples),
+            "failures":[x for x in samples if x["ready"] is not True],
+            "last":samples[-1],
+          },sort_keys=True))
+          if not all(x["ready"] is True and x["builder_ready"] is True for x in samples):
+              raise SystemExit("LIVE_SERVER_CANDLE_FEED_INTEGRATION_FAILED")
+          PY
