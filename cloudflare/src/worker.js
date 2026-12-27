@@ -46,19 +46,33 @@ export default {
       const serverTime = payload.server_time_ms;
       const lastTrade = payload.last_trade_time_ms;
       const forming = payload.forming_candle;
+      const lastClosedOpen = rows.length ? rows[rows.length - 1].open_time_ms : null;
+      const formingOpen = forming && forming.open_time_ms;
+      const firstTrade = forming && forming.first_trade_time_ms;
+      const formingLastTrade = forming && forming.last_trade_time_ms;
       const tradeAge = Number.isSafeInteger(serverTime) && Number.isSafeInteger(lastTrade)
         ? serverTime - lastTrade : null;
       const liveTradeFresh = tradeAge !== null && tradeAge >= -5_000 && tradeAge <= 30_000;
+      const formingValid = Number.isSafeInteger(formingOpen)
+        && Number.isSafeInteger(firstTrade)
+        && Number.isSafeInteger(formingLastTrade)
+        && lastClosedOpen !== null
+        && formingOpen === lastClosedOpen + 60_000
+        && forming.partial === false
+        && formingOpen <= firstTrade
+        && firstTrade <= formingLastTrade
+        && formingLastTrade < formingOpen + 60_000
+        && lastTrade === formingLastTrade;
       const ready = contiguous >= 23
         && payload.upstream_connected === true
-        && Boolean(forming) && forming.partial === false
+        && formingValid
         && liveTradeFresh;
       return json({
         ...payload,
         required_closed_candles: 23,
         contiguous_closed_candles: contiguous,
         ready,
-        last_closed_open_time_ms: rows.length ? rows[rows.length - 1].open_time_ms : null,
+        last_closed_open_time_ms: lastClosedOpen,
       });
     }
     if (url.pathname === `/v1/markets/${SYMBOL}/candles`) {

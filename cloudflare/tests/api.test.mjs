@@ -7,6 +7,7 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/candles?interval=5m'), {})).status, 400);
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=5m'), {})).status, 400);
   const snapshotForwarded = [];
+  let nonAdjacent = false;
   const snapshotEnv = { BTC_CANDLES: {
     idFromName: (name) => name,
     get: () => ({ fetch: async (url) => {
@@ -14,7 +15,7 @@ test('rejects unknown paths and invalid candle parameters', async () => {
       const now = Date.now();
       const bucket = now - (now % 60000);
       const candles = Array.from({ length: 23 }, (_, i) => ({
-        open_time_ms: bucket - (23 - i) * 60000,
+        open_time_ms: bucket - (nonAdjacent ? 24 - i : 23 - i) * 60000,
         open: 100, high: 102, low: 99, close: 101, volume: 1,
       }));
       const firstTrade = Math.max(bucket + 1, now - 2000);
@@ -39,6 +40,11 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal(snapshotPayload.required_closed_candles, 23);
   assert.equal(snapshotPayload.contiguous_closed_candles, 23);
   assert.equal(snapshotPayload.ready, true);
+  nonAdjacent = true;
+  const gapResponse = await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500'), snapshotEnv);
+  const gapPayload = await gapResponse.json();
+  assert.equal(gapPayload.contiguous_closed_candles, 23);
+  assert.equal(gapPayload.ready, false, 'forming candle must adjoin the newest closed candle');
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=501'), {})).status, 400);
   const forwarded = [];
   const env = { BTC_CANDLES: {
