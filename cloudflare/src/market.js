@@ -55,24 +55,36 @@ export function parseTradeMessage(raw, { now = Date.now(), symbol = SYMBOL } = {
     if (!Number.isSafeInteger(trade.sequence) || trade.sequence < 0) return { ok: false, reason: "invalid_sequence" };
     sequence = trade.sequence;
   }
-  return { ok: true, symbol: actualSymbol.toUpperCase(), price, quantity, timestamp_ms: stamp, sequence };
+  const sideName = trade.side_name == null ? null : String(trade.side_name).trim().toLowerCase();
+  return { ok: true, symbol: actualSymbol.toUpperCase(), price, quantity, timestamp_ms: stamp, sequence, side_name: sideName };
 }
 
 export function newCandle(trade, partial = false) {
   return { open_time_ms: Math.floor(trade.timestamp_ms / INTERVAL_MS) * INTERVAL_MS,
     open: trade.price, high: trade.price, low: trade.price, close: trade.price,
     volume: trade.quantity, first_trade_time_ms: trade.timestamp_ms,
-    last_trade_time_ms: trade.timestamp_ms, partial, sequences: trade.sequence === null ? [] : [trade.sequence] };
+    last_trade_time_ms: trade.timestamp_ms, partial,
+    // Sequence alone is not a unique trade ID on this feed. Keep a bounded
+    // per-candle event signature so a reused sequence with a different
+    // timestamp/price/quantity is not silently discarded.
+    event_signatures: [eventSignature(trade)] };
+}
+
+function eventSignature(trade) {
+  return JSON.stringify([trade.sequence ?? null, trade.timestamp_ms, trade.price, trade.quantity, trade.side_name ?? null]);
 }
 
 export function applyTradeToCandle(candle, trade) {
-  if (trade.sequence !== null && candle.sequences.includes(trade.sequence)) return { accepted: false, reason: "duplicate_sequence" };
+  if (!Array.isArray(candle.event_signatures)) candle.event_signatures = [];
+  const signature = eventSignature(trade);
+  if (candle.event_signatures.includes(signature)) return { accepted: false, reason: "duplicate_event_signature" };
   candle.high = Math.max(candle.high, trade.price);
   candle.low = Math.min(candle.low, trade.price);
   candle.volume += trade.quantity;
   if (trade.timestamp_ms < candle.first_trade_time_ms) { candle.first_trade_time_ms = trade.timestamp_ms; candle.open = trade.price; }
   if (trade.timestamp_ms >= candle.last_trade_time_ms) { candle.last_trade_time_ms = trade.timestamp_ms; candle.close = trade.price; }
-  if (trade.sequence !== null) { candle.sequences.push(trade.sequence); if (candle.sequences.length > 512) candle.sequences.shift(); }
+  candle.event_signatures.push(signature);
+  if (candle.event_signatures.length > 2048) candle.event_signatures.shift();
   return { accepted: true };
 }
 
