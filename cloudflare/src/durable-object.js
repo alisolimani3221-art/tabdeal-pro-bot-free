@@ -29,7 +29,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.messageQueue = Promise.resolve();
     this.diagnostics = { last_open_time_ms: null, last_close_time_ms: null, last_close_code: null,
       last_close_reason: null, last_close_was_clean: null, last_disconnect_cause: null,
-      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null };
+      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null,
+      normal_rotation_count: 0, last_normal_rotation_time_ms: null };
     this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics")]).then(([saved, diagnostics]) => {
       if (saved && typeof saved === "object") {
         this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
@@ -168,21 +169,36 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (this.socket !== socket) return;
     this.connected = false;
     this.connecting = false;
+    const closeCode = Number.isInteger(event.code) ? event.code : null;
+    const closeReason = typeof event.reason === "string" ? event.reason.slice(0, 160) : "";
+    // Tabdeal intentionally rotates this public broadcast with a normal 1000
+    // close and the reason "please reconnect". This is not a failed connection:
+    // do not apply exponential failure backoff to an orderly server rotation.
+    const normalUpstreamRotation = closeCode === 1000 && /please\\s+reconnect/i.test(closeReason);
+    const closedAt = Date.now();
     this.saveDiagnostics({
-      last_close_time_ms: Date.now(),
-      last_close_code: Number.isInteger(event.code) ? event.code : null,
-      last_close_reason: typeof event.reason === "string" ? event.reason.slice(0, 160) : null,
+      last_close_time_ms: closedAt,
+      last_close_code: closeCode,
+      last_close_reason: closeReason || null,
       last_close_was_clean: typeof event.wasClean === "boolean" ? event.wasClean : null,
-      last_disconnect_cause: this.manualRotation ? "manual_rotation" : "upstream_close"
+      last_disconnect_cause: this.manualRotation ? "manual_rotation" : normalUpstreamRotation ? "upstream_requested_rotation" : "upstream_close",
+      ...(normalUpstreamRotation ? { normal_rotation_count: (this.diagnostics.normal_rotation_count || 0) + 1, last_normal_rotation_time_ms: closedAt } : {})
     });
     if (this.current) {
       this.current.partial = true;
       this.ctx.storage.put("current_candle", this.current);
     }
-    if (!this.manualRotation) this.scheduleReconnect();
+    if (!this.manualRotation) this.scheduleReconnect({ normalRotation });
   }
 
-  scheduleReconnect() {
+  scheduleReconnect({ normalRotation = false } = {}) {
+    if (normalRotation) {
+      // Small bounded delay prevents a tight reconnect loop while avoiding the
+      // multi-minute exponential waits that create candle-history gaps.
+      const jitter = Math.floor(Math.random() * 500);
+      this.ctx.storage.setAlarm(Date.now() + 1_000 + jitter);
+      return;
+    }
     this.failures = Math.min(this.failures + 1, 10);
     const base = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * (2 ** (this.failures - 1)));
     const jitter = Math.floor(Math.random() * Math.min(5_000, base / 4));
