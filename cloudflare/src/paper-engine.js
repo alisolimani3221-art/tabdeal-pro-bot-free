@@ -78,7 +78,7 @@ export class PaperTradingEngine {
   }
   exportState() {
     return {
-      schema_version: 1, state_saved_at_utc: this.stateSavedAtUtc,
+      schema_version: 7, state_saved_at_utc: this.stateSavedAtUtc,
       initial_capital: this.initialCapital, cash: this.cash,
       risk_percent: this.riskPercent, max_leverage: this.maxLeverage,
       fee_rate: this.feeRate, slippage_rate: this.slippageRate,
@@ -92,7 +92,9 @@ export class PaperTradingEngine {
     };
   }
   static restoreState(state) {
-    if (!state || typeof state !== "object" || Array.isArray(state) || state.schema_version !== 1) throw new TypeError("unsupported or malformed paper state");
+    if (!state || typeof state !== "object" || Array.isArray(state) || state.schema_version !== 7) throw new TypeError("unsupported or malformed paper state");
+    const expectedKeys = ["schema_version","state_saved_at_utc","initial_capital","cash","risk_percent","max_leverage","fee_rate","slippage_rate","max_loss_percent","daily_loss_percent","daily_loss_date","daily_start_equity","max_trade_loss_usdt","daily_loss_limit_usdt","position","last_entry_candle","closed_trades","scans","halted","halt_reason","halt_detail","evaluation_audit"].sort();
+    if (JSON.stringify(Object.keys(state).sort()) !== JSON.stringify(expectedKeys)) throw new TypeError("paper state schema fields mismatch");
     const engine = new PaperTradingEngine({
       capital: state.initial_capital, riskPercent: state.risk_percent,
       maxLeverage: state.max_leverage, feeRate: state.fee_rate,
@@ -107,7 +109,20 @@ export class PaperTradingEngine {
     };
     engine.cash = finite(state.cash, "cash", true);
     if (!Number.isSafeInteger(state.scans) || state.scans < 0 || typeof state.halted !== "boolean") throw new TypeError("invalid paper counters");
-    if (state.halted !== Boolean(state.halt_reason) || (!state.halted && state.halt_detail != null)) throw new TypeError("inconsistent halt state");
+    if (typeof state.daily_loss_date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(state.daily_loss_date) || utcDate(state.daily_loss_date) !== state.daily_loss_date) throw new TypeError("invalid daily date");
+    engine.dailyLossDate = state.daily_loss_date;
+    engine.dailyStartEquity = finite(state.daily_start_equity, "daily start equity");
+    const auditKeys = ["risk_checks_total","risk_checks_passed","duplicate_orders","invalid_data_trades"].sort();
+    if (!state.evaluation_audit || JSON.stringify(Object.keys(state.evaluation_audit).sort()) !== JSON.stringify(auditKeys)) throw new TypeError("invalid evaluation audit");
+    for (const [key, value] of Object.entries(state.evaluation_audit)) if (!Number.isSafeInteger(value) || value < 0) throw new TypeError("invalid audit counter");
+    if (state.evaluation_audit.risk_checks_passed > state.evaluation_audit.risk_checks_total) throw new TypeError("inconsistent audit counters");
+    engine.evaluationAudit = { ...state.evaluation_audit };
+    if (typeof state.state_saved_at_utc !== "string" || !Number.isFinite(Date.parse(state.state_saved_at_utc)) || !/(Z|[+-]\\d{2}:\\d{2})$/.test(state.state_saved_at_utc)) throw new TypeError("invalid saved state timestamp");
+    const savedAt = Date.parse(state.state_saved_at_utc);
+    if (savedAt > Date.now() + 5000) throw new TypeError("future saved state timestamp");
+    engine.stateSavedAtUtc = new Date(savedAt).toISOString();
+    engine.persistedStateAgeSeconds = Math.max(0, (Date.now() - savedAt) / 1000);
+    if (state.halted !== Boolean(state.halt_reason) || (state.halted && (typeof state.halt_detail !== "string" || !state.halt_detail.trim() || state.halt_detail.length > 240)) || (!state.halted && state.halt_detail != null)) throw new TypeError("inconsistent halt state");
     if (typeof state.daily_loss_date !== "string" || utcDate(state.daily_loss_date) !== state.daily_loss_date) throw new TypeError("invalid daily date");
     engine.dailyLossDate = state.daily_loss_date;
     engine.dailyStartEquity = finite(state.daily_start_equity, "daily start equity");
@@ -118,6 +133,11 @@ export class PaperTradingEngine {
       if (!Number.isInteger(p.leverage) || p.leverage < 1 || p.leverage > engine.maxLeverage) throw new TypeError("invalid leverage");
       if (Math.abs(p.notional - p.entry * p.quantity) > Math.max(1e-9, p.notional * 1e-8)) throw new TypeError("inconsistent notional");
       if (p.side === "BULLISH" ? !(p.stop < p.entry && p.entry < p.target) : !(p.target < p.entry && p.entry < p.stop)) throw new TypeError("invalid protective levels");
+      if (p.side === "BULLISH" && (p.trailing_active ? !(p.entry < p.stop && p.stop < p.best_price && p.target < p.best_price) : !(p.stop < p.entry && p.entry < p.target))) throw new TypeError("invalid long protection");
+      if (p.side === "BEARISH" && (p.trailing_active ? !(p.best_price < p.stop && p.stop < p.entry && p.best_price < p.target) : !(p.target < p.entry && p.entry < p.stop))) throw new TypeError("invalid short protection");
+      if (Math.abs(p.fees_entry - p.notional * engine.feeRate) > Math.max(1e-9, p.notional * engine.feeRate * 1e-8)) throw new TypeError("entry fee mismatch");
+      if (p.notional / p.leverage > engine.cash + Math.max(1e-9,p.notional * 1e-8)) throw new TypeError("position margin exceeds cash");
+      if (p.risk_budget > p.risk_limit + Math.max(1e-9,p.risk_limit * 1e-8)) throw new TypeError("position risk exceeds limit");
       engine.position = clone(p);
     }
     if (!Array.isArray(state.closed_trades) || state.closed_trades.length > 10000) throw new TypeError("invalid trade history");
