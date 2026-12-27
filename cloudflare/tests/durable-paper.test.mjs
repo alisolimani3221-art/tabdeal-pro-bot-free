@@ -11,7 +11,7 @@ class FakeWebSocket {
 }
 
 class FakeSql {
-  constructor() { this.paperPayload = null; this.failWrite = false; }
+  constructor() { this.paperPayload = null; this.failWrite = false; this.closedRows = []; }
   exec(query, ...args) {
     if (query.includes("INSERT INTO paper_engine_state")) {
       if (this.failWrite) throw new Error("simulated SQLite write failure");
@@ -20,6 +20,12 @@ class FakeSql {
     }
     if (query.includes("SELECT payload FROM paper_engine_state")) {
       return { toArray: () => this.paperPayload ? [{ payload: this.paperPayload }] : [] };
+    }
+    if (query.includes("SELECT open_time_ms FROM candles ORDER BY open_time_ms DESC LIMIT 1")) {
+      return { toArray: () => this.closedRows.length ? [this.closedRows[this.closedRows.length-1]] : [] };
+    }
+    if (query.includes("FROM candles ORDER BY open_time_ms DESC LIMIT")) {
+      return { toArray: () => [...this.closedRows] };
     }
     return { toArray: () => [] };
   }
