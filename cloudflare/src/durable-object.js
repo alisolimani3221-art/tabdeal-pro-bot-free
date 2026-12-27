@@ -88,7 +88,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.ensureConnected(url.pathname === "/tick" ? "scheduled_tick" : `public_fetch:${url.pathname}`);
     if (url.pathname === "/tick") return json({ ok: true, state: this.connected ? "connected" : this.connecting ? "connecting" : "reconnecting" });
     if (url.pathname === "/health") return json(this.health());
-    if (url.pathname === "/diagnostics") { const health = this.health(); return json({ ...health, diagnosis: diagnoseStream(health) }); }
+    if (url.pathname === "/paper/state") return json(this.paperHealth());
+    if (url.pathname === "/diagnostics") { const health = this.health(); return json({ ...health, paper_engine: this.paperHealth(), diagnosis: diagnoseStream(health) }); }
     if (url.pathname === "/readiness") return json(this.readiness());
     if (url.pathname === "/snapshot") {
       const limit = Math.max(1, Math.min(MAX_LIMIT, Number(url.searchParams.get("limit") || 100)));
