@@ -362,20 +362,31 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (!this.current) {
       this.current = { ...newCandle(trade, true), source_session: this.sessionId };
       await this.ctx.storage.put("current_candle", this.current);
-      this.lastAcceptedTradeMs = trade.timestamp_ms; return;
+      this.lastAcceptedTradeMs = trade.timestamp_ms;
+      this.processPaperTrade(trade, Boolean(this.paperEngine?.position));
+      return;
     }
     if (bucket < this.current.open_time_ms) return;
+    let gapDetected = false;
     if (bucket === this.current.open_time_ms) {
+      const wasPartial = Boolean(this.current.partial);
       const result = applyTradeToCandle(this.current, trade); if (!result.accepted) return;
+      gapDetected = wasPartial;
     } else {
       const previous = this.current;
       const nextMinuteCanBeComplete = canCertifyCompleteMinute(previous, bucket, this.connectionOpenedAtMs);
-      if (bucket === previous.open_time_ms + INTERVAL_MS) { if (!previous.partial) this.persistComplete(previous); }
-      else this.lastError = "market_data_gap_detected";
+      if (bucket === previous.open_time_ms + INTERVAL_MS) {
+        if (!previous.partial) this.persistComplete(previous);
+        else gapDetected = true;
+      } else {
+        this.lastError = "market_data_gap_detected";
+        gapDetected = true;
+      }
       this.current = { ...newCandle(trade, !nextMinuteCanBeComplete), source_session: this.sessionId };
     }
     this.lastAcceptedTradeMs = trade.timestamp_ms;
     await this.ctx.storage.put("current_candle", this.current);
+    this.processPaperTrade(trade, gapDetected);
   }
 
   persistComplete(candle) {
