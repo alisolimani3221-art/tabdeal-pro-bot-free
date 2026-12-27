@@ -35,6 +35,12 @@ jobs:
           echo "=== DIAGNOSTICS ==="
           curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/diagnostics?gh_run=${GITHUB_RUN_ID}" | tee diagnostics.json
           echo
+          echo "=== PAPER ENGINE ==="
+          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/paper/state?gh_run=${GITHUB_RUN_ID}" | tee paper.json
+          echo
+          echo "=== SERVER SNAPSHOT (limit=500) ==="
+          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500&gh_run=${GITHUB_RUN_ID}" | tee snapshot.json
+          echo
           echo "=== READINESS ==="
           curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/readiness?gh_run=${GITHUB_RUN_ID}" | tee readiness.json
           echo
@@ -49,6 +55,8 @@ jobs:
           path: |
             health.json
             diagnostics.json
+            paper.json
+            snapshot.json
             readiness.json
             candles.json
           if-no-files-found: warn
