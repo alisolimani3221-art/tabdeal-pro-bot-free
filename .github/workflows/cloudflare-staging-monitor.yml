@@ -1,0 +1,61 @@
+name: Monitor Cloudflare staging paper engine
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
+  push:
+    branches:
+      - cloudflare-btc-candle-ingest-design-20261225
+    paths:
+      - '.github/workflows/cloudflare-staging-monitor.yml'
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check live server paper engine and candle continuity
+        env:
+          WORKER_URL: https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev
+        run: |
+          node --input-type=module <<'NODE'
+          const base = process.env.WORKER_URL;
+          async function get(path) {
+            const response = await fetch(base + path, { signal: AbortSignal.timeout(10000) });
+            const body = await response.json();
+            if (!response.ok) throw new Error(path + ': HTTP ' + response.status + ' ' + JSON.stringify(body));
+            return body;
+          }
+          const [health, paper, diagnostics, snapshot] = await Promise.all([
+            get('/health'), get('/paper/state'), get('/diagnostics'),
+            get('/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500')
+          ]);
+          const report = {
+            paper_engine: paper.engine,
+            paper_available: paper.available,
+            paper_only: paper.paper_only,
+            live_orders_enabled: paper.live_orders_enabled,
+            halted: paper.halted,
+            halt_reason: paper.halt_reason,
+            upstream_connected: health.upstream === 'connected',
+            snapshot_ready: snapshot.ready,
+            contiguous_closed_candles: snapshot.contiguous_closed_candles,
+            required_closed_candles: snapshot.required_closed_candles,
+            candle_rows: snapshot.candles?.length ?? 0,
+            last_closed_open_times_ms: snapshot.candles?.slice(-5).map(row => row.open_time_ms) ?? [],
+            forming_candle: snapshot.forming_candle ? {open_time_ms:snapshot.forming_candle.open_time_ms,partial:snapshot.forming_candle.partial,first_trade_time_ms:snapshot.forming_candle.first_trade_time_ms,last_trade_time_ms:snapshot.forming_candle.last_trade_time_ms} : null,
+            last_trade_age_ms: snapshot.server_time_ms - snapshot.last_trade_time_ms,
+            diagnostics_has_paper_engine: diagnostics.paper_engine?.available === true
+          };
+          console.log(JSON.stringify(report, null, 2));
+          if (paper.available !== true || paper.paper_only !== true || paper.live_orders_enabled !== false ||
+              health.upstream !== 'connected' || diagnostics.paper_engine?.available !== true) {
+            throw new Error('Paper engine safety or upstream health check failed');
+          }
+          if (snapshot.ready !== true || snapshot.contiguous_closed_candles < 23) {
+            console.log('WARNING: candle warmup incomplete; no new paper entries are eligible until 23 contiguous closed candles are available.');
+          }
+          NODE
