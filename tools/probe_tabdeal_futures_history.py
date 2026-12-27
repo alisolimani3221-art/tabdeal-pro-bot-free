@@ -2,6 +2,7 @@
 
 Only small unauthenticated GET requests are sent. No API keys, account data,
 orders, private endpoints, or response prices/quantities are accessed or logged.
+This probe is diagnostic only; HTTP 200 does not authorize candle backfill.
 """
 import json
 import urllib.error
