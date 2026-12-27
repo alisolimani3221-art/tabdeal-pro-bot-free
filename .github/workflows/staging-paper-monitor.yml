@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Check staging Worker, paper safety, and candle readiness
+      - name: Check staging Worker, paper safety, candle readiness, and gap diagnostics
         env:
           WORKER_URL: https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev
         run: |
@@ -30,6 +30,7 @@ jobs:
           const base = process.env.WORKER_URL;
           const checks = [
             ["/health", "health"],
+            ["/diagnostics", "diagnostics"],
             ["/paper/state", "paper"],
             ["/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500", "snapshot"]
           ];
@@ -40,7 +41,7 @@ jobs:
             if (!response.ok) throw new Error(path + " returned HTTP " + response.status + ": " + JSON.stringify(body));
             result[key] = body;
           }
-          const { health, paper, snapshot } = result;
+          const { health, diagnostics, paper, snapshot } = result;
           const failures = [];
           if (paper.available !== true) failures.push("paper engine unavailable");
           if (paper.paper_only !== true) failures.push("paper_only invariant failed");
@@ -49,6 +50,35 @@ jobs:
           if (health.upstream !== "connected") failures.push("upstream is not connected");
           if (snapshot.upstream_connected !== true) failures.push("snapshot upstream is not connected");
           if (snapshot.ready !== true || snapshot.contiguous_closed_candles < 23) failures.push("candle history not ready: " + (snapshot.contiguous_closed_candles ?? "unknown") + "/23");
+
+          const candles = Array.isArray(snapshot.candles) ? snapshot.candles : [];
+          const tail = candles.slice(-60);
+          const gaps = [];
+          const sessionChanges = [];
+          for (let i = 1; i < tail.length; i++) {
+            const previous = tail[i - 1];
+            const current = tail[i];
+            const delta = Number(current.open_time_ms) - Number(previous.open_time_ms);
+            if (delta > 60_000 && delta % 60_000 === 0) {
+              gaps.push({
+                after_open_time_ms: previous.open_time_ms,
+                before_open_time_ms: current.open_time_ms,
+                missing_minutes: delta / 60_000 - 1,
+                previous_session: previous.source_session ?? null,
+                next_session: current.source_session ?? null
+              });
+            }
+            if (previous.source_session && current.source_session && previous.source_session !== current.source_session) {
+              sessionChanges.push({
+                previous_open_time_ms: previous.open_time_ms,
+                current_open_time_ms: current.open_time_ms,
+                previous_session: previous.source_session,
+                current_session: current.source_session,
+                minute_delta: delta / 60_000
+              });
+            }
+          }
+          const socket = diagnostics.socket_diagnostics || health.socket_diagnostics || {};
           const report = {
             checked_at: new Date().toISOString(),
             paper_engine: paper.engine,
@@ -63,6 +93,18 @@ jobs:
             snapshot_ready: snapshot.ready,
             last_trade_age_ms: Number.isSafeInteger(snapshot.server_time_ms) && Number.isSafeInteger(snapshot.last_trade_time_ms) ? snapshot.server_time_ms - snapshot.last_trade_time_ms : null,
             last_closed_open_time_ms: snapshot.last_closed_open_time_ms,
+            stream_diagnosis: diagnostics.diagnosis ?? null,
+            socket: {
+              last_disconnect_cause: socket.last_disconnect_cause ?? null,
+              last_close_code: socket.last_close_code ?? null,
+              last_close_reason: socket.last_close_reason ?? null,
+              normal_rotation_count: socket.normal_rotation_count ?? null,
+              previous_session_missing_close: socket.previous_session_missing_close ?? null,
+              last_open_reason: socket.last_open_reason ?? null,
+              instance_restart_detected: socket.instance_restart_detected ?? null
+            },
+            recent_gaps_last_60_candles: gaps,
+            recent_session_changes_last_60_candles: sessionChanges,
             failures
           };
           console.log(JSON.stringify(report, null, 2));
