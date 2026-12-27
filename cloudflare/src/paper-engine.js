@@ -387,6 +387,7 @@ export class PaperTradingEngine {
   dataGapRearmBlockReason(now) {
     if (!this.halted || this.haltReason !== "DATA_GAP") throw new Error("risk readiness is only available during DATA_GAP");
     if (this.position) return "OPEN_POSITION";
+    if (!Number.isFinite(this.equity) || this.equity <= 0) return "INSUFFICIENT_EQUITY";
     const currentDate = utcDate(now);
     if (currentDate < this.dailyLossDate) return "UTC_CLOCK_INVALID";
     if (currentDate === this.dailyLossDate && this.cash <= this.dailyLossFloor) return "DAILY_MAX_LOSS";
@@ -404,7 +405,7 @@ export class PaperTradingEngine {
     return { halted:false, rearmed:true, live_order_submitted:false };
   }
   dailyResetAvailable(now) {
-    return Boolean(this.halted && this.haltReason === "DAILY_MAX_LOSS" && !this.position && utcDate(now) > this.dailyLossDate);
+    return Boolean(this.halted && this.haltReason === "DAILY_MAX_LOSS" && !this.position && Number.isFinite(this.equity) && this.equity > 0 && utcDate(now) > this.dailyLossDate);
   }
   rearmAfterDailyReset(now) {
     if (!this.halted || this.haltReason !== "DAILY_MAX_LOSS" || this.position) throw new Error("daily reset is not available");
