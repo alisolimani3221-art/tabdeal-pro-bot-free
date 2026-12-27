@@ -14,6 +14,7 @@ class FakeSql {
   constructor() { this.paperPayload = null; this.failWrite = false; }
   exec(query, ...args) {
     if (query.includes("INSERT INTO paper_engine_state")) {
+      if (this.failWrite) throw new Error("simulated SQLite write failure");
       this.paperPayload = args[0];
       return { toArray: () => [] };
     }
