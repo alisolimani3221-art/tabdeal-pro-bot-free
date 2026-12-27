@@ -9,7 +9,7 @@ function candleTime(row) {
 
 export function isServerPaperSnapshotReady(payload, now = Date.now()) {
   if (!payload || typeof payload !== "object" || payload.symbol !== "BTC_USDT" ||
-      payload.interval !== "1m" || payload.upstream_connected !== true ||
+      payload.interval !== "1m" || payload.upstream_connected !== true || payload.reconnect_check_pending === true ||
       !Array.isArray(payload.candles) || payload.candles.length < 23 ||
       !payload.forming_candle) return false;
   // Only the active 23-candle decision window must be contiguous. Older
