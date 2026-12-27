@@ -170,12 +170,28 @@ export class PaperTradingEngine {
     const gross = (exit - p.entry) * p.quantity * (p.side === "BULLISH" ? 1 : -1);
     const exitFee = exit * p.quantity * this.feeRate;
     this.cash += gross - exitFee;
-    const trade = { ...p, exit, exit_trigger_price: trigger,
-      gross_pnl: gross, fees_exit: exitFee, net_pnl: gross - p.fees_entry - exitFee,
-      reason, closed_at_utc: timestamp() };
+    const closedAt = timestamp();
+    const openedAt = p.entry_time_utc ? Date.parse(p.entry_time_utc) : NaN;
+    const duration = Number.isFinite(openedAt) ? Math.max(0, (Date.parse(closedAt) - openedAt) / 1000) : null;
+    const maxFavorable = positive(p.max_favorable_price ?? p.entry, "maximum favorable price");
+    const maxAdverse = positive(p.max_adverse_price ?? p.entry, "maximum adverse price");
+    const mfe = p.side === "BULLISH" ? Math.max(0,(maxFavorable-p.entry)/p.entry*100) : Math.max(0,(p.entry-maxFavorable)/p.entry*100);
+    const mae = p.side === "BULLISH" ? Math.max(0,(p.entry-maxAdverse)/p.entry*100) : Math.max(0,(maxAdverse-p.entry)/p.entry*100);
+    const initialStopDistance = Number(p.initial_stop_distance ?? Math.abs(p.entry-p.stop));
+    const exitSources = { STOP_TICK:"LIVE_TICK_PROTECTION", TRAILING_STOP_TICK:"LIVE_TICK_PROTECTION", MAX_TRADE_LOSS:"LIVE_TICK_LOSS_CAP", DATA_GAP:"DATA_GAP_FAIL_CLOSED", DAILY_MAX_LOSS:"DAILY_RISK_LOCK", EMERGENCY_STOP:"OPERATOR_EMERGENCY_STOP" };
+    const trade = { ...p,
+      max_favorable_price:maxFavorable, max_adverse_price:maxAdverse,
+      mfe_percent:mfe, mae_percent:mae,
+      initial_stop_distance:initialStopDistance,
+      initial_stop_distance_percent:initialStopDistance/p.entry*100,
+      exit, exit_trigger_price:trigger, closed_at_utc:closedAt,
+      duration_seconds:duration, gross_pnl:gross, fees_exit:exitFee,
+      net_pnl:gross-p.fees_entry-exitFee, reason,
+      exit_source:String(p.exit_source || exitSources[reason] || "ENGINE_RULE").slice(0,48)
+    };
     this.closedTrades.push(trade);
     this.position = null;
-    return { event: "CLOSED", trade };
+    return { event:"CLOSED", trade };
   }
   activateTrailing(p, favourable) {
     const q = p.quantity, entry = p.entry;
