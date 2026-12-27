@@ -449,7 +449,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         Math.max(0, Math.floor((bucket - referenceBucket) / INTERVAL_MS) - 1);
       if (missingMinutes > 0) {
         gapDetected = true;
-        riskGapDetected = missingMinutes > 2;
+        riskGapDetected = missingMinutes > 2 || lastClosedOpen === null;
         this.lastError = "reconnect_gap_missing_" + missingMinutes + "_minutes";
       }
     } else if (this.current) {
