@@ -3606,6 +3606,9 @@ class FuturesAnalyzerApp(App):
                     upstream_connected=True,
                     builder_ready=bool(builder_status.get("ready")),
                     ready=True,
+                    # Clear transient/stale feed errors only after this complete
+                    # server snapshot has passed freshness and candle validation.
+                    last_stream_error="",
                     required_closed_candles=23,
                     contiguous_closed_candles=int(builder_status.get("contiguous_closed_candles", 0)),
                     candle_count=int(builder_status.get("contiguous_closed_candles", 0)),
