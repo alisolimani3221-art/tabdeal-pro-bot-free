@@ -194,7 +194,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       symbol: SYMBOL, upstream: this.connected ? "connected" : this.connecting ? "connecting" : "disconnected",
       last_accepted_trade_time_ms: this.lastAcceptedTradeMs, last_error: this.lastError,
       reconnect_failures: this.failures, current_candle_partial: this.current ? Boolean(this.current.partial) : null,
-      socket_diagnostics: { ...this.diagnostics }, server_time_ms: Date.now() };
+      paper_engine: this.paperHealth(), socket_diagnostics: { ...this.diagnostics }, server_time_ms: Date.now() };
   }
 
   readiness() {
