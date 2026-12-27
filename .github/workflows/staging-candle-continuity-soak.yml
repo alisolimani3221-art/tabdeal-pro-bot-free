@@ -36,7 +36,7 @@ jobs:
                           else:
                               rows=data.get("candles") or []
                               sample["candles_returned"]=len(rows)
-                              stamps=[x.get("open_time_ms") for x in rows if isinstance(x,dict)]
+                              stamps=sorted(x.get("open_time_ms") for x in rows if isinstance(x,dict) and isinstance(x.get("open_time_ms"),int))
                               sample["candles_tail_contiguous"]=bool(len(stamps)>=2 and all(stamps[k]-stamps[k-1]==60000 for k in range(1,len(stamps))))
                   except Exception as e:
                       sample[name+"_error"]=type(e).__name__+":"+str(e)[:120]
