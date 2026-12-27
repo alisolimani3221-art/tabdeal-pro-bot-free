@@ -304,3 +304,33 @@ test("daily paper loss lock resets only after UTC day rollover and fresh server 
   assert.equal(instance.paperEngine.dailyLossDate,new Date().toISOString().slice(0,10));
   assert.equal(instance.paperEngine.dailyStartEquity,8);
 });
+
+test("same-minute reconnect with no missed closed minute preserves the position", async () => {
+  const engine = new PaperTradingEngine();
+  const candidate = { symbol:"BTC_USDT", signal:"BULLISH", price:101, signal_price:101,
+    sma10:100, sma20:99, rsi14:56, atr14:0.8, closed_candles:23,
+    candle_open_time:1_500_000, zone_confirmed:true, zone_rejection:true,
+    zone_type:"DEMAND", zone_low:100.2, zone_high:100.6,
+    zone_distance_atr:0.5, zone_pivot_open_time:1_440_000 };
+  engine.processScan([candidate]);
+  const sql = new FakeSql();
+  sql.paperPayload = JSON.stringify(engine.exportState());
+  const now = Date.now(), bucket = Math.floor(now/60_000)*60_000;
+  sql.closedRows = [{open_time_ms:bucket-60_000,open:100,high:101,low:99,
+    close:100,volume:1,first_trade_time_ms:bucket-59_000,
+    last_trade_time_ms:bucket-1000,source_session:"old",status:"complete"}];
+  const current = {open_time_ms:bucket,open:101,high:101,low:101,close:101,
+    volume:1,first_trade_time_ms:bucket+500,last_trade_time_ms:bucket+1000,
+    partial:false,event_signatures:[],source_session:"old"};
+  const DO = createBtcCandleDurableObjectClass(class {});
+  const instance = new DO(makeContext(sql,current), {});
+  await instance.restorePromise;
+  instance.lastPaperScanMonotonicMs = performance.now();
+  const tradeTime = bucket+2000;
+  const raw = JSON.stringify({trade:{symbol:"BTC_USDT",price:100.75,quantity:1,
+    timestamp:tradeTime,sequence:901}});
+  await instance.onMessage(raw,tradeTime+1000);
+  assert.equal(instance.paperEngine.halted,false);
+  assert.notEqual(instance.paperEngine.position,null);
+  assert.equal(instance.paperEngine.position.last_price,100.75);
+});
