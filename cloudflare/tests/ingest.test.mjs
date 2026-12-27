@@ -101,6 +101,38 @@ test('readiness requires 23 contiguous closed candles, a live socket, and a fres
   assert.equal(object.readiness().ready, false);
 });
 
+test('atomic snapshot returns readiness and candle history from one DO read', async () => {
+  const { ctx } = makeContext();
+  const now = Math.floor(Date.now() / 60_000) * 60_000;
+  const rows = Array.from({ length: 23 }, (_, i) => ({
+    open_time_ms: now - (23 - i) * 60_000,
+    open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i,
+    volume: 1, first_trade_time_ms: now - (23 - i) * 60_000 + 1000,
+    last_trade_time_ms: now - (23 - i) * 60_000 + 2000,
+    source_session: 'test-session', status: 'complete',
+  }));
+  ctx.storage.sql.exec = () => ({ toArray: () => rows.slice().reverse() });
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  object.connected = true;
+  object.current = {
+    open_time_ms: now, open: 123, high: 125, low: 122, close: 124,
+    volume: 2, first_trade_time_ms: now + 1000,
+    last_trade_time_ms: now + 2000, partial: false,
+  };
+  object.lastAcceptedTradeMs = Date.now();
+  const response = await object.fetch(new Request('https://do.internal/snapshot?limit=23'));
+  assert.equal(response.status, 200);
+  const snapshot = await response.json();
+  assert.equal(snapshot.ready, true);
+  assert.equal(snapshot.upstream_connected, true);
+  assert.equal(snapshot.contiguous_closed_candles, 23);
+  assert.equal(snapshot.candles.length, 23);
+  assert.equal(snapshot.last_closed_open_time_ms, rows[22].open_time_ms);
+  assert.equal(snapshot.forming_candle.open_time_ms, now);
+  assert.equal(snapshot.forming_candle.partial, false);
+});
+
 test('readiness rejects a 23-row history containing a minute gap', async () => {
   const { ctx } = makeContext();
   const now = Date.now();
