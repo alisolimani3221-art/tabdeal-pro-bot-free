@@ -151,6 +151,43 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     return json({ error: "not_found" }, 404);
   }
 
+  persistPaperState() {
+    if (!this.paperEngine) return;
+    const payload = JSON.stringify(this.paperEngine.exportState());
+    this.sql.exec("INSERT INTO paper_engine_state (id, payload, updated_at_ms) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at_ms = excluded.updated_at_ms", payload, Date.now());
+  }
+
+  paperHealth() {
+    const e = this.paperEngine;
+    return { engine: "server_paper_v1", available: Boolean(e), restore_error: this.paperRestoreError, paper_only: true, live_orders_enabled: false,
+      halted: e ? e.halted : true, halt_reason: e ? e.haltReason : "PAPER_STATE_UNAVAILABLE",
+      entries_paused: e ? e.entriesPaused : true, cash_usdt: e ? e.cash : null, equity_usdt: e ? e.equity : null,
+      daily_loss_floor_usdt: e ? e.dailyLossFloor : null, max_trade_loss_usdt: e ? e.maxTradeLossUsdt : null,
+      daily_loss_limit_usdt: e ? e.dailyLossLimitUsdt : null, open_position: e ? e.position : null,
+      closed_trades: e ? e.closedTrades.length : null, scans: e ? e.scans : null, last_event: this.paperLastEvent,
+      last_state_saved_at_utc: e ? e.stateSavedAtUtc : null };
+  }
+
+  paperSnapshot() {
+    const rows = this.sql.exec("SELECT open_time_ms, open, high, low, close, volume, first_trade_time_ms, last_trade_time_ms, source_session, status FROM candles ORDER BY open_time_ms DESC LIMIT ?", MAX_LIMIT).toArray().reverse();
+    const forming = this.current ? { open_time_ms: this.current.open_time_ms, open: this.current.open, high: this.current.high, low: this.current.low, close: this.current.close, volume: this.current.volume, first_trade_time_ms: this.current.first_trade_time_ms, last_trade_time_ms: this.current.last_trade_time_ms, partial: Boolean(this.current.partial), source_session: this.current.source_session || null } : null;
+    return { symbol: SYMBOL, interval: "1m", candles: rows, forming_candle: forming, contiguous_closed_candles: contiguousTailCount(rows), last_trade_time_ms: this.lastAcceptedTradeMs, server_time_ms: Date.now(), upstream_connected: this.connected };
+  }
+
+  processPaperTrade(trade, gapDetected = false) {
+    const e = this.paperEngine;
+    if (!e) return;
+    if (gapDetected && e.position) { this.paperLastEvent = e.haltForDataGap(SYMBOL, trade.price); this.persistPaperState(); return; }
+    if (e.position) { const tick = e.processTick(SYMBOL, trade.price); if (tick) this.paperLastEvent = tick; }
+    const monotonic = performance.now();
+    if (!e.halted && monotonic - this.lastPaperScanMonotonicMs >= PAPER_SCAN_INTERVAL_MS) {
+      this.lastPaperScanMonotonicMs = monotonic;
+      const snapshot = this.paperSnapshot();
+      const candidate = buildPaperCandidate(snapshot, trade.price, snapshot.server_time_ms);
+      if (candidate) { const scan = e.processScan([candidate]); if (scan.events.length) this.paperLastEvent = scan.events[scan.events.length - 1]; }
+    }
+    this.persistPaperState();
+  }
   health() {
     return { service: "tabdeal-btc-candle-ingest", mode: "read_only", trading_enabled: false,
       symbol: SYMBOL, upstream: this.connected ? "connected" : this.connecting ? "connecting" : "disconnected",
