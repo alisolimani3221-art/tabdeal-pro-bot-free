@@ -1,0 +1,47 @@
+name: Read-only Tabdeal public kline endpoint probe
+
+on:
+  push:
+    branches:
+      - probe-tabdeal-public-klines-20261227
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe documented read-only futures kline routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, urllib.request, urllib.error
+          bases = [
+              "https://api1.tabdeal.org/r/fapi/v1/klines?symbol=BTCUSDT&interval=1m&limit=5",
+              "https://api1.tabdeal.org/fapi/v1/klines?symbol=BTCUSDT&interval=1m&limit=5",
+          ]
+          for url in bases:
+              print("\\nURL:", url.split("?")[0])
+              req = urllib.request.Request(url, headers={"User-Agent":"Tabdeal-read-only-diagnostics/1.0","Accept":"application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as response:
+                      body = response.read(20000).decode("utf-8", "replace")
+                      print("HTTP:", response.status, "content-type:", response.headers.get("content-type"))
+                      try:
+                          data = json.loads(body)
+                          if isinstance(data, list):
+                              print("JSON: array", "rows:", len(data), "sample:", json.dumps(data[:2], ensure_ascii=False)[:2500])
+                          elif isinstance(data, dict):
+                              print("JSON: object", json.dumps(data, ensure_ascii=False)[:2500])
+                          else:
+                              print("JSON type:", type(data).__name__, str(data)[:1000])
+                      except Exception:
+                          print("BODY:", body[:2500])
+              except urllib.error.HTTPError as e:
+                  print("HTTP:", e.code, "BODY:", e.read(2500).decode("utf-8","replace"))
+              except Exception as e:
+                  print("ERROR:", type(e).__name__, str(e)[:500])
+          PY
