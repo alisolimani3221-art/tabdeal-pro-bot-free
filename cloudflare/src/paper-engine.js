@@ -163,6 +163,12 @@ export class PaperTradingEngine {
     return engine;
   }
 
+  setEntriesPaused(paused = true) {
+    if (typeof paused !== "boolean") throw new TypeError("entries_paused must be boolean");
+    this.entriesPaused = paused;
+    return { entries_paused: this.entriesPaused, open_position_preserved: this.position !== null };
+  }
+
   close(price, reason) {
     const p = this.position;
     const trigger = positive(price, "exit trigger");
