@@ -440,7 +440,7 @@ jobs:
           retention-days: 7
 
       - name: Verify live Cloudflare server-only BTC candle feed
-        if: github.ref == 'refs/heads/server-only-candle-feed-20261226' || github.ref == 'refs/heads/fix/atomic-app-candle-snapshot-v167-20261227'
+        if: github.ref == 'refs/heads/server-only-candle-feed-20261226' || github.ref == 'refs/heads/fix/atomic-app-candle-snapshot-v167-20261227' || github.ref == 'refs/heads/feat/read-only-entry-diagnostics-v168-20261227'
         timeout-minutes: 1
         run: |
           python - <<'PY'
@@ -455,7 +455,7 @@ jobs:
               for attempt in range(3):
                   request = urllib.request.Request(
                       base + path,
-                      headers={"Accept": "application/json", "Cache-Control": "no-cache", "User-Agent": "TabdealFuturesAnalyzer/1.167 (CI server-feed probe)"},
+                      headers={"Accept": "application/json", "Cache-Control": "no-cache", "User-Agent": "TabdealFuturesAnalyzer/1.168 (CI server-feed probe)"},
                   )
                   try:
                       with urllib.request.urlopen(request, timeout=15) as response:
