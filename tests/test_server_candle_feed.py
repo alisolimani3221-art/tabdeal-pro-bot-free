@@ -56,13 +56,19 @@ class ServerCandleFeedTests(unittest.TestCase):
             "server_time_ms": self.now + 2_500,
             "upstream_connected": True,
         }
-        self.responses = [FakeResponse(self.readiness), FakeResponse(self.candles)]
-        self.get = lambda *args, **kwargs: self.responses.pop(0)
+        self.requests = []
+        self.get = self._get_snapshot
         self.builder = TradeCandleBuilder("BTC_USDT")
         self.feed = ServerCandleFeed(
             builder=self.builder, request_get=self.get,
             clock_ms=lambda: self.now + 2_500,
         )
+
+    def _get_snapshot(self, url, **kwargs):
+        self.requests.append((url, kwargs))
+        payload = dict(self.readiness)
+        payload.update(self.candles)
+        return FakeResponse(payload)
 
     def test_installs_only_server_closed_history_and_server_forming_candle(self):
         state = self.feed.poll_once()
@@ -75,6 +81,8 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertEqual(self.builder.current["close"], 124.5)
         self.assertTrue(self.builder.is_ready)
         self.assertEqual(len(self.builder.candles_for_analysis()), 24)
+        self.assertEqual(len(self.requests), 1)
+        self.assertIn("/snapshot?interval=1m&limit=500", self.requests[0][0])
 
     def test_disconnected_or_not_ready_server_fails_closed(self):
         self.readiness["ready"] = False
@@ -136,23 +144,19 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertIn("disagrees with forming candle", state["last_error"])
         self.assertIsNone(self.builder.current)
 
-    def test_readiness_snapshot_one_minute_older_than_candles_is_accepted(self):
+    def test_atomic_snapshot_rejects_mismatched_history_watermark(self):
         self.readiness["last_closed_open_time_ms"] = self.last_closed - 60_000
         state = self.feed.poll_once()
-        self.assertTrue(state["ready"])
-        self.assertEqual(self.builder.closed[-1][0], self.last_closed)
+        self.assertFalse(state["ready"])
+        self.assertIn("last-closed timestamp disagrees", state["last_error"])
+        self.assertIsNone(self.builder.current)
 
-    def test_readiness_snapshot_ahead_of_candles_is_rejected(self):
-        self.readiness["last_closed_open_time_ms"] = self.last_closed + 60_000
+    def test_atomic_snapshot_with_only_19_candles_fails_closed_even_if_readiness_claims_23(self):
+        self.candles["candles"] = self.closed[-19:]
         state = self.feed.poll_once()
         self.assertFalse(state["ready"])
-        self.assertIn("snapshots differ by more than one minute", state["last_error"])
-
-    def test_readiness_snapshot_more_than_one_minute_behind_is_rejected(self):
-        self.readiness["last_closed_open_time_ms"] = self.last_closed - 120_000
-        state = self.feed.poll_once()
-        self.assertFalse(state["ready"])
-        self.assertIn("snapshots differ by more than one minute", state["last_error"])
+        self.assertIn("returned 19 validated closed candles", state["last_error"])
+        self.assertIsNone(self.builder.current)
 
     def test_network_failure_never_uses_local_archive_as_fallback(self):
         def fail(*args, **kwargs):

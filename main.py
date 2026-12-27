@@ -1,4 +1,4 @@
-# Android release: v1.166; server-only candle feed; paper trading only.
+# Android release: v1.167; server-only candle feed; paper trading only.
 import os
 import sys
 import traceback
@@ -92,7 +92,7 @@ except Exception as _external_log_error:
 from android_tls import mount_tabdeal_tls_compat
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.166"  # Server-only BTC candle feed; paper trading only
+APP_VERSION = "1.167"  # Server-only BTC candle feed; paper trading only
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.

@@ -93,7 +93,7 @@ class ServerCandleFeed:
             headers={
                 "Accept": "application/json",
                 "Cache-Control": "no-cache",
-                "User-Agent": "TabdealFuturesAnalyzer/1.166 (Android; server-only candle feed)",
+                "User-Agent": "TabdealFuturesAnalyzer/1.167 (Android; atomic server snapshot)",
             },
             timeout=REQUEST_TIMEOUT,
         )
@@ -134,33 +134,32 @@ class ServerCandleFeed:
 
     def poll_once(self):
         now_ms = int(self.clock_ms())
-        readiness = None
+        snapshot = None
         try:
-            readiness = self._request_json(
-                "/v1/markets/{}/readiness".format(self.symbol)
+            # One Durable Object request returns readiness, closed history and
+            # the forming candle from the same in-memory/SQLite snapshot.
+            # This replaces the former separate /readiness and /candles?interval=1m
+            # reads, whose independent snapshots could disagree during rollover.
+            snapshot = self._request_json(
+                "/v1/markets/{}/snapshot?interval=1m&limit={}".format(
+                    self.symbol, MAX_CANDLES
+                )
             )
-            if readiness.get("symbol") != self.symbol or readiness.get("interval") != "1m":
-                raise ValueError("Worker readiness symbol/interval mismatch")
-            required = readiness.get("required_closed_candles")
-            contiguous = readiness.get("contiguous_closed_candles")
+            if snapshot.get("symbol") != self.symbol or snapshot.get("interval") != "1m":
+                raise ValueError("Worker snapshot symbol/interval mismatch")
+            required = snapshot.get("required_closed_candles")
+            contiguous = snapshot.get("contiguous_closed_candles")
             if required != REQUIRED_CANDLES or isinstance(contiguous, bool) or not isinstance(contiguous, int):
-                raise ValueError("Worker readiness counts are invalid")
-            if readiness.get("ready") is not True or readiness.get("upstream_connected") is not True:
+                raise ValueError("Worker snapshot readiness counts are invalid")
+            if snapshot.get("ready") is not True or snapshot.get("upstream_connected") is not True:
                 raise ValueError("server history or upstream is not ready")
             if contiguous < REQUIRED_CANDLES:
                 raise ValueError("server history has fewer than 23 contiguous closed candles")
 
-            payload = self._request_json(
-                "/v1/markets/{}/candles?interval=1m&limit={}".format(
-                    self.symbol, MAX_CANDLES
-                )
-            )
-            if payload.get("symbol") != self.symbol or payload.get("interval") != "1m":
-                raise ValueError("Worker candle symbol/interval mismatch")
-            raw_rows = payload.get("candles")
+            raw_rows = snapshot.get("candles")
             if not isinstance(raw_rows, list):
-                raise ValueError("Worker candles field is not a list")
-            server_now_ms = _integer(payload.get("server_time_ms"), "Worker server time")
+                raise ValueError("Worker snapshot candles field is not a list")
+            server_now_ms = _integer(snapshot.get("server_time_ms"), "Worker server time")
             rows = []
             previous_open_ms = None
             current_bucket_open_ms = server_now_ms - (server_now_ms % 60_000)
@@ -173,7 +172,7 @@ class ServerCandleFeed:
                         "Worker candle rows must be strictly ascending without duplicates"
                     )
                 if open_ms >= current_bucket_open_ms:
-                    raise ValueError("Worker candles endpoint included an unclosed candle")
+                    raise ValueError("Worker snapshot included an unclosed candle")
                 previous_open_ms = open_ms
                 rows.append([
                     open_ms, item.get("open"), item.get("high"),
@@ -183,22 +182,20 @@ class ServerCandleFeed:
                 rows, server_now_ms, interval_ms=60_000, limit=MAX_CANDLES
             )
             if len(closed) < REQUIRED_CANDLES:
-                raise ValueError("server endpoint returned fewer than 23 validated closed candles")
+                raise ValueError(
+                    "Worker snapshot history is insufficient: returned {} validated closed candles; 23 required".format(
+                        len(closed)
+                    )
+                )
             last_closed = _integer(closed[-1][0], "last closed candle time")
             reported_last = _integer(
-                readiness.get("last_closed_open_time_ms"),
-                "readiness last closed candle time",
+                snapshot.get("last_closed_open_time_ms"),
+                "snapshot last closed candle time",
             )
-            # Readiness and candle history are two HTTP snapshots. A minute can
-            # close between them, so the candles response may be exactly one bar
-            # newer; anything older than readiness or >1 bar ahead is inconsistent.
-            snapshot_delta = last_closed - reported_last
-            if snapshot_delta < 0 or snapshot_delta > 60_000:
-                raise ValueError(
-                    "Worker readiness and candle history snapshots differ by more than one minute"
-                )
+            if last_closed != reported_last:
+                raise ValueError("Worker snapshot last-closed timestamp disagrees with returned candles")
 
-            forming = payload.get("forming_candle")
+            forming = snapshot.get("forming_candle")
             if not isinstance(forming, dict):
                 raise ValueError("server did not provide a forming candle")
             forming_open = _integer(forming.get("open_time_ms"), "forming candle time")
@@ -224,20 +221,18 @@ class ServerCandleFeed:
             volume = _positive(forming.get("volume"), "forming volume")
             if low > min(open_price, close) or high < max(open_price, close) or low > high:
                 raise ValueError("forming candle OHLC range is inconsistent")
-            last_trade_ms = _integer(payload.get("last_trade_time_ms"), "last trade time")
+            last_trade_ms = _integer(snapshot.get("last_trade_time_ms"), "last trade time")
             if last_trade_ms != forming_last_trade_ms:
                 raise ValueError("Worker live trade timestamp disagrees with forming candle")
             age_ms = server_now_ms - last_trade_ms
             if age_ms < -5_000 or age_ms > 30_000:
                 raise ValueError("server live mark is stale or in the future")
-            if payload.get("upstream_connected") is not True:
-                raise ValueError("candle endpoint reports upstream disconnected")
-            price = _positive(payload.get("last_price"), "server last price")
+            if snapshot.get("upstream_connected") is not True:
+                raise ValueError("candle snapshot reports upstream disconnected")
+            price = _positive(snapshot.get("last_price"), "server last price")
             if abs(price - close) > max(1e-8, abs(close) * 1e-8):
                 raise ValueError("server live price does not match forming candle close")
 
-            # Install only the validated server snapshot. These fields mirror a
-            # fully observed forming bucket; no local trade event is synthesized.
             with self._lock:
                 self.builder.restore_closed_candles(closed)
                 self.builder.current = {
@@ -283,23 +278,22 @@ class ServerCandleFeed:
                 "builder_status": builder_status,
             })
         except Exception as exc:
-            # Fail closed: stale last-good data is not exposed as ready and no
-            # local cache/stream is consulted as a fallback.
+            # Fail closed: never expose stale candles or consult a local fallback.
             with self._lock:
                 self.builder.current = None
-                snapshot = self.builder.status()
+                snapshot_status = self.builder.status()
             return self._set_health({
                 "worker_phase": "server_unavailable",
                 "websocket_connected": False,
                 "upstream_connected": bool(
-                    isinstance(readiness, dict)
-                    and readiness.get("upstream_connected") is True
+                    isinstance(snapshot, dict)
+                    and snapshot.get("upstream_connected") is True
                 ),
                 "ready": False,
                 "builder_ready": False,
                 "last_error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
                 "last_check_ms": now_ms,
-                "builder_status": snapshot,
+                "builder_status": snapshot_status,
             })
 
     def run(self):
