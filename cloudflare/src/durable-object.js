@@ -64,10 +64,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       if (persisted && typeof persisted.payload === "string") {
         try {
           this.paperEngine = PaperTradingEngine.restoreState(JSON.parse(persisted.payload));
-          if (this.paperEngine.persistedStateAgeSeconds > 120 && this.paperEngine.position) {
-            this.paperEngine.haltForDataGap(this.paperEngine.position.symbol, this.paperEngine.position.last_price);
-            this.paperEngine.haltDetail = "persisted paper position exceeded the 120-second recovery freshness limit";
-          }
+          // Restored open positions are flattened at the first fresh upstream trade,
+          // never at a stale pre-restart mark. The restored candle is forced partial,
+          // so processPaperTrade receives a data-gap flag on that first update.
           this.persistPaperState();
         } catch {
           this.paperEngine = null;
