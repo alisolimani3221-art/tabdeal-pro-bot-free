@@ -188,7 +188,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.current.partial = true;
       this.ctx.storage.put("current_candle", this.current);
     }
-    if (!this.manualRotation) this.scheduleReconnect({ normalRotation });
+    if (!this.manualRotation) this.scheduleReconnect({ normalRotation: normalUpstreamRotation });
   }
 
   scheduleReconnect({ normalRotation = false } = {}) {
