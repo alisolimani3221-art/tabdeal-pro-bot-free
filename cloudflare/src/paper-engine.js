@@ -365,4 +365,42 @@ export class PaperTradingEngine {
     this.halted = false; this.haltReason = null; this.haltDetail = null;
     return { halted: false, rearmed: true, recovery: "fresh_continuous_market_history", live_order_submitted: false };
   }
+  dataGapRearmBlockReason(now) {
+    if (!this.halted || this.haltReason !== "DATA_GAP") throw new Error("risk readiness is only available during DATA_GAP");
+    if (this.position) return "OPEN_POSITION";
+    const currentDate = utcDate(now);
+    if (currentDate < this.dailyLossDate) return "UTC_CLOCK_INVALID";
+    if (currentDate === this.dailyLossDate && this.cash <= this.dailyLossFloor) return "DAILY_MAX_LOSS";
+    return null;
+  }
+  rearmAfterOperatorStop() {
+    if (!this.halted || this.haltReason !== "EMERGENCY_STOP" || this.position) throw new Error("operator-stop recovery is not available");
+    this.refreshDailyPeriod();
+    if (this.cash <= this.dailyLossFloor) {
+      this.haltReason = "DAILY_MAX_LOSS";
+      this.haltDetail = "UTC daily paper loss limit remains active";
+      throw new Error("daily loss limit remains active");
+    }
+    this.halted = false; this.haltReason = null; this.haltDetail = null;
+    return { halted:false, rearmed:true, live_order_submitted:false };
+  }
+  dailyResetAvailable(now) {
+    return Boolean(this.halted && this.haltReason === "DAILY_MAX_LOSS" && !this.position && utcDate(now) > this.dailyLossDate);
+  }
+  rearmAfterDailyReset(now) {
+    if (!this.halted || this.haltReason !== "DAILY_MAX_LOSS" || this.position) throw new Error("daily reset is not available");
+    const currentDate = utcDate(now);
+    if (currentDate <= this.dailyLossDate) throw new Error("daily loss lock remains active until next UTC day");
+    this.refreshDailyPeriod(now);
+    this.halted = false; this.haltReason = null; this.haltDetail = null;
+    return { halted:false, rearmed:true, daily_period_reset:true, daily_loss_date:this.dailyLossDate, live_order_submitted:false };
+  }
+  reclassifyInternalSharedStreamExitAsDataGap() {
+    if (!this.halted || this.haltReason !== "EMERGENCY_STOP" || this.position ||
+        this.haltDetail !== "shared market WebSocket worker exited; position data unavailable") return false;
+    this.haltReason = "DATA_GAP";
+    this.haltDetail = "shared market WebSocket worker exited; waiting for fresh contiguous one-minute history";
+    this.stateSavedAtUtc = timestamp();
+    return true;
+  }
 }
