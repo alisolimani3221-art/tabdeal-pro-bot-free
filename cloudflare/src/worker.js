@@ -1,4 +1,4 @@
-import { SYMBOL } from "./market.js";
+import { SYMBOL, contiguousTailCount } from "./market.js";
 import { diagnoseStream } from "./diagnostics.js";
 
 const MAX_LIMIT = 500;
@@ -35,7 +35,31 @@ export default {
       const limit = Number(rawLimit);
       if (limit < 1 || limit > MAX_LIMIT) return json({ error: "limit_out_of_range", max: MAX_LIMIT }, 400);
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
-      return env.BTC_CANDLES.get(id).fetch(`https://do.internal/snapshot?limit=${limit}`);
+      // Read the established /candles route once. Derive readiness from that
+      // exact payload so legacy long-lived DO instances need no code restart.
+      const response = await env.BTC_CANDLES.get(id).fetch(`https://do.internal/candles?limit=${limit}`);
+      if (!response.ok) return response;
+      const payload = await response.json();
+      const rows = payload && Array.isArray(payload.candles) ? payload.candles : null;
+      if (!rows) return json({ error: "invalid_candle_snapshot" }, 502);
+      const contiguous = contiguousTailCount(rows);
+      const serverTime = payload.server_time_ms;
+      const lastTrade = payload.last_trade_time_ms;
+      const forming = payload.forming_candle;
+      const tradeAge = Number.isSafeInteger(serverTime) && Number.isSafeInteger(lastTrade)
+        ? serverTime - lastTrade : null;
+      const liveTradeFresh = tradeAge !== null && tradeAge >= -5_000 && tradeAge <= 30_000;
+      const ready = contiguous >= 23
+        && payload.upstream_connected === true
+        && Boolean(forming) && forming.partial === false
+        && liveTradeFresh;
+      return json({
+        ...payload,
+        required_closed_candles: 23,
+        contiguous_closed_candles: contiguous,
+        ready,
+        last_closed_open_time_ms: rows.length ? rows[rows.length - 1].open_time_ms : null,
+      });
     }
     if (url.pathname === `/v1/markets/${SYMBOL}/candles`) {
       if (url.searchParams.get("interval") !== "1m") return json({ error: "unsupported_interval", supported: ["1m"] }, 400);

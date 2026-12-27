@@ -9,11 +9,36 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   const snapshotForwarded = [];
   const snapshotEnv = { BTC_CANDLES: {
     idFromName: (name) => name,
-    get: () => ({ fetch: async (url) => { snapshotForwarded.push(url); return new Response('{}'); } }),
+    get: () => ({ fetch: async (url) => {
+      snapshotForwarded.push(url);
+      const now = Date.now();
+      const bucket = now - (now % 60000);
+      const candles = Array.from({ length: 23 }, (_, i) => ({
+        open_time_ms: bucket - (23 - i) * 60000,
+        open: 100, high: 102, low: 99, close: 101, volume: 1,
+      }));
+      const firstTrade = Math.max(bucket + 1, now - 2000);
+      const lastTrade = Math.max(firstTrade + 1, now - 1000);
+      const forming = {
+        open_time_ms: bucket, open: 101, high: 102, low: 100, close: 101,
+        volume: 1, first_trade_time_ms: firstTrade,
+        last_trade_time_ms: lastTrade, partial: false,
+      };
+      return new Response(JSON.stringify({
+        symbol: 'BTC_USDT', interval: '1m', candles,
+        forming_candle: forming, last_price: 101,
+        last_trade_time_ms: lastTrade,
+        upstream_connected: true, server_time_ms: now,
+      }), { headers: { 'content-type': 'application/json' } });
+    } }),
   } };
   const snapshot = await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500'), snapshotEnv);
   assert.equal(snapshot.status, 200);
-  assert.deepEqual(snapshotForwarded, ['https://do.internal/snapshot?limit=500']);
+  assert.deepEqual(snapshotForwarded, ['https://do.internal/candles?limit=500']);
+  const snapshotPayload = await snapshot.json();
+  assert.equal(snapshotPayload.required_closed_candles, 23);
+  assert.equal(snapshotPayload.contiguous_closed_candles, 23);
+  assert.equal(snapshotPayload.ready, true);
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=501'), {})).status, 400);
   const forwarded = [];
   const env = { BTC_CANDLES: {
