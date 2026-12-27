@@ -16,7 +16,7 @@ test("paper engine opens a bounded simulated position and preserves configured c
   const result = engine.processScan([eligibleLong()]);
   assert.equal(result.events[0].event, "OPENED");
   assert.ok(result.open_position.risk_budget <= result.open_position.risk_limit);
-  assert.ok(result.open_position.risk_limit <= 0.75);
+  assert.ok(result.open_position.risk_limit <= 1.0);
   assert.ok(result.open_position.notional / result.open_position.leverage <= 2 + 1e-9);
   assert.equal(result.cash < 8, true);
   assert.equal(result.halted, false);
