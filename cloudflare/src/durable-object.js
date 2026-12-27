@@ -465,8 +465,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     }
 
     if (this.paperPersistedRecoveryPending) {
-      const age = this.paperPersistedStateAgeSeconds;
-      if (!Number.isFinite(age) || age < 0 || age > 300) riskGapDetected = true;
+      const savedAt = this.paperEngine ? Date.parse(this.paperEngine.stateSavedAtUtc) : NaN;
+      const age = Number.isFinite(savedAt) ? Math.max(0, (Date.now() - savedAt) / 1000) : NaN;
+      if (!Number.isFinite(age) || age > 300) riskGapDetected = true;
       this.paperPersistedRecoveryPending = false;
       this.paperPersistedStateAgeSeconds = null;
     }
