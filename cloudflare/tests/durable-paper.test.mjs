@@ -25,11 +25,11 @@ class FakeSql {
   }
 }
 
-function makeContext(sql) {
+function makeContext(sql, savedCurrent = null, kv = new Map()) {
   return { storage: {
     sql,
-    get: async () => null,
-    put: async () => {},
+    get: async (key) => key === "current_candle" ? savedCurrent : (kv.get(key) ?? null),
+    put: async (key, value) => { kv.set(key, value); },
     setAlarm: async () => {},
   }};
 }
