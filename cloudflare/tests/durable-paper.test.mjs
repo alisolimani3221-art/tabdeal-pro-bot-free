@@ -112,7 +112,7 @@ test("restored open paper position is flattened and halted on reconnect data gap
     const DO = createBtcCandleDurableObjectClass(class {});
     const instance = new DO(makeContext(sql,current), {});
     await instance.restorePromise;
-    instance.processPaperTrade({price:100.5,timestamp_ms:1_500_003},{gapDetected:true,riskGapDetected:true});
+    await instance.processPaperTrade({price:100.5,timestamp_ms:1_500_003},{gapDetected:true,riskGapDetected:true});
     const status = instance.paperHealth();
     assert.equal(status.halted,true);
     assert.equal(status.halt_reason,"DATA_GAP");
@@ -135,7 +135,7 @@ test("paper engine disables itself if durable checkpoint writes fail", async () 
     const instance = new DO(makeContext(sql,null,kv), {});
     await instance.restorePromise;
     sql.failWrite = true;
-    instance.processPaperTrade({price:100,timestamp_ms:Date.now()},{});
+    await instance.processPaperTrade({price:100,timestamp_ms:Date.now()},{});
     await Promise.resolve();
     assert.equal(instance.paperEngine,null);
     assert.equal(instance.paperRestoreError,"paper_state_persist_failed");
@@ -176,7 +176,7 @@ test("DATA_GAP halt rearms only after the latest 23 server candles are contiguou
       last_trade_time_ms:last,partial:false},
     last_trade_time_ms:last,server_time_ms:last+1000,upstream_connected:true});
   instance.lastPaperScanMonotonicMs = performance.now();
-  instance.processPaperTrade({price:100.25,timestamp_ms:last+500},{});
+  await instance.processPaperTrade({price:100.25,timestamp_ms:last+500},{});
   assert.equal(instance.paperEngine.halted,false);
   assert.equal(instance.paperEngine.haltReason,null);
 });
@@ -196,7 +196,7 @@ test("bounded reconnect gap keeps an open paper position under normal tick prote
   await instance.restorePromise;
   instance.paperPersistedRecoveryPending = false;
   instance.lastPaperScanMonotonicMs = performance.now();
-  instance.processPaperTrade({price:100.5,timestamp_ms:Date.now()},{gapDetected:true,riskGapDetected:false});
+  await instance.processPaperTrade({price:100.5,timestamp_ms:Date.now()},{gapDetected:true,riskGapDetected:false});
   assert.equal(instance.paperEngine.halted,false);
   assert.notEqual(instance.paperEngine.position,null);
   assert.equal(instance.paperEngine.position.last_price,100.5);
@@ -299,7 +299,7 @@ test("daily paper loss lock resets only after UTC day rollover and fresh server 
     last_trade_time_ms:last,server_time_ms:last+1000,upstream_connected:true,
     reconnect_check_pending:false});
   instance.lastPaperScanMonotonicMs = performance.now();
-  instance.processPaperTrade({price:100.25,timestamp_ms:last+500},{});
+  await instance.processPaperTrade({price:100.25,timestamp_ms:last+500},{});
   assert.equal(instance.paperEngine.halted,false);
   assert.equal(instance.paperEngine.dailyLossDate,new Date().toISOString().slice(0,10));
   assert.equal(instance.paperEngine.dailyStartEquity,8);
