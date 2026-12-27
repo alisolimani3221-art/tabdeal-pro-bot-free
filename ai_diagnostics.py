@@ -69,6 +69,7 @@ HEALTH_KEYS = (
     "last_entry_rsi14", "last_entry_atr14", "last_entry_zone_type",
     "last_entry_zone_confirmed", "last_entry_zone_rejection",
     "last_entry_eligibility_reason", "last_entry_candidate_count",
+    "last_entry_risk_state",
     "last_entry_engine_halted", "last_entry_halt_reason",
     "last_entry_entries_paused", "last_entry_open_position",
     "last_entry_cash", "last_entry_max_trade_loss_usdt",
@@ -1046,6 +1047,7 @@ def build_engine_health_report_lines(app):
         ),
         "دلیل فنی پذیرش/رد سیگنال: " + value("last_entry_eligibility_reason", "هنوز اسکن نشده")[:240],
         "نامزدهای معتبر پس از فیلتر استراتژی: " + value("last_entry_candidate_count", "ثبت نشده"),
+        "نتیجه کنترل موتور/ریسک برای آخرین اسکن: " + value("last_entry_risk_state", "هنوز ثبت نشده")[:240],
         "وضعیت کنترل موتور/ریسک: halted={}؛ reason={}؛ entries_paused={}؛ open_position={}".format(
             value("last_entry_engine_halted"), value("last_entry_halt_reason", "ندارد"),
             value("last_entry_entries_paused"), value("last_entry_open_position"),
