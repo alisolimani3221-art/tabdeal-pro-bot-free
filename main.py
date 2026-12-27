@@ -92,7 +92,7 @@ except Exception as _external_log_error:
 from android_tls import mount_tabdeal_tls_compat
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.167"  # Server-only BTC candle feed; paper trading only
+APP_VERSION = "1.168"  # Read-only entry diagnostics; server-only paper trading
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -3591,6 +3591,46 @@ class FuturesAnalyzerApp(App):
                     last_scan_at=last_scan_monotonic,
                     candidate_count=1 if should_scan else 0,
                     candidate_symbols=[symbol],
+                    last_entry_signal=(
+                        str(technical.get("signal", "UNKNOWN"))[:16]
+                        if isinstance(technical, dict) else "UNKNOWN"
+                    ),
+                    last_entry_sma10=(
+                        technical.get("sma10") if isinstance(technical, dict) else None
+                    ),
+                    last_entry_sma20=(
+                        technical.get("sma20") if isinstance(technical, dict) else None
+                    ),
+                    last_entry_rsi14=(
+                        technical.get("rsi14") if isinstance(technical, dict) else None
+                    ),
+                    last_entry_atr14=(
+                        technical.get("atr14") if isinstance(technical, dict) else None
+                    ),
+                    last_entry_zone_type=(
+                        str(technical.get("zone_type", "UNKNOWN"))[:16]
+                        if isinstance(technical, dict) else "UNKNOWN"
+                    ),
+                    last_entry_zone_confirmed=(
+                        technical.get("zone_confirmed") is True
+                        if isinstance(technical, dict) else False
+                    ),
+                    last_entry_zone_rejection=(
+                        technical.get("zone_rejection") is True
+                        if isinstance(technical, dict) else False
+                    ),
+                    last_entry_eligibility_reason=(
+                        diagnose_signal(technical)[:220]
+                        if isinstance(technical, dict) else "در انتظار تحلیل کندل بسته"
+                    ),
+                    last_entry_candidate_count=len(result.get("candidates", [])),
+                    last_entry_engine_halted=bool(engine.halted),
+                    last_entry_halt_reason=str(engine.halt_reason or "")[:48],
+                    last_entry_entries_paused=bool(engine.entries_paused),
+                    last_entry_open_position=bool(engine.position is not None),
+                    last_entry_cash=engine.cash,
+                    last_entry_max_trade_loss_usdt=engine.max_trade_loss_usdt,
+                    last_entry_daily_loss_limit_usdt=engine.daily_loss_limit_usdt,
                     last_server_trade_time_ms=state.get("last_trade_time_ms"),
                     server_last_trade_age_seconds=(
                         max(0.0, (
