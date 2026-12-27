@@ -3332,6 +3332,7 @@ class FuturesAnalyzerApp(App):
         position_entry_closed_open = None
         last_scanned_closed_open = None
         last_technical = None
+        last_entry_candidate_count = 0
         last_scan_monotonic = None
         last_position_checkpoint = 0.0
         last_status_publish = 0.0
@@ -3536,6 +3537,7 @@ class FuturesAnalyzerApp(App):
                     if self.auto_stop_event.is_set():
                         return
                     result = engine.process_scan([technical])
+                    last_entry_candidate_count = len(result.get("candidates", []))
                     self._persist_paper_engine_state(engine)
                     last_scanned_closed_open = last_closed_open
                     last_scan_monotonic = time.monotonic()
@@ -3574,6 +3576,26 @@ class FuturesAnalyzerApp(App):
 
                 if engine.position is None:
                     position_entry_closed_open = None
+
+                if engine.halted:
+                    last_entry_risk_state = "موتور متوقف؛ علت=" + str(engine.halt_reason or "نامشخص")
+                elif engine.entries_paused:
+                    last_entry_risk_state = "ورودهای آزمایشی با مکث دستی غیرفعال‌اند"
+                elif engine.position is not None:
+                    last_entry_risk_state = "یک موقعیت آزمایشی باز است؛ ورود دوم مجاز نیست"
+                elif last_entry_candidate_count == 0:
+                    last_entry_risk_state = "هیچ نامزد معتبری از فیلترهای ورود عبور نکرد"
+                elif any(item.get("event") == "OPENED" for item in result.get("events", [])):
+                    last_entry_risk_state = "کنترل‌های موتور عبور کردند؛ موقعیت آزمایشی باز شد"
+                elif engine.last_entry_candle == {
+                    "symbol": symbol, "open_time": last_closed_open
+                }:
+                    last_entry_risk_state = "این کندل قبلاً برای ورود استفاده شده است"
+                else:
+                    last_entry_risk_state = (
+                        "سیگنال معتبر است؛ موتور موقعیت جدید باز نکرد؛ "
+                        "جزئیات وجه نقد و حدود ریسک در همین گزارش آمده است"
+                    )
 
                 self._update_engine_health(
                     worker_phase="server_only_scanning",
@@ -3623,7 +3645,8 @@ class FuturesAnalyzerApp(App):
                         diagnose_signal(technical)[:220]
                         if isinstance(technical, dict) else "در انتظار تحلیل کندل بسته"
                     ),
-                    last_entry_candidate_count=len(result.get("candidates", [])),
+                    last_entry_candidate_count=last_entry_candidate_count,
+                    last_entry_risk_state=last_entry_risk_state,
                     last_entry_engine_halted=bool(engine.halted),
                     last_entry_halt_reason=str(engine.halt_reason or "")[:48],
                     last_entry_entries_paused=bool(engine.entries_paused),
