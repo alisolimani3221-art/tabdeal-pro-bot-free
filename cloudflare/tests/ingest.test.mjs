@@ -323,13 +323,13 @@ test('runtime instance identity is refreshed on Durable Object reconstruction', 
   await first.restorePromise;
   const firstId = first.diagnostics.instance_id;
   assert.ok(firstId);
-  assert.equal(first.diagnostics.instance_restart_detected, false);
+  assert.equal(first.diagnostics.instance_reconstruction_detected, false);
 
   const second = new BtcCandleDurableObject(ctx, {});
   await second.restorePromise;
   assert.notEqual(second.diagnostics.instance_id, firstId);
   assert.equal(second.diagnostics.previous_instance_id, firstId);
-  assert.equal(second.diagnostics.instance_restart_detected, true);
+  assert.equal(second.diagnostics.instance_reconstruction_detected, true);
   assert.equal(second.diagnostics.instance_boot_count, 2);
 });
 
