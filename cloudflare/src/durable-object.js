@@ -40,7 +40,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       last_close_reason: null, last_close_was_clean: null, last_disconnect_cause: null,
       last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null,
       normal_rotation_count: 0, last_normal_rotation_time_ms: null };
-    this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics")]).then(async ([saved, diagnostics]) => {
+    this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics"), ctx.storage.get("paper_engine_disabled")]).then(async ([saved, diagnostics, disabled]) => {
       if (saved && typeof saved === "object") {
         this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
         this.lastAcceptedTradeMs = Number.isSafeInteger(saved.last_trade_time_ms) ? saved.last_trade_time_ms : null;
@@ -59,6 +59,12 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         await this.ctx.storage.put("socket_diagnostics", this.diagnostics);
       } catch {
         this.lastError = "diagnostics_persist_failed";
+      }
+      if (disabled) {
+        this.paperEngine = null;
+        this.paperRestoreError = String(disabled).slice(0, 80);
+        this.lastError = this.paperRestoreError;
+        return;
       }
       const persisted = this.sql.exec("SELECT payload FROM paper_engine_state WHERE id = 1").toArray()[0];
       if (persisted && typeof persisted.payload === "string") {
@@ -166,6 +172,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.paperEngine = null;
       this.paperRestoreError = "paper_state_persist_failed";
       this.lastError = this.paperRestoreError;
+      this.ctx.storage.put("paper_engine_disabled", this.paperRestoreError).catch(() => {});
     }
   }
 
