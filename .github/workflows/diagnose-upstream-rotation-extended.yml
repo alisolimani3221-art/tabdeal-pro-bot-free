@@ -1,0 +1,92 @@
+name: Diagnose Tabdeal upstream rotation cadence (extended)
+
+on:
+  push:
+    branches:
+      - diagnose-upstream-rotation-20261227
+
+permissions:
+  contents: read
+
+jobs:
+  rotation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Observe WebSocket session lifecycle and candle tail for 30 minutes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, time, urllib.request
+          base = "https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
+          samples = []
+          for i in range(60):
+              sample = {"index": i, "observed_at_ms": int(time.time()*1000)}
+              headers = {"Accept":"application/json","Cache-Control":"no-cache","User-Agent":"TabdealFuturesAnalyzer/1.166 (Android; server-only candle feed)"}
+              for name, path in (("health","/health"),("readiness","/v1/markets/BTC_USDT/readiness"),("candles","/v1/markets/BTC_USDT/candles?interval=1m&limit=60")):
+                  req = urllib.request.Request(base+path, headers=headers)
+                  try:
+                      with urllib.request.urlopen(req, timeout=12) as response:
+                          data = json.loads(response.read(250000).decode("utf-8"))
+                      sample[name+"_http"] = 200
+                      if name == "health":
+                          d = data.get("socket_diagnostics") or {}
+                          sample.update({
+                              "upstream": data.get("upstream"),
+                              "last_error": data.get("last_error"),
+                              "reconnect_failures": data.get("reconnect_failures"),
+                              "normal_rotation_count": d.get("normal_rotation_count"),
+                              "last_normal_rotation_time_ms": d.get("last_normal_rotation_time_ms"),
+                              "session_id": d.get("last_session_id"),
+                              "previous_session_id": d.get("previous_session_id"),
+                              "opened_at_ms": d.get("last_open_time_ms"),
+                              "closed_at_ms": d.get("last_close_time_ms"),
+                              "close_code": d.get("last_close_code"),
+                              "close_reason": d.get("last_close_reason"),
+                              "disconnect_cause": d.get("last_disconnect_cause"),
+                              "message_count": d.get("message_count"),
+                              "last_message_at_ms": d.get("last_message_time_ms"),
+                              "invalid_count": d.get("invalid_message_count"),
+                              "last_invalid_reason": d.get("last_invalid_message_reason"),
+                              "last_trade_at_ms": data.get("last_accepted_trade_time_ms"),
+                              "current_partial": data.get("current_candle_partial")
+                          })
+                      elif name == "readiness":
+                          sample.update({
+                              "ready": data.get("ready"),
+                              "contiguous": data.get("contiguous_closed_candles"),
+                              "required": data.get("required_closed_candles"),
+                              "last_closed": data.get("last_closed_open_time_ms"),
+                              "readiness_upstream": data.get("upstream_connected")
+                          })
+                      else:
+                          rows = data.get("candles") or []
+                          stamps = sorted(x.get("open_time_ms") for x in rows if isinstance(x,dict) and isinstance(x.get("open_time_ms"),int))
+                          tail = stamps[-25:]
+                          sample.update({
+                              "rows_returned": len(rows),
+                              "tail_open_times": tail,
+                              "tail_gaps_minutes": [round((tail[j]-tail[j-1])/60000,3) for j in range(1,len(tail)) if tail[j]-tail[j-1] != 60000],
+                              "forming_source_session": (data.get("forming_candle") or {}).get("source_session"),
+                              "last_price": data.get("last_price")
+                          })
+                  except Exception as e:
+                      sample[name+"_error"] = type(e).__name__+":"+str(e)[:160]
+              samples.append(sample)
+              print("ROTATION_SAMPLE="+json.dumps(sample, sort_keys=True))
+              if i < 59: time.sleep(30)
+          sessions = []
+          for s in samples:
+              sid = s.get("session_id")
+              if sid and (not sessions or sessions[-1] != sid): sessions.append(sid)
+          rotations = [s.get("normal_rotation_count") for s in samples if s.get("normal_rotation_count") is not None]
+          print("ROTATION_SUMMARY="+json.dumps({
+              "samples":len(samples),
+              "distinct_observed_sessions":len(set(x for x in (s.get("session_id") for s in samples) if x)),
+              "session_sequence":sessions,
+              "normal_rotation_count_start":rotations[0] if rotations else None,
+              "normal_rotation_count_end":rotations[-1] if rotations else None,
+              "last_sample":samples[-1]
+          }, sort_keys=True))
+          PY
