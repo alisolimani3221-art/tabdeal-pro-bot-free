@@ -174,7 +174,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     // Tabdeal intentionally rotates this public broadcast with a normal 1000
     // close and the reason "please reconnect". This is not a failed connection:
     // do not apply exponential failure backoff to an orderly server rotation.
-    const normalUpstreamRotation = closeCode === 1000 && /please\\s+reconnect/i.test(closeReason);
+    const normalUpstreamRotation = closeCode === 1000 && /please\s+reconnect/i.test(closeReason);
     const closedAt = Date.now();
     this.saveDiagnostics({
       last_close_time_ms: closedAt,
