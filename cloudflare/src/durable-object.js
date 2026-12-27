@@ -213,11 +213,14 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         const tick = e.processTick(SYMBOL, trade.price);
         if (tick) this.paperLastEvent = tick;
       }
-      if (e.halted && e.haltReason === "DATA_GAP") {
+      if (e.halted && (e.haltReason === "DATA_GAP" || e.haltReason === "DAILY_MAX_LOSS")) {
         const recoverySnapshot = this.paperSnapshot();
-        if (isServerPaperSnapshotReady(recoverySnapshot, recoverySnapshot.server_time_ms) &&
-            e.dataGapRearmBlockReason() === null) {
-          e.rearmAfterDataGap();
+        if (isServerPaperSnapshotReady(recoverySnapshot, recoverySnapshot.server_time_ms)) {
+          if (e.haltReason === "DATA_GAP" && e.dataGapRearmBlockReason() === null) {
+            e.rearmAfterDataGap();
+          } else if (e.haltReason === "DAILY_MAX_LOSS" && e.dailyResetAvailable()) {
+            e.rearmAfterDailyReset();
+          }
         }
       }
       const monotonic = performance.now();
