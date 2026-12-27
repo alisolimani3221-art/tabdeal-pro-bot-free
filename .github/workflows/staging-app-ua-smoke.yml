@@ -1,0 +1,30 @@
+name: Staging app user-agent smoke test
+
+on:
+  push:
+    branches:
+      - probe-tabdeal-public-klines-20261227
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe exact Android request headers
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, urllib.request, urllib.error
+          base="https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
+          headers={"Accept":"application/json","Cache-Control":"no-cache","User-Agent":"TabdealFuturesAnalyzer/1.166 (Android; server-only candle feed)"}
+          for path in ("/health","/v1/markets/BTC_USDT/readiness","/v1/markets/BTC_USDT/candles?interval=1m&limit=60"):
+              req=urllib.request.Request(base+path,headers=headers)
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as response:
+                      body=json.loads(response.read(250000).decode())
+                      print(json.dumps({"path":path,"status":response.status,"ready":body.get("ready"),"upstream":body.get("upstream",body.get("upstream_connected")),"contiguous":body.get("contiguous_closed_candles"),"candles":len(body.get("candles",[]))},sort_keys=True))
+              except urllib.error.HTTPError as e:
+                  print(json.dumps({"path":path,"status":e.code,"body":e.read(1000).decode("utf-8","replace")},sort_keys=True))
+          PY
