@@ -1,5 +1,7 @@
 import { SYMBOL, INTERVAL_MS, parseTradeMessage, newCandle, applyTradeToCandle, contiguousTailCount, canCertifyCompleteMinute } from "./market.js";
 import { diagnoseStream } from "./diagnostics.js";
+import { PaperTradingEngine } from "./paper-engine.js";
+import { buildPaperCandidate } from "./paper-runtime.js";
 
 const UPSTREAM_URL = "wss://api1.tabdeal.org/special_margin/broadcast/";
 const BASE_BACKOFF_MS = 5_000;
@@ -7,6 +9,7 @@ const MAX_BACKOFF_MS = 5 * 60_000;
 const REQUIRED_CANDLES = 23;
 const MAX_LIMIT = 500;
 const KEEPALIVE_ALARM_MS = 60_000;
+const PAPER_SCAN_INTERVAL_MS = 5_000;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -17,6 +20,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   constructor(ctx, env) {
     super(ctx, env);
     this.ctx = ctx; this.env = env; this.sql = ctx.storage.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS paper_engine_state (id INTEGER PRIMARY KEY CHECK(id = 1), payload TEXT NOT NULL, updated_at_ms INTEGER NOT NULL)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS candles (
       open_time_ms INTEGER PRIMARY KEY, open REAL NOT NULL, high REAL NOT NULL,
       low REAL NOT NULL, close REAL NOT NULL, volume REAL NOT NULL,
@@ -27,6 +31,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
     this.messageQueue = Promise.resolve();
+    this.paperEngine = null; this.paperRestoreError = null; this.paperLastEvent = null;
+    this.lastPaperScanMonotonicMs = 0;
     this.instanceId = crypto.randomUUID();
     this.instanceStartedAtMs = Date.now();
     this.connectionAttemptReason = "not_started";
@@ -53,6 +59,24 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         await this.ctx.storage.put("socket_diagnostics", this.diagnostics);
       } catch {
         this.lastError = "diagnostics_persist_failed";
+      }
+      const persisted = this.sql.exec("SELECT payload FROM paper_engine_state WHERE id = 1").toArray()[0];
+      if (persisted && typeof persisted.payload === "string") {
+        try {
+          this.paperEngine = PaperTradingEngine.restoreState(JSON.parse(persisted.payload));
+          if (this.paperEngine.persistedStateAgeSeconds > 120 && this.paperEngine.position) {
+            this.paperEngine.haltForDataGap(this.paperEngine.position.symbol, this.paperEngine.position.last_price);
+            this.paperEngine.haltDetail = "persisted paper position exceeded the 120-second recovery freshness limit";
+          }
+          this.persistPaperState();
+        } catch {
+          this.paperEngine = null;
+          this.paperRestoreError = "paper_state_restore_failed";
+          this.lastError = this.paperRestoreError;
+        }
+      } else {
+        this.paperEngine = new PaperTradingEngine({ capital: 8, maxTradeLossUsdt: 1, dailyLossLimitUsdt: 3, maxLeverage: 3, feeRate: 0.0005, slippageRate: 0.0002 });
+        this.persistPaperState();
       }
     });
   }
