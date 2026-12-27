@@ -34,7 +34,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       last_close_reason: null, last_close_was_clean: null, last_disconnect_cause: null,
       last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null,
       normal_rotation_count: 0, last_normal_rotation_time_ms: null };
-    this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics")]).then(([saved, diagnostics]) => {
+    this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics")]).then(async ([saved, diagnostics]) => {
       if (saved && typeof saved === "object") {
         this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
         this.lastAcceptedTradeMs = Number.isSafeInteger(saved.last_trade_time_ms) ? saved.last_trade_time_ms : null;
