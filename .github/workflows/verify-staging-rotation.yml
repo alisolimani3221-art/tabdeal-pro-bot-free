@@ -1,0 +1,34 @@
+name: Verify staging upstream rotation after deploy
+
+on:
+  push:
+    branches:
+      - cloudflare-btc-candle-ingest-design-20261225
+    paths:
+      - ".github/workflows/verify-staging-rotation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rotation-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Poll deployed staging Worker for 30 minutes
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
+          for i in $(seq 1 60); do
+            TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            HEALTH="$(curl --fail --silent --show-error --max-time 15 "$BASE/health")"
+            READY="$(curl --fail --silent --show-error --max-time 15 "$BASE/v1/markets/BTC_USDT/readiness")"
+            CANDLES="$(curl --fail --silent --show-error --max-time 15 "$BASE/v1/markets/BTC_USDT/candles?interval=1m&limit=60")"
+            echo "POST_DEPLOY_ROTATION_SAMPLE $i $TS"
+            echo "$HEALTH" | jq -c '{upstream_connected, reconnect_failures, socket_diagnostics}'
+            echo "$READY" | jq -c '{symbol, interval, contiguous_closed_candles, ready, upstream_connected, current_candle_partial, last_closed_open_time_ms, last_error}'
+            echo "$CANDLES" | jq -c '{symbol, interval, count:(.candles|length), first_open_time_ms:(.candles[0].open_time_ms), last_open_time_ms:(.candles[-1].open_time_ms)}'
+            sleep 30
+          done
