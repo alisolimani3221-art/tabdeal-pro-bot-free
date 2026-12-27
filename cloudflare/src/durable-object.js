@@ -47,11 +47,13 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         instance_id: this.instanceId,
         instance_started_at_ms: this.instanceStartedAtMs,
         instance_boot_count: (Number(this.diagnostics.instance_boot_count) || 0) + 1,
-        instance_restart_detected: Boolean(previousInstanceId && previousInstanceId !== this.instanceId),
+        instance_reconstruction_detected: Boolean(previousInstanceId && previousInstanceId !== this.instanceId),
       };
-      this.ctx.storage.put("socket_diagnostics", this.diagnostics).catch(() => {
+      try {
+        await this.ctx.storage.put("socket_diagnostics", this.diagnostics);
+      } catch {
         this.lastError = "diagnostics_persist_failed";
-      });
+      }
     });
   }
 
