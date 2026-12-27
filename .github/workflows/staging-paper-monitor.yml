@@ -1,6 +1,11 @@
 name: Staging Paper Engine Monitor
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/staging-paper-monitor.yml"
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
