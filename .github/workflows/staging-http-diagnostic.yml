@@ -1,0 +1,24 @@
+name: Staging HTTP diagnostic
+
+on:
+  push:
+    branches:
+      - probe-tabdeal-public-klines-20261227
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Capture public response status and body
+        shell: bash
+        run: |
+          set +e
+          BASE="https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
+          for PATH_PART in "/" "/health" "/v1/markets/BTC_USDT/readiness" "/v1/markets/BTC_USDT/candles?interval=1m&limit=3"; do
+            echo "=== $PATH_PART ==="
+            curl -sS -i --max-time 15 "$BASE$PATH_PART" | head -c 3000
+            echo
+          done
