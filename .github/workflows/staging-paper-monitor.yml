@@ -19,7 +19,7 @@ jobs:
     steps:
       - name: Check staging Worker, paper safety, and candle readiness
         env:
-          WORKER_URL: https://tabdeal-btc-candle-ingest-staging.alisolimani3221-art.workers.dev
+          WORKER_URL: https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev
         run: |
           node --input-type=module <<'NODE'
           const base = process.env.WORKER_URL;
