@@ -7,7 +7,6 @@ on:
       - cloudflare-btc-candle-ingest-design-20261225
     paths:
       - "cloudflare/**"
-      - ".github/workflows/cloudflare-staging-deploy.yml"
 
 jobs:
   deploy-staging:
