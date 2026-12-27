@@ -444,26 +444,34 @@ jobs:
           python - <<'PY'
           import json
           import math
+          import time
           import urllib.error
           import urllib.request
 
           base = "https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
           def get(path):
-              request = urllib.request.Request(
-                  base + path,
-                  headers={"Accept": "application/json", "Cache-Control": "no-cache", "User-Agent": "TabdealFuturesAnalyzer/1.167 (CI server-feed probe)"},
-              )
-              try:
-                  with urllib.request.urlopen(request, timeout=15) as response:
-                      if response.status != 200:
-                          raise SystemExit("Worker returned HTTP {}".format(response.status))
-                      payload = json.loads(response.read().decode("utf-8"))
-              except urllib.error.HTTPError as exc:
-                  body = exc.read().decode("utf-8", "replace")[:1000]
-                  raise SystemExit("Worker HTTP {}: {}".format(exc.code, body))
-              if not isinstance(payload, dict):
-                  raise SystemExit("Worker response is not a JSON object")
-              return payload
+              for attempt in range(3):
+                  request = urllib.request.Request(
+                      base + path,
+                      headers={"Accept": "application/json", "Cache-Control": "no-cache", "User-Agent": "TabdealFuturesAnalyzer/1.167 (CI server-feed probe)"},
+                  )
+                  try:
+                      with urllib.request.urlopen(request, timeout=15) as response:
+                          if response.status != 200:
+                              raise SystemExit("Worker returned HTTP {}".format(response.status))
+                          payload = json.loads(response.read().decode("utf-8"))
+                      if not isinstance(payload, dict):
+                          raise SystemExit("Worker response is not a JSON object")
+                      return payload
+                  except urllib.error.HTTPError as exc:
+                      body = exc.read().decode("utf-8", "replace")[:1000]
+                      if exc.code == 404 and "/snapshot" in path and attempt < 2:
+                          delay = 3 * (attempt + 1)
+                          print("Snapshot route not propagated yet; retrying in {}s".format(delay))
+                          time.sleep(delay)
+                          continue
+                      raise SystemExit("Worker HTTP {}: {}".format(exc.code, body))
+              raise SystemExit("Worker snapshot remained unavailable after retries")
 
           snapshot = get("/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500")
           if snapshot.get("symbol") != "BTC_USDT" or snapshot.get("interval") != "1m":
