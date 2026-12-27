@@ -189,9 +189,14 @@ test('keepalive alarm reconnects when the upstream trade stream is stale', async
   object.connecting = false;
   object.lastAcceptedTradeMs = Date.now() - 31_000;
   object.current = { partial: false };
+  object.sessionId = "session-stale";
+  object.instanceId = "instance-test";
 
   await object.alarm();
 
+  assert.equal(object.diagnostics.last_socket_lost_without_close_reason, "keepalive_trade_timeout");
+  assert.equal(object.diagnostics.last_socket_lost_session_id, "session-stale");
+  assert.equal(object.diagnostics.last_socket_lost_instance_id, "instance-test");
   assert.equal(closeCalls, 1);
   assert.equal(object.socket, null);
   assert.equal(object.connected, false);
@@ -309,4 +314,44 @@ test('abnormal upstream close still uses exponential failure backoff', async () 
   assert.equal(object.failures, 1);
   assert.ok(alarms[0] >= before + 5_000);
   assert.ok(alarms[0] <= before + 6_250);
+});
+
+
+test('runtime instance identity is refreshed on Durable Object reconstruction', async () => {
+  const { ctx } = makeContext();
+  const first = new BtcCandleDurableObject(ctx, {});
+  await first.restorePromise;
+  const firstId = first.diagnostics.instance_id;
+  assert.ok(firstId);
+  assert.equal(first.diagnostics.instance_reconstruction_detected, false);
+
+  const second = new BtcCandleDurableObject(ctx, {});
+  await second.restorePromise;
+  assert.notEqual(second.diagnostics.instance_id, firstId);
+  assert.equal(second.diagnostics.previous_instance_id, firstId);
+  assert.equal(second.diagnostics.instance_reconstruction_detected, true);
+  assert.equal(second.diagnostics.instance_boot_count, 2);
+});
+
+test('socket open records the trigger that caused the reconnect', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  let handlers = {};
+  globalThis.WebSocket = class {
+    constructor() { this.sent = []; handlers = {}; }
+    addEventListener(name, callback) { handlers[name] = callback; }
+    send(value) { this.sent.push(value); }
+    close() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    object.ensureConnected('test_public_read');
+    handlers.open();
+    assert.equal(object.diagnostics.last_open_reason, 'test_public_read');
+    assert.equal(object.diagnostics.last_open_instance_id, object.instanceId);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
 });
