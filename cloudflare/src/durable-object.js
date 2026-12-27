@@ -1,7 +1,7 @@
 import { SYMBOL, INTERVAL_MS, parseTradeMessage, newCandle, applyTradeToCandle, contiguousTailCount, canCertifyCompleteMinute } from "./market.js";
 import { diagnoseStream } from "./diagnostics.js";
 import { PaperTradingEngine } from "./paper-engine.js";
-import { buildPaperCandidate } from "./paper-runtime.js";
+import { buildPaperCandidate, isServerPaperSnapshotReady } from "./paper-runtime.js";
 
 const UPSTREAM_URL = "wss://api1.tabdeal.org/special_margin/broadcast/";
 const BASE_BACKOFF_MS = 5_000;
@@ -205,6 +205,12 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       if (e.position) {
         const tick = e.processTick(SYMBOL, trade.price);
         if (tick) this.paperLastEvent = tick;
+      }
+      const recoverySnapshot = this.paperSnapshot();
+      if (e.halted && e.haltReason === "DATA_GAP" &&
+          isServerPaperSnapshotReady(recoverySnapshot, recoverySnapshot.server_time_ms) &&
+          e.dataGapRearmBlockReason() === null) {
+        e.rearmAfterDataGap();
       }
       const monotonic = performance.now();
       if (!e.halted && monotonic - this.lastPaperScanMonotonicMs >= PAPER_SCAN_INTERVAL_MS) {
