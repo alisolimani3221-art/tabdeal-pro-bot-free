@@ -198,15 +198,17 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     return { symbol: SYMBOL, interval: "1m", candles: rows, forming_candle: forming, contiguous_closed_candles: contiguousTailCount(rows), last_trade_time_ms: this.lastAcceptedTradeMs, server_time_ms: Date.now(), upstream_connected: this.connected };
   }
 
-  processPaperTrade(trade, gapDetected = false) {
+  processPaperTrade(trade, { gapDetected = false, riskGapDetected = false } = {}) {
     const e = this.paperEngine;
     if (!e) return;
     try {
-      if (gapDetected && e.position) {
+      if (riskGapDetected && e.position) {
         this.paperLastEvent = e.haltForDataGap(SYMBOL, trade.price);
         this.persistPaperStateOrDisable();
         return;
       }
+      // A bounded reconnect gap invalidates new-entry history, but an existing
+      // position still follows its normal stop/target/loss rules on this fresh tick.
       if (e.position) {
         const tick = e.processTick(SYMBOL, trade.price);
         if (tick) this.paperLastEvent = tick;
