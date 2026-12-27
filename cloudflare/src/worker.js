@@ -19,6 +19,10 @@ export default {
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
       return env.BTC_CANDLES.get(id).fetch("https://do.internal/health");
     }
+    if (url.pathname === "/paper/state") {
+      const id = env.BTC_CANDLES.idFromName(SYMBOL);
+      return env.BTC_CANDLES.get(id).fetch("https://do.internal/paper/state");
+    }
     if (url.pathname === "/diagnostics") {
       // Diagnose from the stable health route so an already-running older DO
       // instance does not need to be interrupted just to expose new diagnostics.
