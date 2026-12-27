@@ -1,0 +1,49 @@
+name: Staging candle continuity soak
+
+on:
+  push:
+    branches:
+      - probe-tabdeal-public-klines-20261227
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Observe staging readiness without changing state
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, time, urllib.request, urllib.error
+          base = "https://tabdeal-btc-candle-ingest-staging.alisolimani3222.workers.dev"
+          samples=[]
+          for i in range(20):
+              sample={"index":i,"at_ms":int(time.time()*1000)}
+              for name,path in (("health","/health"),("readiness","/readiness"),("candles","/candles?limit=60")):
+                  try:
+                      req=urllib.request.Request(base+path,headers={"Accept":"application/json","Cache-Control":"no-cache"})
+                      with urllib.request.urlopen(req,timeout=12) as response:
+                          data=json.loads(response.read(250000).decode("utf-8"))
+                          sample[name+"_http"]=response.status
+                          if name=="health":
+                              sample.update({"upstream":data.get("upstream"),"last_error":data.get("last_error"),"reconnect_failures":data.get("reconnect_failures"),"close_code":(data.get("socket_diagnostics") or {}).get("last_close_code"),"close_reason":(data.get("socket_diagnostics") or {}).get("last_close_reason")})
+                          elif name=="readiness":
+                              sample.update({"ready":data.get("ready"),"contiguous":data.get("contiguous_closed_candles"),"required":data.get("required_closed_candles"),"last_closed":data.get("last_closed_open_time_ms"),"forming_partial":data.get("current_candle_partial"),"last_trade":data.get("last_accepted_trade_time_ms")})
+                          else:
+                              rows=data.get("candles") or []
+                              sample["candles_returned"]=len(rows)
+                              stamps=[x.get("open_time_ms") for x in rows if isinstance(x,dict)]
+                              sample["candles_tail_contiguous"]=bool(len(stamps)>=2 and all(stamps[k]-stamps[k-1]==60000 for k in range(1,len(stamps))))
+                  except Exception as e:
+                      sample[name+"_error"]=type(e).__name__+":"+str(e)[:120]
+              samples.append(sample)
+              print("STAGING_SOAK_SAMPLE="+json.dumps(sample,sort_keys=True))
+              if i<19: time.sleep(30)
+          ready=sum(1 for x in samples if x.get("ready") is True)
+          upstream=sum(1 for x in samples if x.get("upstream")=="connected")
+          print("STAGING_SOAK_SUMMARY="+json.dumps({"samples":len(samples),"ready_samples":ready,"upstream_connected_samples":upstream,"last":samples[-1]},sort_keys=True))
+          PY
