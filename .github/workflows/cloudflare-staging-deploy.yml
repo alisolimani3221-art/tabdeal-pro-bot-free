@@ -52,18 +52,20 @@ jobs:
             if (!response.ok) throw new Error(path + ': HTTP ' + response.status + ' ' + JSON.stringify(body));
             return body;
           }
-          let health, paper, diagnostics;
-          for (let attempt = 1; attempt <= 8; attempt++) {
+          let health, paper, diagnostics, snapshot;
+          for (let attempt = 1; attempt <= 30; attempt++) {
             try {
               health = await get('/health');
               paper = await get('/paper/state');
               diagnostics = await get('/diagnostics');
+              snapshot = await get('/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500');
               health = await get('/health');
               if (paper.available === true && paper.paper_only === true && paper.live_orders_enabled === false &&
-                  health.upstream === 'connected' && health.paper_engine?.available === true) break;
-              throw new Error('Paper engine or upstream readiness check failed: ' + JSON.stringify({paper, upstream:health.upstream, health_paper:health.paper_engine}));
+                  health.upstream === 'connected' && health.paper_engine?.available === true &&
+                  snapshot.ready === true && snapshot.upstream_connected === true && snapshot.contiguous_closed_candles >= 23) break;
+              throw new Error('Paper engine or candle readiness check failed: ' + JSON.stringify({paper, upstream:health.upstream, snapshot_ready:snapshot.ready, contiguous:snapshot.contiguous_closed_candles, snapshot_upstream:snapshot.upstream_connected}));
             } catch (error) {
-              if (attempt === 8) throw error;
+              if (attempt === 30) throw error;
               console.log('Smoke test attempt ' + attempt + ' failed: ' + error.message);
               await sleep(5000);
             }
@@ -72,6 +74,7 @@ jobs:
           if (paper.paper_only !== true || paper.live_orders_enabled !== false) throw new Error('Live-order safety invariant failed');
           if (!diagnostics.paper_engine || diagnostics.paper_engine.available !== true) throw new Error('Diagnostics does not expose the active paper engine');
           if (health.upstream !== 'connected' || health.paper_engine?.available !== true) throw new Error('Server upstream is not connected or health does not expose the active paper engine');
+          if (snapshot.ready !== true || snapshot.contiguous_closed_candles < 23 || snapshot.upstream_connected !== true) throw new Error('Server candle snapshot is not ready');
           console.log(JSON.stringify({
             paper_engine: paper.engine,
             paper_available: paper.available,
@@ -79,6 +82,8 @@ jobs:
             live_orders_enabled: paper.live_orders_enabled,
             halted: paper.halted,
             halt_reason: paper.halt_reason,
-            upstream_connected: health.upstream === 'connected'
+            upstream_connected: health.upstream === 'connected',
+            snapshot_ready: snapshot.ready,
+            contiguous_closed_candles: snapshot.contiguous_closed_candles
           }, null, 2));
           NODE
