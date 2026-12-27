@@ -27,7 +27,7 @@ jobs:
             READY="$(curl --fail --silent --show-error --max-time 15 "$BASE/v1/markets/BTC_USDT/readiness")"
             CANDLES="$(curl --fail --silent --show-error --max-time 15 "$BASE/v1/markets/BTC_USDT/candles?interval=1m&limit=60")"
             echo "POST_DEPLOY_ROTATION_SAMPLE $i $TS"
-            echo "$HEALTH" | jq -c '{upstream_connected, reconnect_failures, socket_diagnostics}'
+            echo "$HEALTH" | jq -c '{upstream_connected, reconnect_failures, socket_diagnostics: ((.socket_diagnostics // {}) | {instance_id, previous_instance_id, instance_started_at_ms, instance_boot_count, instance_reconstruction_detected, session_id, previous_session_id, last_open_reason, last_close_code, last_close_reason, normal_rotation_count, last_normal_rotation_time_ms, last_socket_lost_without_close_at_ms, last_socket_lost_without_close_reason, last_socket_lost_without_close_session_id, last_socket_lost_without_close_instance_id, last_disconnect_cause})}'
             echo "$READY" | jq -c '{symbol, interval, contiguous_closed_candles, ready, upstream_connected, current_candle_partial, last_closed_open_time_ms, last_error}'
             echo "$CANDLES" | jq -c '{symbol, interval, count:(.candles|length), first_open_time_ms:(.candles[0].open_time_ms), last_open_time_ms:(.candles[-1].open_time_ms)}'
             sleep 30
