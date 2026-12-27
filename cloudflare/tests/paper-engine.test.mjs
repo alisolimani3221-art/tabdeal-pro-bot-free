@@ -63,3 +63,51 @@ test("emergency stop is paper-only and requires explicit data-gap rearm", () => 
   assert.equal(engine.haltReason, "EMERGENCY_STOP");
   assert.throws(() => engine.rearmAfterDataGap(), /DATA_GAP/);
 });
+
+test("schema-v7 checkpoint rejects tampered accounting and future timestamps", () => {
+  const engine = new PaperTradingEngine();
+  const state = engine.exportState();
+  const badFee = structuredClone(state);
+  badFee.cash = -1;
+  assert.throws(() => PaperTradingEngine.restoreState(badFee), /invalid cash/);
+  const extra = structuredClone(state);
+  extra.unexpected = true;
+  assert.throws(() => PaperTradingEngine.restoreState(extra), /fields mismatch/);
+  const future = structuredClone(state);
+  future.state_saved_at_utc = new Date(Date.now() + 60000).toISOString();
+  assert.throws(() => PaperTradingEngine.restoreState(future), /saved timestamp/);
+});
+
+test("data gap closes an open paper position and keeps engine halted until explicit recovery", () => {
+  const engine = new PaperTradingEngine();
+  engine.processScan([eligibleLong()]);
+  const result = engine.haltForDataGap("BTC_USDT", 100.5);
+  assert.equal(result.halted, true);
+  assert.equal(result.halt_reason, "DATA_GAP");
+  assert.equal(result.trade.reason, "DATA_GAP");
+  assert.equal(engine.position, null);
+  assert.equal(engine.rearmAfterDataGap().rearmed, true);
+});
+
+test("entry pause blocks new positions without disabling existing position management", () => {
+  const engine = new PaperTradingEngine();
+  engine.setEntriesPaused(true);
+  const result = engine.processScan([eligibleLong()]);
+  assert.equal(result.open_position, null);
+  assert.equal(result.events.length, 0);
+  assert.equal(engine.entriesPaused, true);
+});
+
+test("trailing activation protects net break-even after target is reached", () => {
+  const engine = new PaperTradingEngine();
+  engine.processScan([eligibleLong()]);
+  const p = engine.position;
+  const target = p.target;
+  const event = engine.processTick("BTC_USDT", target + 0.1);
+  assert.equal(event, null);
+  assert.equal(p.trailing_active, true);
+  assert.ok(p.stop > p.entry);
+  const oldStop = p.stop;
+  engine.processTick("BTC_USDT", target + 1);
+  assert.ok(p.stop >= oldStop);
+});
