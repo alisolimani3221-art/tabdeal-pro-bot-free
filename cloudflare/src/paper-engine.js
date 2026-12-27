@@ -1,0 +1,324 @@
+"use strict";
+
+import { rankSignal } from "./strategy.js";
+
+const STOP_ATR = 3.0;
+const TARGET_ATR = 8.0;
+const MIN_NET_TARGET = 0.10;
+const MIN_NET_R = 2.0;
+
+function positive(value, name) {
+  if (typeof value === "boolean" || value === null || value === undefined) throw new TypeError(name + " must be positive");
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) throw new TypeError(name + " must be positive");
+  return n;
+}
+function utcDate(now = Date.now()) {
+  const d = now instanceof Date ? now : new Date(now);
+  if (!Number.isFinite(d.getTime())) throw new TypeError("invalid UTC clock");
+  return d.toISOString().slice(0, 10);
+}
+function timestamp(now = Date.now()) {
+  const d = now instanceof Date ? now : new Date(now);
+  if (!Number.isFinite(d.getTime())) throw new TypeError("invalid timestamp");
+  return d.toISOString();
+}
+function clone(value) { return value == null ? value : structuredClone(value); }
+
+export class PaperTradingEngine {
+  constructor({ capital = 8, riskPercent = 0.5, maxLeverage = 3,
+    feeRate = 0.0005, slippageRate = 0.0002, maxLossPercent = 3,
+    dailyLossPercent = 1, maxTradeLossUsdt = 1, dailyLossLimitUsdt = 3 } = {}) {
+    this.initialCapital = positive(capital, "capital");
+    this.cash = this.initialCapital;
+    this.riskPercent = Number(riskPercent);
+    if (!(this.riskPercent > 0 && this.riskPercent <= 0.5)) throw new TypeError("invalid legacy risk percent");
+    const lev = positive(maxLeverage, "max leverage");
+    if (!Number.isInteger(lev) || lev > 3) throw new TypeError("max leverage must be 1..3");
+    this.maxLeverage = lev;
+    this.feeRate = positive(feeRate, "fee rate");
+    if (this.feeRate > 0.05) throw new TypeError("fee rate exceeds 5 percent");
+    this.slippageRate = Number(slippageRate);
+    if (!Number.isFinite(this.slippageRate) || this.slippageRate < 0 || this.slippageRate > 0.01) throw new TypeError("invalid slippage");
+    this.maxLossPercent = positive(maxLossPercent, "max loss percent");
+    if (this.maxLossPercent > 25) throw new TypeError("invalid max loss percent");
+    this.dailyLossPercent = positive(dailyLossPercent, "daily loss percent");
+    if (this.dailyLossPercent > 1) throw new TypeError("invalid daily loss percent");
+    this.maxTradeLossUsdt = positive(maxTradeLossUsdt, "max trade loss");
+    this.dailyLossLimitUsdt = positive(dailyLossLimitUsdt, "daily loss limit");
+    this.dailyLossDate = utcDate();
+    this.dailyStartEquity = this.initialCapital;
+    this.position = null;
+    this.lastEntryCandle = null;
+    this.closedTrades = [];
+    this.scans = 0;
+    this.halted = false;
+    this.haltReason = null;
+    this.haltDetail = null;
+    this.entriesPaused = false;
+    this.evaluationAudit = { risk_checks_total: 0, risk_checks_passed: 0, duplicate_orders: 0, invalid_data_trades: 0 };
+    this.stateSavedAtUtc = timestamp();
+  }
+
+  get dailyLossFloor() { return this.dailyStartEquity - this.dailyLossLimitUsdt; }
+  get equity() {
+    if (!this.position) return this.cash;
+    const p = this.position;
+    const exit = p.last_price * (p.side === "BULLISH" ? 1 - this.slippageRate : 1 + this.slippageRate);
+    const gross = (exit - p.entry) * p.quantity * (p.side === "BULLISH" ? 1 : -1);
+    return this.cash + gross - exit * p.quantity * this.feeRate;
+  }
+  refreshDailyPeriod(now) {
+    const current = utcDate(now);
+    if (current < this.dailyLossDate && now === undefined) return;
+    if (current !== this.dailyLossDate) {
+      this.dailyLossDate = current;
+      this.dailyStartEquity = positive(this.equity, "daily starting equity");
+    }
+  }
+  exportState() {
+    return {
+      schema_version: 1, state_saved_at_utc: this.stateSavedAtUtc,
+      initial_capital: this.initialCapital, cash: this.cash,
+      risk_percent: this.riskPercent, max_leverage: this.maxLeverage,
+      fee_rate: this.feeRate, slippage_rate: this.slippageRate,
+      max_loss_percent: this.maxLossPercent, daily_loss_percent: this.dailyLossPercent,
+      daily_loss_date: this.dailyLossDate, daily_start_equity: this.dailyStartEquity,
+      max_trade_loss_usdt: this.maxTradeLossUsdt, daily_loss_limit_usdt: this.dailyLossLimitUsdt,
+      position: clone(this.position), last_entry_candle: clone(this.lastEntryCandle),
+      closed_trades: clone(this.closedTrades), scans: this.scans,
+      halted: this.halted, halt_reason: this.haltReason, halt_detail: this.haltDetail,
+      evaluation_audit: { ...this.evaluationAudit }
+    };
+  }
+  static restoreState(state) {
+    if (!state || typeof state !== "object" || Array.isArray(state) || state.schema_version !== 1) throw new TypeError("unsupported or malformed paper state");
+    const engine = new PaperTradingEngine({
+      capital: state.initial_capital, riskPercent: state.risk_percent,
+      maxLeverage: state.max_leverage, feeRate: state.fee_rate,
+      slippageRate: state.slippage_rate, maxLossPercent: state.max_loss_percent,
+      dailyLossPercent: state.daily_loss_percent,
+      maxTradeLossUsdt: state.max_trade_loss_usdt,
+      dailyLossLimitUsdt: state.daily_loss_limit_usdt
+    });
+    const finite = (v, name, allowZero = false) => {
+      if (typeof v === "boolean" || !Number.isFinite(Number(v)) || (allowZero ? Number(v) < 0 : Number(v) <= 0)) throw new TypeError("invalid " + name);
+      return Number(v);
+    };
+    engine.cash = finite(state.cash, "cash", true);
+    if (!Number.isSafeInteger(state.scans) || state.scans < 0 || typeof state.halted !== "boolean") throw new TypeError("invalid paper counters");
+    if (state.halted !== Boolean(state.halt_reason) || (!state.halted && state.halt_detail != null)) throw new TypeError("inconsistent halt state");
+    if (typeof state.daily_loss_date !== "string" || utcDate(state.daily_loss_date) !== state.daily_loss_date) throw new TypeError("invalid daily date");
+    engine.dailyLossDate = state.daily_loss_date;
+    engine.dailyStartEquity = finite(state.daily_start_equity, "daily start equity");
+    if (state.position != null) {
+      const p = state.position;
+      if (!p || !["BULLISH", "BEARISH"].includes(p.side) || !/^[A-Z0-9]+_?USDT$/.test(p.symbol || "")) throw new TypeError("invalid open position");
+      for (const k of ["entry", "last_price", "stop", "target", "quantity", "notional", "risk_budget", "risk_limit", "fees_entry", "atr", "best_price"]) finite(p[k], "position " + k, ["risk_budget", "risk_limit", "fees_entry"].includes(k));
+      if (!Number.isInteger(p.leverage) || p.leverage < 1 || p.leverage > engine.maxLeverage) throw new TypeError("invalid leverage");
+      if (Math.abs(p.notional - p.entry * p.quantity) > Math.max(1e-9, p.notional * 1e-8)) throw new TypeError("inconsistent notional");
+      if (p.side === "BULLISH" ? !(p.stop < p.entry && p.entry < p.target) : !(p.target < p.entry && p.entry < p.stop)) throw new TypeError("invalid protective levels");
+      engine.position = clone(p);
+    }
+    if (!Array.isArray(state.closed_trades) || state.closed_trades.length > 10000) throw new TypeError("invalid trade history");
+    engine.closedTrades = clone(state.closed_trades);
+    engine.scans = state.scans; engine.halted = state.halted;
+    engine.haltReason = state.halt_reason; engine.haltDetail = state.halt_detail ?? null;
+    engine.lastEntryCandle = clone(state.last_entry_candle);
+    if (state.evaluation_audit && typeof state.evaluation_audit === "object") engine.evaluationAudit = { ...state.evaluation_audit };
+    if (state.state_saved_at_utc) {
+      const saved = Date.parse(state.state_saved_at_utc);
+      if (!Number.isFinite(saved) || saved > Date.now() + 5000) throw new TypeError("invalid saved state timestamp");
+      engine.stateSavedAtUtc = new Date(saved).toISOString();
+    } else engine.stateSavedAtUtc = null;
+    if (engine.halted && engine.position) throw new TypeError("halted engine cannot retain a position");
+    return engine;
+  }
+
+  close(price, reason) {
+    const p = this.position;
+    const trigger = positive(price, "exit trigger");
+    const exit = trigger * (p.side === "BULLISH" ? 1 - this.slippageRate : 1 + this.slippageRate);
+    const gross = (exit - p.entry) * p.quantity * (p.side === "BULLISH" ? 1 : -1);
+    const exitFee = exit * p.quantity * this.feeRate;
+    this.cash += gross - exitFee;
+    const trade = { ...p, exit, exit_trigger_price: trigger,
+      gross_pnl: gross, fees_exit: exitFee, net_pnl: gross - p.fees_entry - exitFee,
+      reason, closed_at_utc: timestamp() };
+    this.closedTrades.push(trade);
+    this.position = null;
+    return { event: "CLOSED", trade };
+  }
+  activateTrailing(p, favourable) {
+    const q = p.quantity, entry = p.entry;
+    if (p.side === "BULLISH") {
+      const floor = (entry + p.fees_entry / q) / ((1 - this.slippageRate) * (1 - this.feeRate));
+      if (favourable <= floor) return false;
+      p.trailing_active = true; p.best_price = favourable;
+      p.stop = Math.max(p.stop, floor, p.best_price - p.atr);
+    } else {
+      const ceiling = (entry - p.fees_entry / q) / ((1 + this.slippageRate) * (1 + this.feeRate));
+      if (favourable >= ceiling) return false;
+      p.trailing_active = true; p.best_price = favourable;
+      p.stop = Math.min(p.stop, ceiling, p.best_price + p.atr);
+    }
+    return true;
+  }
+  ratchetTrailing(p) {
+    const q = p.quantity, entry = p.entry;
+    if (p.side === "BULLISH") {
+      const floor = (entry + p.fees_entry / q) / ((1 - this.slippageRate) * (1 - this.feeRate));
+      p.stop = Math.max(p.stop, floor, p.best_price - p.atr);
+    } else {
+      const ceiling = (entry - p.fees_entry / q) / ((1 + this.slippageRate) * (1 + this.feeRate));
+      p.stop = Math.min(p.stop, ceiling, p.best_price + p.atr);
+    }
+  }
+  processTick(symbol, price, now) {
+    if (this.halted || !this.position || String(symbol).toUpperCase() !== this.position.symbol) return null;
+    const latest = positive(price, "tick price"), p = this.position;
+    this.stateSavedAtUtc = timestamp();
+    p.last_price = latest;
+    if (p.side === "BULLISH") {
+      p.max_favorable_price = Math.max(p.max_favorable_price ?? p.entry, latest);
+      p.max_adverse_price = Math.min(p.max_adverse_price ?? p.entry, latest);
+    } else {
+      p.max_favorable_price = Math.min(p.max_favorable_price ?? p.entry, latest);
+      p.max_adverse_price = Math.max(p.max_adverse_price ?? p.entry, latest);
+    }
+    const exit = latest * (p.side === "BULLISH" ? 1 - this.slippageRate : 1 + this.slippageRate);
+    const gross = (exit - p.entry) * p.quantity * (p.side === "BULLISH" ? 1 : -1);
+    const estimatedNet = gross - p.fees_entry - exit * p.quantity * this.feeRate;
+    let event = null;
+    if (estimatedNet <= -this.maxTradeLossUsdt) event = this.close(latest, "MAX_TRADE_LOSS");
+    else if (p.side === "BULLISH") {
+      if (latest <= p.stop) event = this.close(Math.min(p.stop, latest), p.trailing_active ? "TRAILING_STOP_TICK" : "STOP_TICK");
+      else if (p.trailing_active) { p.best_price = Math.max(p.best_price, latest); this.ratchetTrailing(p); }
+      else if (latest >= p.target) this.activateTrailing(p, latest);
+    } else {
+      if (latest >= p.stop) event = this.close(Math.max(p.stop, latest), p.trailing_active ? "TRAILING_STOP_TICK" : "STOP_TICK");
+      else if (p.trailing_active) { p.best_price = Math.min(p.best_price, latest); this.ratchetTrailing(p); }
+      else if (latest <= p.target) this.activateTrailing(p, latest);
+    }
+    this.refreshDailyPeriod(now);
+    if (this.equity <= this.dailyLossFloor) {
+      if (this.position) event = this.close(latest, "DAILY_MAX_LOSS");
+      this.halted = true; this.haltReason = "DAILY_MAX_LOSS";
+      this.haltDetail = "fixed UTC daily paper loss limit reached";
+    }
+    if (!event && !this.halted) return null;
+    return { event: event?.event ?? "STOPPED", trade: event?.trade ?? null,
+      halted: this.halted, halt_reason: this.haltReason, cash: this.cash, equity: this.equity };
+  }
+
+  processScan(candidates, now) {
+    if (this.halted) return { events: [], candidates: [], equity: this.equity, cash: this.cash, open_position: null, closed_trades: this.closedTrades.length, halted: true, halt_reason: this.haltReason };
+    this.scans++; this.stateSavedAtUtc = timestamp();
+    const ranked = (Array.isArray(candidates) ? candidates : []).map(rankSignal).filter(Boolean).sort((a,b) => b.score - a.score);
+    const events = []; let closedThisScan = false;
+    if (this.position) {
+      const p = this.position;
+      const mark = (Array.isArray(candidates) ? candidates : []).find(c => c && c.symbol === p.symbol);
+      if (mark) { try { p.last_price = positive(mark.price, "mark price"); } catch {} }
+      const current = p.last_price, bar = mark || {};
+      let open, high, low;
+      try {
+        open = positive(bar.candle_open ?? current, "candle open");
+        high = positive(bar.candle_high ?? current, "candle high");
+        low = positive(bar.candle_low ?? current, "candle low");
+        if (!(low <= Math.min(open,current) && Math.max(open,current) <= high)) throw new Error("bad range");
+      } catch { open = high = low = current; }
+      const bullish = p.side === "BULLISH";
+      const hitStop = bullish ? low <= p.stop : high >= p.stop;
+      const hitTarget = bullish ? high >= p.target : low <= p.target;
+      const stopFill = bullish ? Math.min(p.stop, open) : Math.max(p.stop, open);
+      const favourable = bullish ? high : low;
+      if (hitStop) { events.push(this.close(stopFill, p.trailing_active ? "TRAILING_STOP" : "STOP")); closedThisScan = true; }
+      else if (!p.trailing_active && hitTarget) this.activateTrailing(p, favourable);
+      else if (p.trailing_active) {
+        p.best_price = bullish ? Math.max(p.best_price, favourable) : Math.min(p.best_price, favourable);
+        this.ratchetTrailing(p);
+      }
+    }
+    this.refreshDailyPeriod(now);
+    if (this.equity <= this.dailyLossFloor) {
+      if (this.position) events.push(this.close(this.position.last_price, "DAILY_MAX_LOSS"));
+      this.halted = true; this.haltReason = "DAILY_MAX_LOSS";
+      this.haltDetail = "fixed UTC daily paper loss limit reached"; closedThisScan = true;
+    }
+    if (!this.halted && !this.entriesPaused && !closedThisScan && !this.position && ranked.length && this.cash > 0) {
+      const choice = ranked.find(c => !this.lastEntryCandle || this.lastEntryCandle.symbol !== c.symbol || this.lastEntryCandle.open_time !== c.candle_open_time);
+      if (choice) {
+        const entry = choice.price * (choice.side === "BULLISH" ? 1 + this.slippageRate : 1 - this.slippageRate);
+        const stopDistance = STOP_ATR * choice.risk_range;
+        const remaining = Math.max(0, this.equity - this.dailyLossFloor);
+        const riskCash = Math.min(this.maxTradeLossUsdt, remaining * 0.75);
+        const stopFill = choice.side === "BULLISH" ? (entry - stopDistance) * (1 - this.slippageRate) : (entry + stopDistance) * (1 + this.slippageRate);
+        const riskPerUnit = Math.abs(entry - stopFill) + (entry + stopFill) * this.feeRate;
+        const targetDistance = TARGET_ATR * choice.risk_range;
+        const target = choice.side === "BULLISH" ? entry + targetDistance : entry - targetDistance;
+        const targetFill = target * (choice.side === "BULLISH" ? 1 - this.slippageRate : 1 + this.slippageRate);
+        const targetGross = choice.side === "BULLISH" ? targetFill - entry : entry - targetFill;
+        const netReward = targetGross - (entry + targetFill) * this.feeRate;
+        if (riskPerUnit > 0 && Number.isFinite(riskPerUnit) && netReward >= MIN_NET_R * riskPerUnit) {
+          let quantity = riskCash / riskPerUnit;
+          let leverage = choice.volatility_pct <= 1 ? Math.min(3, this.maxLeverage) : choice.volatility_pct <= 2 ? Math.min(2, this.maxLeverage) : 1;
+          let notional = quantity * entry;
+          const maxMargin = this.cash * 0.25;
+          if (notional / leverage > maxMargin) { quantity = maxMargin * leverage / entry; notional = quantity * entry; }
+          const netTarget = netReward * quantity;
+          const fee = notional * this.feeRate;
+          if (quantity > 0 && notional > 0 && notional / leverage <= this.cash && netTarget >= MIN_NET_TARGET && fee < this.cash && notional / leverage <= this.cash - fee) {
+            const stop = choice.side === "BULLISH" ? entry - stopDistance : entry + stopDistance;
+            const riskBudget = quantity * riskPerUnit;
+            const riskOk = Number.isFinite(riskBudget) && riskBudget > 0 && riskBudget <= riskCash + Math.max(1e-12, riskCash * 1e-9) && leverage <= this.maxLeverage && (choice.side === "BULLISH" ? stop < entry && entry < target : target < entry && entry < stop);
+            this.evaluationAudit.risk_checks_total++;
+            if (riskOk) {
+              this.evaluationAudit.risk_checks_passed++;
+              this.cash -= fee;
+              this.position = {
+                symbol: choice.symbol, side: choice.side, entry, last_price: choice.price,
+                stop, target, quantity, notional, leverage, risk_budget: riskBudget,
+                risk_limit: riskCash, entry_audit_version: 1, entry_data_validated: true,
+                entry_candle_open_time: String(choice.candle_open_time),
+                entry_zone_type: choice.zone_type, entry_zone_low: choice.zone_low,
+                entry_zone_high: choice.zone_high, entry_zone_distance_atr: choice.zone_distance_atr,
+                entry_zone_pivot_open_time: choice.zone_pivot_open_time,
+                fees_entry: fee, score: choice.score, atr: choice.risk_range,
+                trailing_active: false, best_price: choice.price,
+                max_favorable_price: entry, max_adverse_price: entry,
+                initial_stop_distance: stopDistance, entry_time_utc: timestamp()
+              };
+              this.lastEntryCandle = { symbol: choice.symbol, open_time: choice.candle_open_time };
+              events.push({ event: "OPENED", position: clone(this.position) });
+            }
+          }
+        }
+      }
+    }
+    return { events, candidates: ranked, equity: this.equity, cash: this.cash,
+      open_position: clone(this.position), closed_trades: this.closedTrades.length,
+      halted: this.halted, halt_reason: this.haltReason };
+  }
+  emergencyClose(detail = "operator requested emergency stop") {
+    this.halted = true; this.haltReason = "EMERGENCY_STOP";
+    this.haltDetail = String(detail).replace(/\s+/g, " ").slice(0, 240) || "unspecified emergency stop";
+    return this.position ? this.close(this.position.last_price, "EMERGENCY_STOP") : { event: "STOPPED", trade: null };
+  }
+  haltForDataGap(symbol, price) {
+    if (this.halted || !this.position || String(symbol).toUpperCase() !== this.position.symbol) return null;
+    this.position.last_price = positive(price, "reconnect tick");
+    this.halted = true; this.haltReason = "DATA_GAP";
+    this.haltDetail = "market data gap; position flattened at first fresh reconnect tick";
+    const closed = this.close(price, "DATA_GAP");
+    return { ...closed, halted: true, halt_reason: this.haltReason, cash: this.cash, equity: this.equity };
+  }
+  rearmAfterDataGap() {
+    if (!this.halted || this.haltReason !== "DATA_GAP" || this.position) throw new Error("DATA_GAP recovery is not available");
+    if (utcDate() < this.dailyLossDate) throw new Error("UTC clock rollback");
+    this.refreshDailyPeriod();
+    if (this.cash <= this.dailyLossFloor) { this.haltReason = "DAILY_MAX_LOSS"; throw new Error("daily loss limit remains active"); }
+    this.halted = false; this.haltReason = null; this.haltDetail = null;
+    return { halted: false, rearmed: true, recovery: "fresh_continuous_market_history", live_order_submitted: false };
+  }
+}
