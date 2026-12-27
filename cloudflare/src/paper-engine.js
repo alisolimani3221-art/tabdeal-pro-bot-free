@@ -380,7 +380,7 @@ export class PaperTradingEngine {
     if (!this.halted || this.haltReason !== "DATA_GAP" || this.position) throw new Error("DATA_GAP recovery is not available");
     if (utcDate() < this.dailyLossDate) throw new Error("UTC clock rollback");
     this.refreshDailyPeriod();
-    if (this.cash <= this.dailyLossFloor) { this.haltReason = "DAILY_MAX_LOSS"; throw new Error("daily loss limit remains active"); }
+    if (this.cash <= this.dailyLossFloor) { this.haltReason = "DAILY_MAX_LOSS"; this.haltDetail = "UTC daily paper loss limit remains active"; throw new Error("daily loss limit remains active"); }
     this.halted = false; this.haltReason = null; this.haltDetail = null;
     return { halted: false, rearmed: true, recovery: "fresh_continuous_market_history", live_order_submitted: false };
   }
