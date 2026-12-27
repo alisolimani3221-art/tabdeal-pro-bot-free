@@ -42,3 +42,38 @@ test("generic analyzer rejects non-finite and malformed OHLC rows", () => {
   bad[3].low = 102;
   assert.throws(() => analyzeKlines(bad), /inconsistent/);
 });
+
+
+import { rankSignal, prepareLiveMarketSnapshot } from "../src/strategy.js";
+
+function eligibleLong() {
+  return { symbol: "BTC_USDT", signal: "BULLISH", price: 101, signal_price: 101,
+    sma10: 100, sma20: 99, rsi14: 56, atr14: 0.8, closed_candles: 23,
+    candle_open_time: 1_500_000, zone_confirmed: true, zone_rejection: true,
+    zone_type: "DEMAND", zone_low: 100.2, zone_high: 100.6,
+    zone_distance_atr: 0.5, zone_pivot_open_time: 1_440_000 };
+}
+
+test("paper entry gate accepts only a fully confirmed 1m demand retest", () => {
+  const ranked = rankSignal(eligibleLong());
+  assert.equal(ranked.side, "BULLISH");
+  assert.equal(ranked.symbol, "BTC_USDT");
+  assert.equal(ranked.risk_range, 0.8);
+  assert.ok(Number.isFinite(ranked.score));
+});
+
+test("paper entry gate fails closed for missing zone rejection or wrong SMA order", () => {
+  const noRejection = eligibleLong();
+  noRejection.zone_rejection = false;
+  assert.equal(rankSignal(noRejection), null);
+  const counterTrend = eligibleLong();
+  counterTrend.sma10 = 98;
+  assert.equal(rankSignal(counterTrend), null);
+});
+
+test("live mark does not overwrite the closed-candle signal price", () => {
+  const snapshot = prepareLiveMarketSnapshot(eligibleLong(), 102.5);
+  assert.equal(snapshot.signal_price, 101);
+  assert.equal(snapshot.price, 102.5);
+  assert.equal(snapshot.candle_high, 102.5);
+});
