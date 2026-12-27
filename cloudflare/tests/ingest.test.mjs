@@ -270,3 +270,43 @@ test('read-only candle API exposes the live forming bucket separately from close
   assert.equal(readiness.last_price, 101.5);
   assert.equal(readiness.upstream_connected, true);
 });
+
+
+test('orderly Tabdeal reconnect request uses short rotation delay without increasing failure backoff', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+  object.failures = 4;
+  const before = Date.now();
+
+  object.handleSocketClose(socket, { code: 1000, reason: 'please reconnect', wasClean: true });
+
+  assert.equal(object.connected, false);
+  assert.equal(object.failures, 4);
+  assert.equal(object.diagnostics.last_disconnect_cause, 'upstream_requested_rotation');
+  assert.equal(object.diagnostics.normal_rotation_count, 1);
+  assert.ok(alarms[0] >= before + 1_000);
+  assert.ok(alarms[0] <= before + 1_500);
+});
+
+test('abnormal upstream close still uses exponential failure backoff', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+  object.failures = 0;
+  const before = Date.now();
+
+  object.handleSocketClose(socket, { code: 1006, reason: '', wasClean: false });
+
+  assert.equal(object.failures, 1);
+  assert.ok(alarms[0] >= before + 5_000);
+  assert.ok(alarms[0] <= before + 6_250);
+});
