@@ -71,7 +71,7 @@ jobs:
           if (paper.available !== true) throw new Error('Paper engine is not available');
           if (paper.paper_only !== true || paper.live_orders_enabled !== false) throw new Error('Live-order safety invariant failed');
           if (!diagnostics.paper_engine || diagnostics.paper_engine.available !== true) throw new Error('Diagnostics does not expose the active paper engine');
-if (health.upstream !== 'connected' || health.paper_engine?.available !== true) throw new Error('Server upstream is not connected or health does not expose the active paper engine');
+          if (health.upstream !== 'connected' || health.paper_engine?.available !== true) throw new Error('Server upstream is not connected or health does not expose the active paper engine');
           console.log(JSON.stringify({
             paper_engine: paper.engine,
             paper_available: paper.available,
