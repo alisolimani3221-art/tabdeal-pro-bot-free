@@ -90,10 +90,26 @@ test('diagnostics are served from the stable health route for a live DO instance
 });
 
 test('public API rejects non-GET methods consistently', async () => {
-  for (const path of ['/health', '/diagnostics', '/v1/markets/BTC_USDT/candles?interval=1m', '/v1/markets/BTC_USDT/readiness', '/v1/markets/BTC_USDT/snapshot?interval=1m']) {
+  for (const path of ['/health', '/paper/state', '/diagnostics', '/v1/markets/BTC_USDT/candles?interval=1m', '/v1/markets/BTC_USDT/readiness', '/v1/markets/BTC_USDT/snapshot?interval=1m']) {
     const response = await worker.fetch(new Request('https://worker.invalid' + path, { method: 'POST' }), {});
     assert.equal(response.status, 405);
     assert.equal(response.headers.get('allow'), 'GET');
     assert.deepEqual(await response.json(), { error: 'method_not_allowed', allowed: ['GET'] });
   }
+});
+
+test('paper state endpoint is a read-only proxy to the Durable Object', async () => {
+  const forwarded = [];
+  const status = { engine:"server_paper_v1", available:true, paper_only:true, live_orders_enabled:false, cash_usdt:8 };
+  const env = { BTC_CANDLES: {
+    idFromName: (name) => name,
+    get: () => ({ fetch: async (url) => {
+      forwarded.push(url);
+      return new Response(JSON.stringify(status), { headers:{'content-type':'application/json'} });
+    } }),
+  } };
+  const response = await worker.fetch(new Request('https://worker.invalid/paper/state'), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(forwarded, ['https://do.internal/paper/state']);
+  assert.deepEqual(await response.json(), status);
 });
