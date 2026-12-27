@@ -176,3 +176,73 @@ export function analyzeLiveOneMinute(candles) {
   if (!Array.isArray(candles)) return analyzeKlines(candles, CANDLE_INTERVAL_MS, 0);
   return analyzeKlines(candles.slice(-24), CANDLE_INTERVAL_MS, 0);
 }
+
+
+function positive(value) {
+  if (typeof value === "boolean" || value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+// Direct port of paper_trader.rank_signal. This is the final entry gate;
+// 5m/15m confirmations are intentionally not consulted.
+export function rankSignal(technical) {
+  if (!technical || typeof technical !== "object" || Array.isArray(technical)) return null;
+  const signal = technical.signal;
+  if (signal !== "BULLISH" && signal !== "BEARISH") return null;
+  if (!Number.isSafeInteger(technical.closed_candles) || technical.closed_candles < 23) return null;
+  const candleOpenTime = technical.candle_open_time;
+  if (!Number.isSafeInteger(candleOpenTime) || candleOpenTime <= 0) return null;
+  const symbol = String(technical.symbol ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9]+_?USDT$/.test(symbol)) return null;
+
+  const price = positive(technical.price);
+  const signalPrice = positive(technical.signal_price ?? technical.price);
+  const sma10 = positive(technical.sma10), sma20 = positive(technical.sma20);
+  const atr = positive(technical.atr14);
+  if ([price, signalPrice, sma10, sma20, atr].some(v => v === null) ||
+      typeof technical.rsi14 === "boolean") return null;
+  const rsi = Number(technical.rsi14);
+  if (!Number.isFinite(rsi) || rsi < 0 || rsi > 100) return null;
+  if (signal === "BULLISH" && sma10 <= sma20) return null;
+  if (signal === "BEARISH" && sma10 >= sma20) return null;
+
+  const zoneType = signal === "BULLISH" ? "DEMAND" : "SUPPLY";
+  if (technical.zone_confirmed !== true || technical.zone_rejection !== true ||
+      technical.zone_type !== zoneType) return null;
+  const zoneLow = positive(technical.zone_low), zoneHigh = positive(technical.zone_high);
+  const zoneDistance = Number(technical.zone_distance_atr);
+  const pivotTime = technical.zone_pivot_open_time;
+  if (zoneLow === null || zoneHigh === null || zoneLow >= zoneHigh ||
+      !Number.isFinite(zoneDistance) || zoneDistance < 0 || zoneDistance > 1 ||
+      !Number.isSafeInteger(pivotTime) || pivotTime <= 0 || pivotTime >= candleOpenTime) return null;
+  const boundary = signal === "BULLISH" ? zoneHigh : zoneLow;
+  if ((signal === "BULLISH" && signalPrice <= zoneHigh) ||
+      (signal === "BEARISH" && signalPrice >= zoneLow)) return null;
+  const measuredDistance = Math.abs(signalPrice - boundary) / atr;
+  if (!Number.isFinite(measuredDistance) || measuredDistance > 1 ||
+      Math.abs(measuredDistance - zoneDistance) > 0.15) return null;
+  const volatilityPct = atr / price * 100;
+  if (!Number.isFinite(volatilityPct) || volatilityPct > 2) return null;
+  if (signal === "BULLISH" && !(signalPrice > sma10 && rsi > 50 && rsi < 70)) return null;
+  if (signal === "BEARISH" && !(signalPrice < sma10 && rsi > 30 && rsi < 50)) return null;
+  const trendStrength = Math.abs(sma10 - sma20) / price * 100;
+  const momentumStrength = Math.abs(rsi - 50) / 18;
+  const score = trendStrength * 10 + momentumStrength - volatilityPct * 0.5;
+  if (!Number.isFinite(score)) return null;
+  return { symbol, side: signal, price, risk_range: atr, signal_atr: atr, rsi,
+    candle_open_time: candleOpenTime, zone_type: zoneType, zone_low: zoneLow,
+    zone_high: zoneHigh, zone_distance_atr: measuredDistance,
+    zone_pivot_open_time: pivotTime, volatility_pct: volatilityPct, score };
+}
+
+export function prepareLiveMarketSnapshot(technical, livePrice) {
+  if (!technical || typeof technical !== "object" || Array.isArray(technical)) {
+    throw new TypeError("technical snapshot must be an object");
+  }
+  const price = positive(livePrice);
+  const signalPrice = positive(technical.signal_price ?? technical.price);
+  if (price === null || signalPrice === null) throw new TypeError("invalid live market price");
+  return { ...technical, signal_price: signalPrice, price,
+    candle_open: price, candle_high: price, candle_low: price };
+}
