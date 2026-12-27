@@ -12,7 +12,9 @@ export function isServerPaperSnapshotReady(payload, now = Date.now()) {
       payload.interval !== "1m" || payload.upstream_connected !== true ||
       !Array.isArray(payload.candles) || payload.candles.length < 23 ||
       !payload.forming_candle || payload.forming_candle.partial !== false) return false;
-  const rows = payload.candles;
+  // Only the active 23-candle decision window must be contiguous. Older
+  // reconnect gaps outside that window are historical and must not block recovery.
+  const rows = payload.candles.slice(-23);
   const times = rows.map(candleTime);
   if (times.some(t => t === null)) return false;
   for (let i = 1; i < times.length; i++) if (times[i] - times[i-1] !== 60_000) return false;
