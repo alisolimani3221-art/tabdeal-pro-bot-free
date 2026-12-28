@@ -873,3 +873,32 @@ test('scheduled tick drains accepted primary messages before deciding the stream
     else globalThis.WebSocket = originalWebSocket;
   }
 });
+
+
+test('retires a backup socket whose WebSocket handshake never opens', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const now = 1_800_000_000_000;
+  const originalNow = Date.now;
+  let closeArgs = null;
+  object.connected = true;
+  object.socket = {};
+  object.connectionOpenedAtMs = now - 1_000;
+  object.primaryLastTradeMs = now;
+  object.backupSocket = { close: (...args) => { closeArgs = args; } };
+  object.backupConnected = false;
+  object.backupConnectStartedAtMs = now - 31_000;
+  Date.now = () => now;
+  try {
+    await object.alarm();
+  } finally {
+    Date.now = originalNow;
+  }
+  assert.deepEqual(closeArgs, [1011, 'backup_handshake_timeout']);
+  assert.equal(object.backupSocket, null);
+  assert.equal(object.backupConnected, false);
+  assert.equal(object.backupConnectStartedAtMs, null);
+  assert.ok(object.backupNextAttemptAtMs > now);
+  assert.equal(object.diagnostics.backup_last_error, 'backup_handshake_timeout');
+});
