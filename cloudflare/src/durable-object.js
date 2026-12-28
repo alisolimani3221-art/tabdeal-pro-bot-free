@@ -162,7 +162,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         });
         if (this.backupSocket) {
           if (this.backupSessionId) {
-            this.streamSessions.close(this.backupSessionId, Math.min(Date.now(), this.backupLastTradeMs + 30_000));
+            this.streamSessions.close(this.backupSessionId, Math.min(Date.now(),
+              (Number.isSafeInteger(this.backupLastTradeMs) ? this.backupLastTradeMs : this.backupOpenedAtMs) + 30_000));
             await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
           }
           try { this.backupSocket.close(1011, "primary_stale"); } catch {}
@@ -557,7 +558,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (this.backupSocket && this.backupConnected &&
         (!Number.isSafeInteger(this.backupLastTradeMs) || alarmNow - this.backupLastTradeMs > 30_000)) {
       if (this.backupSessionId) {
-        this.streamSessions.close(this.backupSessionId, Math.min(alarmNow, this.backupLastTradeMs + 30_000));
+        this.streamSessions.close(this.backupSessionId, Math.min(alarmNow,
+          (Number.isSafeInteger(this.backupLastTradeMs) ? this.backupLastTradeMs : this.backupOpenedAtMs) + 30_000));
         await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
       }
       try { this.backupSocket.close(1011, "backup_trade_timeout"); } catch {}
