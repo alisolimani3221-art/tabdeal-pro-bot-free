@@ -825,6 +825,7 @@ test('out-of-order backup trades cannot roll back backup freshness', async () =>
 });
 
 
+// Keep watchdog ordering deterministic when stream callbacks are queued.
 test('scheduled tick drains accepted primary messages before deciding the stream is stale', async () => {
   const { ctx } = makeContext();
   const originalWebSocket = globalThis.WebSocket;
