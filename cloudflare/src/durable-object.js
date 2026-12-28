@@ -32,7 +32,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     )`);
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
     this.backupSocket = null; this.backupConnected = false; this.backupSessionId = null;
-    this.backupOpenedAtMs = null; this.backupLastTradeMs = null;
+    this.backupOpenedAtMs = null; this.backupLastTradeMs = null; this.backupConnectStartedAtMs = null;
     this.backupFailures = 0; this.backupNextAttemptAtMs = 0;
     this.primaryLastTradeMs = null;
     this.streamSessions = new StreamSessionTracker();
@@ -412,9 +412,11 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     try {
       socket = new WebSocket(UPSTREAM_URL);
       this.backupSocket = socket;
+      this.backupConnectStartedAtMs = Date.now();
       socket.addEventListener("open", () => {
         if (this.backupSocket !== socket) { try { socket.close(1000, "superseded_backup"); } catch {} return; }
         this.backupConnected = true;
+        this.backupConnectStartedAtMs = null;
         this.backupFailures = 0;
         this.backupNextAttemptAtMs = 0;
         this.backupOpenedAtMs = Date.now();
@@ -466,12 +468,14 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.backupSessionId = null;
         this.backupOpenedAtMs = null;
         this.backupLastTradeMs = null;
+        this.backupConnectStartedAtMs = null;
         this.saveDiagnostics({ backup_close_time_ms: closedAt, backup_close_code: Number.isInteger(event.code) ? event.code : null });
         this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
       });
     } catch (error) {
       this.backupSocket = null;
       this.backupConnected = false;
+      this.backupConnectStartedAtMs = null;
       this.scheduleBackupReconnect();
       this.saveDiagnostics({ backup_last_error: "constructor:" + (error?.name || "Error") });
     }
@@ -586,6 +590,18 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     await this.restorePromise;
     const alarmNow = Date.now();
     this.saveDiagnostics({ last_alarm_time_ms: alarmNow, alarm_count: this.diagnostics.alarm_count + 1 });
+    // A socket constructor can succeed while its handshake silently stalls.
+    // Bound this pre-open state too, or backupSocket can block all retries.
+    if (this.backupSocket && !this.backupConnected &&
+        Number.isSafeInteger(this.backupConnectStartedAtMs) &&
+        alarmNow - this.backupConnectStartedAtMs > 30_000) {
+      const stalledSocket = this.backupSocket;
+      this.backupSocket = null;
+      this.backupConnectStartedAtMs = null;
+      this.scheduleBackupReconnect();
+      try { stalledSocket.close(1011, "backup_handshake_timeout"); } catch {}
+      this.saveDiagnostics({ backup_last_error: "backup_handshake_timeout", backup_closed_at_ms: alarmNow });
+    }
     if (this.backupSocket && this.backupConnected &&
         (!Number.isSafeInteger(this.backupLastTradeMs) || alarmNow - this.backupLastTradeMs > 30_000)) {
       if (this.backupSessionId) {
