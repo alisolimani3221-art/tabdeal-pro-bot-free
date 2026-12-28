@@ -488,7 +488,8 @@ test('watchdog promotes a fresh backup instead of invalidating the current candl
   object.backupOpenedAtMs = now - 60_000;
   object.backupLastTradeMs = now - 500;
   object.streamSessions.open('backup-watchdog', now - 60_000);
-  object.lastAcceptedTradeMs = now - 31_000;
+  object.primaryLastTradeMs = now - 31_000;
+  object.lastAcceptedTradeMs = now - 500;
   object.current = { partial: false };
 
   await object.alarm();
@@ -721,4 +722,47 @@ test('late unique backup print refines OHLCV without moving the latest close bac
   assert.equal(object.current.close, 90010);
   assert.equal(object.current.volume, 0.02);
   assert.equal(object.current.partial, false);
+});
+
+
+test('scheduled tick promotes fresh backup even while global feed freshness is current', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  globalThis.WebSocket = class {
+    constructor() {}
+    addEventListener() {}
+    close() {}
+    send() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    const primary = { close() {} };
+    const backup = { close() {} };
+    const now = Date.now();
+    object.socket = primary;
+    object.connected = true;
+    object.sessionId = "tick-primary";
+    object.connectionOpenedAtMs = now - 240_000;
+    object.primaryLastTradeMs = now - 31_000;
+    object.backupSocket = backup;
+    object.backupConnected = true;
+    object.backupSessionId = "tick-backup";
+    object.backupOpenedAtMs = now - 60_000;
+    object.backupLastTradeMs = now - 500;
+    object.lastAcceptedTradeMs = now - 500;
+    object.streamSessions.open("tick-primary", now - 240_000);
+    object.streamSessions.open("tick-backup", now - 60_000);
+
+    const response = await object.fetch(new Request("https://do.internal/tick"));
+
+    assert.equal(response.status, 200);
+    assert.equal(object.socket, backup);
+    assert.equal(object.sessionId, "tick-backup");
+    assert.equal(object.primaryLastTradeMs, now - 500);
+    assert.equal(object.connected, true);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
 });
