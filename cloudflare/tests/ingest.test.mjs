@@ -206,6 +206,7 @@ test('keepalive alarm preserves a fresh upstream socket and schedules the next w
   object.connecting = false;
   object.lastAcceptedTradeMs = Date.now();
   object.primaryLastTradeMs = object.lastAcceptedTradeMs;
+  object.connectionOpenedAtMs = object.lastAcceptedTradeMs;
 
   await object.alarm();
 
@@ -273,6 +274,8 @@ test('alarm diagnostics count and timestamp survive reconstruction', async () =>
   object.socket = { close() {} };
   object.connected = true;
   object.lastAcceptedTradeMs = Date.now();
+  object.primaryLastTradeMs = object.lastAcceptedTradeMs;
+  object.connectionOpenedAtMs = object.lastAcceptedTradeMs;
   await object.alarm();
   await new Promise((resolve) => setImmediate(resolve));
 
