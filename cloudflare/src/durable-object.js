@@ -449,7 +449,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         if (this.backupSocket !== socket) return;
         const closedAt = Date.now();
         if (this.backupSessionId) {
-          this.streamSessions.close(this.backupSessionId, closedAt);
+          const lastVerified = Number.isSafeInteger(this.backupLastTradeMs) ? this.backupLastTradeMs : this.backupOpenedAtMs;
+          this.streamSessions.close(this.backupSessionId, Math.min(closedAt, lastVerified + 30_000));
           this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
         }
         const orderlyBackupRotation = Number.isInteger(event.code) && event.code === 1000 && /please\s+reconnect/i.test(String(event.reason || ""));
@@ -516,7 +517,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     const normalUpstreamRotation = closeCode === 1000 && /please\s+reconnect/i.test(closeReason);
     const closedAt = Date.now();
     if (this.sessionId) {
-      this.streamSessions.close(this.sessionId, closedAt);
+      const lastVerified = Number.isSafeInteger(this.lastAcceptedTradeMs) ? this.lastAcceptedTradeMs : this.connectionOpenedAtMs;
+      this.streamSessions.close(this.sessionId, Math.min(closedAt, lastVerified + 30_000));
       this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
     }
     this.saveDiagnostics({
