@@ -110,6 +110,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     // Cloudflare outbound WebSockets only prevent DO eviction for a bounded
     // period, so the minute cron must be able to detect and replace stale sockets.
     if (url.pathname === "/tick" && this.connected && this.socket) {
+      // Process every message already accepted from either stream before the
+      // watchdog evaluates freshness or promotes the shadow connection.
+      await this.messageQueue;
       const activityReference = Number.isSafeInteger(this.primaryLastTradeMs)
         ? this.primaryLastTradeMs : this.connectionOpenedAtMs;
       if (Number.isSafeInteger(activityReference) && Date.now() - activityReference > 30_000) {
