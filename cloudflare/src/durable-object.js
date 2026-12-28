@@ -167,7 +167,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
               (Number.isSafeInteger(this.backupLastTradeMs) ? this.backupLastTradeMs : this.backupOpenedAtMs) + 30_000));
             await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
           }
-          try { this.backupSocket.close(1011, "primary_stale"); } catch {}
+          this.scheduleBackupReconnect();
+          this.scheduleBackupReconnect();
+        try { this.backupSocket.close(1011, "primary_stale"); } catch {}
           this.backupSocket = null;
           this.backupConnected = false;
           this.backupSessionId = null;
@@ -580,6 +582,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           (Number.isSafeInteger(this.backupLastTradeMs) ? this.backupLastTradeMs : this.backupOpenedAtMs) + 30_000));
         await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
       }
+      this.scheduleBackupReconnect();
       try { this.backupSocket.close(1011, "backup_trade_timeout"); } catch {}
       this.saveDiagnostics({ backup_last_error: "backup_trade_timeout", backup_closed_at_ms: alarmNow });
       this.backupSocket = null;
@@ -652,7 +655,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       }
       if (this.backupSocket) {
         if (this.backupSessionId) {
-          this.streamSessions.close(this.backupSessionId, Math.min(Date.now(), this.backupLastTradeMs + 30_000));
+          this.streamSessions.close(this.backupSessionId, Math.min(Date.now(),
+            (Number.isSafeInteger(this.backupLastTradeMs) ? this.backupLastTradeMs : this.backupOpenedAtMs) + 30_000));
           await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
         }
         try { this.backupSocket.close(1011, "primary_stale"); } catch {}
