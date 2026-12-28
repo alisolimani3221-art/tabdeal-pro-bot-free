@@ -501,6 +501,31 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
         return;
       }
+      const backupFresh = this.backupSocket && this.backupConnected &&
+        Number.isSafeInteger(this.backupLastTradeMs) && Date.now() - this.backupLastTradeMs <= 30_000;
+      if (backupFresh) {
+        const stalePrimary = this.socket;
+        if (this.sessionId) {
+          this.streamSessions.close(this.sessionId, Date.now());
+          await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+        }
+        this.socket = this.backupSocket;
+        this.sessionId = this.backupSessionId;
+        this.connectionOpenedAtMs = this.backupOpenedAtMs;
+        this.backupSocket = null;
+        this.backupSessionId = null;
+        this.backupOpenedAtMs = null;
+        this.backupLastTradeMs = null;
+        this.backupConnected = false;
+        this.connected = true;
+        this.connecting = false;
+        this.reconnectPending = false;
+        this.saveDiagnostics({ last_disconnect_cause: "primary_trade_timeout_backup_promoted",
+          promoted_backup_at_ms: Date.now(), promoted_session_id: this.sessionId });
+        try { stalePrimary.close(1011, "primary_trade_timeout"); } catch {}
+        this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
+        return;
+      }
       this.lastError = "upstream_trade_timeout";
       const staleSocket = this.socket;
       this.saveDiagnostics({
@@ -522,6 +547,10 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         await this.ctx.storage.put("current_candle", this.current);
       }
       if (this.backupSocket) {
+        if (this.backupSessionId) {
+          this.streamSessions.close(this.backupSessionId, Date.now());
+          await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+        }
         try { this.backupSocket.close(1011, "primary_stale"); } catch {}
         this.backupSocket = null;
         this.backupConnected = false;
