@@ -147,7 +147,8 @@ class WorkerShadowMonitor:
                 ])
             validated = validate_closed_candles(
                 normalized_rows, server_now_ms, interval_ms=60_000, limit=MAX_CANDLES
-            )            comparison = {
+            )
+            comparison = {
                 "local_overlap_count": 0,
                 "local_match_count": 0,
                 "local_mismatch_count": 0,
