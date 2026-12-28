@@ -94,6 +94,34 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   async fetch(request) {
     await this.restorePromise;
     const url = new URL(request.url);
+    // A scheduled tick is an independent watchdog: do not trust the in-memory
+    // connected flag if the upstream has stopped delivering valid BTC trades.
+    // Cloudflare outbound WebSockets only prevent DO eviction for a bounded
+    // period, so the minute cron must be able to detect and replace stale sockets.
+    if (url.pathname === "/tick" && this.connected && this.socket) {
+      const activityReference = Number.isSafeInteger(this.lastAcceptedTradeMs)
+        ? this.lastAcceptedTradeMs : this.connectionOpenedAtMs;
+      if (Number.isSafeInteger(activityReference) && Date.now() - activityReference > 30_000) {
+        const staleSocket = this.socket;
+        this.socket = null;
+        this.connected = false;
+        this.connecting = false;
+        this.reconnectPending = true;
+        if (this.current) {
+          this.current.partial = true;
+          await this.ctx.storage.put("current_candle", this.current);
+        }
+        this.saveDiagnostics({
+          last_disconnect_cause: "scheduled_watchdog_trade_timeout",
+          last_socket_lost_without_close_at_ms: Date.now(),
+          last_socket_lost_without_close_reason: "no_valid_trade_within_30s",
+          last_socket_lost_session_id: this.sessionId,
+          last_socket_lost_instance_id: this.instanceId,
+        });
+        try { staleSocket.close(1011, "scheduled_trade_timeout"); } catch {}
+        this.scheduleReconnect();
+      }
+    }
     // Record which request path caused a new socket to be created.
     this.ensureConnected(url.pathname === "/tick" ? "scheduled_tick" : `public_fetch:${url.pathname}`);
     if (url.pathname === "/tick") return json({ ok: true, state: this.connected ? "connected" : this.connecting ? "connecting" : "reconnecting" });

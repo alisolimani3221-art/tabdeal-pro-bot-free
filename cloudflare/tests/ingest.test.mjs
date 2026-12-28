@@ -387,3 +387,44 @@ test('socket open records the trigger that caused the reconnect', async () => {
     else globalThis.WebSocket = originalWebSocket;
   }
 });
+
+
+test('scheduled tick replaces a connected socket that has stopped producing valid trades', async () => {
+  const { ctx, alarms } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  let constructed = 0;
+  globalThis.WebSocket = class {
+    constructor() { constructed += 1; }
+    addEventListener() {}
+    close() {}
+    send() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    let oldCloseCalls = 0;
+    object.socket = { close() { oldCloseCalls += 1; } };
+    object.connected = true;
+    object.connecting = false;
+    object.lastAcceptedTradeMs = Date.now() - 31_000;
+    object.current = { partial: false };
+    object.sessionId = "stale-session";
+
+    const response = await object.fetch(new Request("https://do.internal/tick"));
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(oldCloseCalls, 1);
+    assert.equal(constructed, 1);
+    assert.equal(object.connected, false);
+    assert.equal(object.connecting, true);
+    assert.equal(object.current.partial, true);
+    assert.equal(object.diagnostics.last_disconnect_cause, "scheduled_watchdog_trade_timeout");
+    assert.equal(object.diagnostics.last_socket_lost_session_id, "stale-session");
+    assert.equal(body.state, "connecting");
+    assert.equal(alarms.length, 1);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});

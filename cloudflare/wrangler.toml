@@ -3,7 +3,7 @@ main = "src/index.js"
 compatibility_date = "2026-12-25"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *"]
 
 [[durable_objects.bindings]]
 name = "BTC_CANDLES"
