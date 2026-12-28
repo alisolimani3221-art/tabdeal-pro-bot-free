@@ -1,0 +1,31 @@
+name: Stream coverage tests
+
+on:
+  pull_request:
+    paths:
+      - "cloudflare/src/stream-coverage.js"
+      - "cloudflare/src/stream-sessions.js"
+      - "cloudflare/tests/stream-coverage.test.mjs"
+      - "cloudflare/tests/stream-sessions.test.mjs"
+      - "cloudflare/src/durable-object.js"
+      - "cloudflare/tests/ingest.test.mjs"
+      - "cloudflare/package.json"
+      - ".github/workflows/stream-coverage-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts
+      - run: npm run check
+      - run: npm test
