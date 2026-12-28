@@ -31,6 +31,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       source_session TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('complete'))
     )`);
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
+    this.backupSocket = null; this.backupConnected = false; this.backupSessionId = null;
+    this.backupOpenedAtMs = null; this.backupLastTradeMs = null;
     this.streamSessions = new StreamSessionTracker();
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
@@ -353,6 +355,55 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     }
   }
 
+  ensureBackupConnected() {
+    if (this.backupSocket || this.backupConnected || !this.connected || !this.socket) return;
+    let socket;
+    try {
+      socket = new WebSocket(UPSTREAM_URL);
+      this.backupSocket = socket;
+      socket.addEventListener("open", () => {
+        if (this.backupSocket !== socket) { try { socket.close(1000, "superseded_backup"); } catch {} return; }
+        this.backupConnected = true;
+        this.backupOpenedAtMs = Date.now();
+        this.backupLastTradeMs = null;
+        this.backupSessionId = crypto.randomUUID();
+        this.streamSessions.open(this.backupSessionId, this.backupOpenedAtMs);
+        this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+        this.saveDiagnostics({ backup_open_time_ms: this.backupOpenedAtMs, backup_session_id: this.backupSessionId });
+        try { socket.send(SYMBOL); } catch { try { socket.close(1011, "backup subscribe failed"); } catch {} }
+      });
+      socket.addEventListener("message", (event) => {
+        // Validate that the shadow stream is actually delivering fresh trades.
+        // Do not feed its trades into OHLCV while the primary is healthy.
+        if (this.backupSocket !== socket) return;
+        const parsed = parseTradeMessage(event.data, { now: Date.now() });
+        if (parsed.ok) this.backupLastTradeMs = parsed.timestamp_ms;
+      });
+      socket.addEventListener("error", () => {
+        if (this.backupSocket === socket) this.saveDiagnostics({ backup_last_error: "websocket_error" });
+      });
+      socket.addEventListener("close", (event) => {
+        if (this.backupSocket !== socket) return;
+        const closedAt = Date.now();
+        if (this.backupSessionId) {
+          this.streamSessions.close(this.backupSessionId, closedAt);
+          this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+        }
+        this.backupSocket = null;
+        this.backupConnected = false;
+        this.backupSessionId = null;
+        this.backupOpenedAtMs = null;
+        this.backupLastTradeMs = null;
+        this.saveDiagnostics({ backup_close_time_ms: closedAt, backup_close_code: Number.isInteger(event.code) ? event.code : null });
+        this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
+      });
+    } catch (error) {
+      this.backupSocket = null;
+      this.backupConnected = false;
+      this.saveDiagnostics({ backup_last_error: "constructor:" + (error?.name || "Error") });
+    }
+  }
+
   queueSocketMessage(socket, data) {
     // Re-check ownership when the queued callback runs, not only when the event arrives.
     this.messageQueue = this.messageQueue.then(() => {
@@ -395,6 +446,26 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       last_disconnect_cause: this.manualRotation ? "manual_rotation" : normalUpstreamRotation ? "upstream_requested_rotation" : "upstream_close",
       ...(normalUpstreamRotation ? { normal_rotation_count: (this.diagnostics.normal_rotation_count || 0) + 1, last_normal_rotation_time_ms: closedAt } : {})
     });
+    const backupFresh = this.backupSocket && this.backupConnected &&
+      Number.isSafeInteger(this.backupLastTradeMs) && closedAt - this.backupLastTradeMs <= 30_000;
+    if (backupFresh) {
+      // Promote the already-subscribed shadow stream. Its session overlaps the
+      // primary session, so closing the primary must not invalidate the candle.
+      this.socket = this.backupSocket;
+      this.sessionId = this.backupSessionId;
+      this.connectionOpenedAtMs = this.backupOpenedAtMs;
+      this.backupSocket = null;
+      this.backupSessionId = null;
+      this.backupOpenedAtMs = null;
+      this.backupLastTradeMs = null;
+      this.backupConnected = false;
+      this.connected = true;
+      this.connecting = false;
+      this.reconnectPending = false;
+      this.saveDiagnostics({ promoted_backup_at_ms: closedAt, promoted_session_id: this.sessionId });
+      this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
+      return;
+    }
     if (this.current) {
       this.current.partial = true;
       this.ctx.storage.put("current_candle", this.current);
@@ -422,8 +493,11 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (this.connected && this.socket) {
       const tradeAge = Number.isSafeInteger(this.lastAcceptedTradeMs) ? Date.now() - this.lastAcceptedTradeMs : Infinity;
       if (tradeAge <= 30_000) {
-        // Standard outbound WebSockets do not hibernate. A one-minute durable alarm
-        // wakes the object before Cloudflare's 70-140s idle eviction window.
+        // Maintain a staggered shadow subscription. It is coverage-only until
+        // promoted, so it cannot double-count volume in the active candle.
+        if (!this.backupSocket && Date.now() - this.connectionOpenedAtMs >= 180_000) {
+          this.ensureBackupConnected();
+        }
         this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
         return;
       }
@@ -446,6 +520,14 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       if (this.current) {
         this.current.partial = true;
         await this.ctx.storage.put("current_candle", this.current);
+      }
+      if (this.backupSocket) {
+        try { this.backupSocket.close(1011, "primary_stale"); } catch {}
+        this.backupSocket = null;
+        this.backupConnected = false;
+        this.backupSessionId = null;
+        this.backupOpenedAtMs = null;
+        this.backupLastTradeMs = null;
       }
       try { staleSocket.close(1011, "stale_upstream"); } catch {}
       this.scheduleReconnect();
