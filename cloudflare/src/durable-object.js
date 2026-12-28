@@ -432,7 +432,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         if (this.backupSocket !== socket) return;
         const parsed = parseTradeMessage(event.data, { now: Date.now() });
         if (parsed.ok) {
-          this.backupLastTradeMs = parsed.timestamp_ms;
+          this.backupLastTradeMs = Number.isSafeInteger(this.backupLastTradeMs)
+            ? Math.max(this.backupLastTradeMs, parsed.timestamp_ms) : parsed.timestamp_ms;
             this.queueSocketMessage(socket, event.data, this.backupSessionId, "backup");
         }
       });
