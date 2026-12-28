@@ -1,6 +1,6 @@
 name: Cloudflare Worker Tests
 concurrency:
-  group: cloudflare-worker-tests-${{ github.ref }}
+  group: cloudflare-worker-tests
   cancel-in-progress: true
 on:
   push:
@@ -13,6 +13,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     defaults:
       run:
         working-directory: cloudflare
@@ -23,5 +24,5 @@ jobs:
           node-version: 22
       - run: npm install --ignore-scripts
       - run: npm run check
-      - run: npm test
+      - run: timeout 90s npm test
       - run: npx wrangler deploy --dry-run --outdir=dist
