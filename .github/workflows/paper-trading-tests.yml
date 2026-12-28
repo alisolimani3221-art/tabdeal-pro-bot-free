@@ -12,6 +12,7 @@ on:
       - fix/v1.133-multisymbol-history-probe
       - fix/exchange-clock-skew-trade-freshness-20261221
       - fix/diagnostic-contiguous-candle-count-20261221
+      - fix/atomic-server-shadow-diagnostics-20261228
       - fix/android-background-foreground-keepalive-20261222
       - feat/read-only-entry-diagnostics-v168-20261227
   push:
