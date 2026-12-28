@@ -532,3 +532,45 @@ test('backup stream is coverage-only and records freshness without processing du
     else globalThis.WebSocket = originalWebSocket;
   }
 });
+
+
+test('promoted backup continues delivering trades and handles its own close event', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  const listeners = {};
+  let backupSocket;
+  globalThis.WebSocket = class {
+    constructor() { backupSocket = this; }
+    addEventListener(name, callback) { listeners[name] = callback; }
+    send() {}
+    close() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    const primary = {};
+    object.socket = primary;
+    object.connected = true;
+    object.sessionId = 'primary-before-promotion';
+    object.streamSessions.open(object.sessionId, Date.now() - 240_000);
+    object.ensureBackupConnected();
+    listeners.open();
+    const now = Date.now();
+    listeners.message({ data: trade(now, '90000') });
+    const backupSession = object.backupSessionId;
+    object.handleSocketClose(primary, { code: 1000, reason: 'please reconnect', wasClean: true });
+    assert.equal(object.socket, backupSocket);
+    assert.equal(object.sessionId, backupSession);
+    let received = 0;
+    object.onMessage = async () => { received += 1; };
+    listeners.message({ data: trade(now + 1_000, '90001') });
+    await object.messageQueue;
+    assert.equal(received, 1);
+    listeners.close({ code: 1000, reason: 'please reconnect', wasClean: true });
+    assert.equal(object.connected, false);
+    assert.equal(object.streamSessions.isActive(backupSession), false);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});
