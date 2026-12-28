@@ -1,0 +1,34 @@
+name: Stream coverage tests
+
+on:
+  push:
+    branches:
+      - fix/cloudflare-overlap-stream-rotation-20261228
+    paths:
+      - "cloudflare/src/stream-coverage.js"
+      - "cloudflare/src/stream-sessions.js"
+      - "cloudflare/tests/stream-coverage.test.mjs"
+      - "cloudflare/tests/stream-sessions.test.mjs"
+      - ".github/workflows/stream-coverage-tests.yml"
+  pull_request:
+    paths:
+      - "cloudflare/src/stream-coverage.js"
+      - "cloudflare/src/stream-sessions.js"
+      - "cloudflare/tests/stream-coverage.test.mjs"
+      - "cloudflare/tests/stream-sessions.test.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test tests/stream-coverage.test.mjs tests/stream-sessions.test.mjs
