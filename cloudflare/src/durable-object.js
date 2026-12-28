@@ -32,7 +32,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     )`);
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
     this.backupSocket = null; this.backupConnected = false; this.backupSessionId = null;
-    this.backupOpenedAtMs = null; this.backupLastTradeMs = null; this.backupLastTradeRaw = null;
+    this.backupOpenedAtMs = null; this.backupLastTradeMs = null;
     this.backupFailures = 0; this.backupNextAttemptAtMs = 0;
     this.primaryLastTradeMs = null;
     this.streamSessions = new StreamSessionTracker();
@@ -537,7 +537,6 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (backupFresh) {
       // Promote the already-subscribed shadow stream. Its session overlaps the
       // primary session, so closing the primary must not invalidate the candle.
-      const promotedTradeRaw = this.backupLastTradeRaw;
       this.socket = this.backupSocket;
       this.sessionId = this.backupSessionId;
       this.connectionOpenedAtMs = this.backupOpenedAtMs;
