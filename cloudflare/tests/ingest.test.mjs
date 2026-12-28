@@ -792,3 +792,34 @@ test('health reports primary and shadow freshness separately', async () => {
   assert.equal(health.backup_last_trade_time_ms, now);
   assert.equal(health.active_stream_count, 2);
 });
+
+
+test('out-of-order backup trades cannot roll back backup freshness', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  let handlers = {};
+  globalThis.WebSocket = class {
+    constructor() { handlers = {}; }
+    addEventListener(name, callback) { handlers[name] = callback; }
+    send() {}
+    close() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    object.socket = {};
+    object.connected = true;
+    object.connectionOpenedAtMs = Date.now() - 240_000;
+    object.ensureBackupConnected();
+    handlers.open();
+    const newest = Date.now() - 1_000;
+    handlers.message({ data: trade(newest, '90000') });
+    await object.messageQueue;
+    handlers.message({ data: trade(newest - 4_000, '89999') });
+    await object.messageQueue;
+    assert.equal(object.backupLastTradeMs, newest);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});
