@@ -502,7 +502,7 @@ test('watchdog promotes a fresh backup instead of invalidating the current candl
   assert.equal(alarms.length, 1);
 });
 
-test('backup stream is coverage-only and records freshness without processing duplicate OHLCV trades', async () => {
+test('overlapping backup trades are merged into OHLCV before promotion', async () => {
   const { ctx } = makeContext();
   const originalWebSocket = globalThis.WebSocket;
   let handlers = {};
@@ -516,17 +516,24 @@ test('backup stream is coverage-only and records freshness without processing du
   try {
     const object = new BtcCandleDurableObject(ctx, {});
     await object.restorePromise;
-    object.socket = {};
+    const primary = {};
+    object.socket = primary;
     object.connected = true;
+    object.sessionId = "primary-session";
+    object.connectionOpenedAtMs = Date.now() - 240_000;
+    object.primaryLastTradeMs = Date.now();
+    object.streamSessions.open(object.sessionId, object.connectionOpenedAtMs);
     object.ensureBackupConnected();
     handlers.open();
     assert.equal(object.backupConnected, true);
     assert.deepEqual(backup.sent, ['BTC_USDT']);
     const now = Date.now();
-    const before = object.current;
     handlers.message({ data: trade(now, '90000') });
+    await object.messageQueue;
     assert.equal(object.backupLastTradeMs, now);
-    assert.equal(object.current, before);
+    assert.equal(object.current.close, 90000);
+    assert.equal(object.current.source_session, object.backupSessionId);
+    assert.equal(object.lastAcceptedTradeMs, now);
     assert.equal(object.streamSessions.isActive(object.backupSessionId), true);
   } finally {
     if (originalWebSocket === undefined) delete globalThis.WebSocket;
@@ -653,4 +660,63 @@ test('shadow stream failures use an independent exponential retry delay', async 
     if (originalWebSocket === undefined) delete globalThis.WebSocket;
     else globalThis.WebSocket = originalWebSocket;
   }
+});
+
+
+test('mirrored primary and backup copies of one trade count only once', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const minute = Math.floor(Date.now() / 60_000) * 60_000;
+  object.sessionId = "primary";
+  object.connectionOpenedAtMs = minute - 10_000;
+  object.primaryLastTradeMs = minute + 10_000;
+  object.streamSessions.open("primary", minute - 10_000);
+  object.backupSessionId = "backup";
+  object.backupOpenedAtMs = minute - 5_000;
+  object.backupConnected = true;
+  object.streamSessions.open("backup", minute - 5_000);
+  const event = JSON.stringify({ trade: { symbol: "BTC_USDT", id: "trade-77", price: "90000", amount: "0.01", updated: minute + 20_000 } });
+
+  await object.onMessage(event, minute + 20_000, "primary", "primary");
+  await object.onMessage(event, minute + 20_000, "backup", "backup");
+
+  assert.equal(object.current.volume, 0.01);
+  assert.equal(object.current.event_signatures.length, 1);
+});
+
+test('distinct trade IDs with identical time price and quantity both contribute to volume', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const minute = Math.floor(Date.now() / 60_000) * 60_000;
+  object.sessionId = "primary";
+  object.connectionOpenedAtMs = minute - 10_000;
+  object.streamSessions.open("primary", minute - 10_000);
+  const first = JSON.stringify({ trade: { symbol: "BTC_USDT", id: "trade-1", price: "90000", amount: "0.01", updated: minute + 20_000 } });
+  const second = JSON.stringify({ trade: { symbol: "BTC_USDT", id: "trade-2", price: "90000", amount: "0.01", updated: minute + 20_000 } });
+
+  await object.onMessage(first, minute + 20_000, "primary", "primary");
+  await object.onMessage(second, minute + 20_000, "primary", "primary");
+
+  assert.equal(object.current.volume, 0.02);
+  assert.equal(object.current.event_signatures.length, 2);
+});
+
+test('late unique backup print refines OHLCV without moving the latest close backwards', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const minute = Math.floor(Date.now() / 60_000) * 60_000;
+  object.sessionId = "primary";
+  object.connectionOpenedAtMs = minute - 10_000;
+  object.streamSessions.open("primary", minute - 10_000);
+  await object.onMessage(trade(minute + 40_000, "90010"), minute + 40_000, "primary", "primary");
+  await object.onMessage(trade(minute + 20_000, "89990"), minute + 40_000, "backup", "backup");
+
+  assert.equal(object.current.high, 90010);
+  assert.equal(object.current.low, 89990);
+  assert.equal(object.current.close, 90010);
+  assert.equal(object.current.volume, 0.02);
+  assert.equal(object.current.partial, false);
 });
