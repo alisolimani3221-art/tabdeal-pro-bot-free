@@ -574,3 +574,27 @@ test('promoted backup continues delivering trades and handles its own close even
     else globalThis.WebSocket = originalWebSocket;
   }
 });
+
+
+test('silent backup session is closed and excluded from minute coverage', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const now = Date.now();
+  const backup = { close() {} };
+  object.socket = {};
+  object.connected = true;
+  object.backupSocket = backup;
+  object.backupConnected = true;
+  object.backupSessionId = 'silent-backup';
+  object.backupOpenedAtMs = now - 240_000;
+  object.backupLastTradeMs = now - 31_000;
+  object.streamSessions.open('silent-backup', now - 240_000);
+
+  await object.alarm();
+
+  assert.equal(object.backupSocket, null);
+  assert.equal(object.backupConnected, false);
+  assert.equal(object.streamSessions.isActive('silent-backup'), false);
+  assert.equal(object.streamSessions.coversMinute(now - 60_000, now), false);
+});
