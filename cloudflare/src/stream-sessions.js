@@ -12,9 +12,8 @@ export class StreamSessionTracker {
       : [];
     // A DO reconstruction destroys its old sockets. Any session left open in
     // persisted state is closed at reconstruction time, never extended.
-    const now = Date.now();
     for (const session of this.sessions) {
-      if (session.closedAtMs === null) session.closedAtMs = now;
+      if (session.closedAtMs === null) session.closedAtMs = session.openedAtMs;
     }
   }
 
