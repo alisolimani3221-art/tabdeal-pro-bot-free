@@ -120,6 +120,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
               (Number.isSafeInteger(this.lastAcceptedTradeMs) ? this.lastAcceptedTradeMs : this.connectionOpenedAtMs) + 30_000));
             await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
           }
+          const promotedTradeRaw = this.backupLastTradeRaw;
           this.socket = this.backupSocket;
           this.sessionId = this.backupSessionId;
           this.connectionOpenedAtMs = this.backupOpenedAtMs;
@@ -133,6 +134,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           this.reconnectPending = false;
           this.saveDiagnostics({ last_disconnect_cause: "scheduled_watchdog_primary_timeout_backup_promoted",
             promoted_backup_at_ms: Date.now(), promoted_session_id: this.sessionId });
+          if (promotedTradeRaw) this.queueSocketMessage(this.socket, promotedTradeRaw);
           try { stalePrimary.close(1011, "primary_trade_timeout"); } catch {}
         } else {
         const staleSocket = this.socket;
@@ -503,6 +505,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (backupFresh) {
       // Promote the already-subscribed shadow stream. Its session overlaps the
       // primary session, so closing the primary must not invalidate the candle.
+      const promotedTradeRaw = this.backupLastTradeRaw;
       this.socket = this.backupSocket;
       this.sessionId = this.backupSessionId;
       this.connectionOpenedAtMs = this.backupOpenedAtMs;
@@ -516,6 +519,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.connecting = false;
       this.reconnectPending = false;
       this.saveDiagnostics({ promoted_backup_at_ms: closedAt, promoted_session_id: this.sessionId });
+      if (promotedTradeRaw) this.queueSocketMessage(this.socket, promotedTradeRaw);
       this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
       return;
     }
@@ -578,6 +582,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
             (Number.isSafeInteger(this.lastAcceptedTradeMs) ? this.lastAcceptedTradeMs : this.connectionOpenedAtMs) + 30_000));
           await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
         }
+        const promotedTradeRaw = this.backupLastTradeRaw;
         this.socket = this.backupSocket;
         this.sessionId = this.backupSessionId;
         this.connectionOpenedAtMs = this.backupOpenedAtMs;
@@ -592,6 +597,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.reconnectPending = false;
         this.saveDiagnostics({ last_disconnect_cause: "primary_trade_timeout_backup_promoted",
           promoted_backup_at_ms: Date.now(), promoted_session_id: this.sessionId });
+        if (promotedTradeRaw) this.queueSocketMessage(this.socket, promotedTradeRaw);
         try { stalePrimary.close(1011, "primary_trade_timeout"); } catch {}
         this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
         return;
