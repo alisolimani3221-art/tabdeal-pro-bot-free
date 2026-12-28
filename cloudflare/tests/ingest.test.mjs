@@ -521,7 +521,7 @@ test('overlapping backup trades are merged into OHLCV before promotion', async (
     object.connected = true;
     object.sessionId = "primary-session";
     object.connectionOpenedAtMs = Date.now() - 240_000;
-    object.primaryLastTradeMs = Date.now();
+    object.primaryLastTradeMs = Date.now() - 10_000;
     object.streamSessions.open(object.sessionId, object.connectionOpenedAtMs);
     object.ensureBackupConnected();
     handlers.open();
@@ -534,6 +534,7 @@ test('overlapping backup trades are merged into OHLCV before promotion', async (
     assert.equal(object.current.close, 90000);
     assert.equal(object.current.source_session, object.backupSessionId);
     assert.equal(object.lastAcceptedTradeMs, now);
+    assert.equal(object.primaryLastTradeMs, now - 10_000);
     assert.equal(object.streamSessions.isActive(object.backupSessionId), true);
   } finally {
     if (originalWebSocket === undefined) delete globalThis.WebSocket;
@@ -711,6 +712,7 @@ test('late unique backup print refines OHLCV without moving the latest close bac
   object.sessionId = "primary";
   object.connectionOpenedAtMs = minute - 10_000;
   object.streamSessions.open("primary", minute - 10_000);
+  object.reconnectPending = false;
   await object.onMessage(trade(minute + 40_000, "90010"), minute + 40_000, "primary", "primary");
   await object.onMessage(trade(minute + 20_000, "89990"), minute + 40_000, "backup", "backup");
 
