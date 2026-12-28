@@ -169,7 +169,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           }
           this.scheduleBackupReconnect();
           this.scheduleBackupReconnect();
-        try { this.backupSocket.close(1011, "primary_stale"); } catch {}
+         try { this.backupSocket.close(1011, "primary_stale"); } catch {}
           this.backupSocket = null;
           this.backupConnected = false;
           this.backupSessionId = null;
