@@ -385,6 +385,50 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertEqual(health["health_state"], "BLOCKED_BY_SAFETY")
         self.assertEqual(health["last_stream_error"], "PaperRunnerGateError")
 
+    def test_engine_report_includes_read_only_last_entry_diagnostics(self):
+        from ai_diagnostics import build_engine_health_report_lines
+        worker = Mock()
+        worker.is_alive.return_value = True
+        app = SimpleNamespace(
+            auto_trader_thread=worker,
+            auto_health={
+                "worker_phase": "server_only_scanning",
+                "server_only": True,
+                "upstream_connected": True,
+                "builder_ready": True,
+                "ready": True,
+                "candle_count": 40,
+                "last_entry_signal": "BULLISH",
+                "last_entry_sma10": 101.2,
+                "last_entry_sma20": 100.8,
+                "last_entry_rsi14": 61.5,
+                "last_entry_atr14": 0.9,
+                "last_entry_zone_type": "DEMAND",
+                "last_entry_zone_confirmed": True,
+                "last_entry_zone_rejection": True,
+                "last_entry_eligibility_reason": "روند و بازآزمایی تأیید شده",
+                "last_entry_candidate_count": 1,
+                "last_entry_risk_state": "سیگنال معتبر است",
+                "last_entry_engine_halted": False,
+                "last_entry_halt_reason": "",
+                "last_entry_entries_paused": False,
+                "last_entry_open_position": False,
+                "last_entry_cash": 8.0,
+                "last_entry_max_trade_loss_usdt": 1.0,
+                "last_entry_daily_loss_limit_usdt": 3.0,
+            },
+            current_symbol="BTC_USDT",
+        )
+        rendered = "\\n".join(build_engine_health_report_lines(app))
+        self.assertIn("آخرین سیگنال تحلیلی ۱m: BULLISH", rendered)
+        self.assertIn("SMA10 / SMA20: 101.2/100.8", rendered)
+        self.assertIn("RSI14 / ATR14: 61.5/0.9", rendered)
+        self.assertIn("ناحیه ورود: نوع=DEMAND؛ تأیید=True؛ برگشت=True", rendered)
+        self.assertIn("دلیل فنی پذیرش/رد سیگنال: روند و بازآزمایی تأیید شده", rendered)
+        self.assertIn("نامزدهای معتبر پس از فیلتر استراتژی: 1", rendered)
+        self.assertIn("نتیجه کنترل موتور/ریسک برای آخرین اسکن: سیگنال معتبر است", rendered)
+        self.assertIn("وجه نقد مجازی / سقف زیان معامله / سقف زیان روزانه (USDT): 8.0/1.0/3.0", rendered)
+
     def test_engine_health_report_exposes_actionable_stream_telemetry(self):
         from ai_diagnostics import build_engine_health_report_lines
         import time

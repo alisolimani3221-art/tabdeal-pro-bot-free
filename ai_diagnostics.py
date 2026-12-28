@@ -12,7 +12,7 @@ from multi_timeframe import (
     TRADE_TIMEFRAMES_MINUTES,
 )
 
-APP_VERSION = "1.167"
+APP_VERSION = "1.168"
 
 APP_DIAGNOSTIC_KEYS = (
     "website", "market_ping", "market_info", "depth_status", "depth_http",
@@ -65,6 +65,15 @@ HEALTH_KEYS = (
     "subscription_selection_reason",
     "multi_timeframe_ready", "multi_timeframe_agreement",
     "timeframe_history_progress", "subscribed_symbols", "candidate_symbols",
+    "last_entry_signal", "last_entry_sma10", "last_entry_sma20",
+    "last_entry_rsi14", "last_entry_atr14", "last_entry_zone_type",
+    "last_entry_zone_confirmed", "last_entry_zone_rejection",
+    "last_entry_eligibility_reason", "last_entry_candidate_count",
+    "last_entry_risk_state",
+    "last_entry_engine_halted", "last_entry_halt_reason",
+    "last_entry_entries_paused", "last_entry_open_position",
+    "last_entry_cash", "last_entry_max_trade_loss_usdt",
+    "last_entry_daily_loss_limit_usdt",
 )
 NESTED_KEYS = ("price", "quantity", "qty", "size", "amount", "volume", "time")
 
@@ -1029,6 +1038,24 @@ def build_engine_health_report_lines(app):
         ("عمر اتصال Worker (ثانیه): " if health.get("server_only") is True
          else "عمر اتصال WebSocket (ثانیه): ") + age("connected_age_seconds"),
         "آخرین خطای جریان: " + value("last_stream_error", "ندارد")[:240],
+        "آخرین سیگنال تحلیلی ۱m: " + value("last_entry_signal", "هنوز ثبت نشده"),
+        "SMA10 / SMA20: {}/{}".format(value("last_entry_sma10"), value("last_entry_sma20")),
+        "RSI14 / ATR14: {}/{}".format(value("last_entry_rsi14"), value("last_entry_atr14")),
+        "ناحیه ورود: نوع={}؛ تأیید={}؛ برگشت={}".format(
+            value("last_entry_zone_type"), value("last_entry_zone_confirmed"),
+            value("last_entry_zone_rejection"),
+        ),
+        "دلیل فنی پذیرش/رد سیگنال: " + value("last_entry_eligibility_reason", "هنوز اسکن نشده")[:240],
+        "نامزدهای معتبر پس از فیلتر استراتژی: " + value("last_entry_candidate_count", "ثبت نشده"),
+        "نتیجه کنترل موتور/ریسک برای آخرین اسکن: " + value("last_entry_risk_state", "هنوز ثبت نشده")[:240],
+        "وضعیت کنترل موتور/ریسک: halted={}؛ reason={}؛ entries_paused={}؛ open_position={}".format(
+            value("last_entry_engine_halted"), value("last_entry_halt_reason", "ندارد"),
+            value("last_entry_entries_paused"), value("last_entry_open_position"),
+        ),
+        "وجه نقد مجازی / سقف زیان معامله / سقف زیان روزانه (USDT): {}/{}/{}".format(
+            value("last_entry_cash"), value("last_entry_max_trade_loss_usdt"),
+            value("last_entry_daily_loss_limit_usdt"),
+        ),
     ]
     # This collector is deliberately independent of the paper engine and its
     # emergency/risk gates; expose its own transport and ingestion evidence.

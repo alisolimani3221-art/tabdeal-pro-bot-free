@@ -92,7 +92,7 @@ except Exception as _external_log_error:
 from android_tls import mount_tabdeal_tls_compat
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.167"  # Server-only BTC candle feed; paper trading only
+APP_VERSION = "1.168"  # Read-only entry diagnostics; server-only paper trading
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -3332,6 +3332,7 @@ class FuturesAnalyzerApp(App):
         position_entry_closed_open = None
         last_scanned_closed_open = None
         last_technical = None
+        last_entry_candidate_count = 0
         last_scan_monotonic = None
         last_position_checkpoint = 0.0
         last_status_publish = 0.0
@@ -3536,6 +3537,7 @@ class FuturesAnalyzerApp(App):
                     if self.auto_stop_event.is_set():
                         return
                     result = engine.process_scan([technical])
+                    last_entry_candidate_count = len(result.get("candidates", []))
                     self._persist_paper_engine_state(engine)
                     last_scanned_closed_open = last_closed_open
                     last_scan_monotonic = time.monotonic()
@@ -3575,6 +3577,26 @@ class FuturesAnalyzerApp(App):
                 if engine.position is None:
                     position_entry_closed_open = None
 
+                if engine.halted:
+                    last_entry_risk_state = "موتور متوقف؛ علت=" + str(engine.halt_reason or "نامشخص")
+                elif engine.entries_paused:
+                    last_entry_risk_state = "ورودهای آزمایشی با مکث دستی غیرفعال‌اند"
+                elif engine.position is not None:
+                    last_entry_risk_state = "یک موقعیت آزمایشی باز است؛ ورود دوم مجاز نیست"
+                elif last_entry_candidate_count == 0:
+                    last_entry_risk_state = "هیچ نامزد معتبری از فیلترهای ورود عبور نکرد"
+                elif any(item.get("event") == "OPENED" for item in result.get("events", [])):
+                    last_entry_risk_state = "کنترل‌های موتور عبور کردند؛ موقعیت آزمایشی باز شد"
+                elif engine.last_entry_candle == {
+                    "symbol": symbol, "open_time": last_closed_open
+                }:
+                    last_entry_risk_state = "این کندل قبلاً برای ورود استفاده شده است"
+                else:
+                    last_entry_risk_state = (
+                        "سیگنال معتبر است؛ موتور موقعیت جدید باز نکرد؛ "
+                        "جزئیات وجه نقد و حدود ریسک در همین گزارش آمده است"
+                    )
+
                 self._update_engine_health(
                     worker_phase="server_only_scanning",
                     server_only=True,
@@ -3584,6 +3606,9 @@ class FuturesAnalyzerApp(App):
                     upstream_connected=True,
                     builder_ready=bool(builder_status.get("ready")),
                     ready=True,
+                    # Clear transient/stale feed errors only after this complete
+                    # server snapshot has passed freshness and candle validation.
+                    last_stream_error="",
                     required_closed_candles=23,
                     contiguous_closed_candles=int(builder_status.get("contiguous_closed_candles", 0)),
                     candle_count=int(builder_status.get("contiguous_closed_candles", 0)),
@@ -3591,6 +3616,47 @@ class FuturesAnalyzerApp(App):
                     last_scan_at=last_scan_monotonic,
                     candidate_count=1 if should_scan else 0,
                     candidate_symbols=[symbol],
+                    last_entry_signal=(
+                        str(technical.get("signal", "UNKNOWN"))[:16]
+                        if isinstance(technical, dict) else "UNKNOWN"
+                    ),
+                    last_entry_sma10=(
+                        technical.get("sma10") if isinstance(technical, dict) else None
+                    ),
+                    last_entry_sma20=(
+                        technical.get("sma20") if isinstance(technical, dict) else None
+                    ),
+                    last_entry_rsi14=(
+                        technical.get("rsi14") if isinstance(technical, dict) else None
+                    ),
+                    last_entry_atr14=(
+                        technical.get("atr14") if isinstance(technical, dict) else None
+                    ),
+                    last_entry_zone_type=(
+                        str(technical.get("zone_type", "UNKNOWN"))[:16]
+                        if isinstance(technical, dict) else "UNKNOWN"
+                    ),
+                    last_entry_zone_confirmed=(
+                        technical.get("zone_confirmed") is True
+                        if isinstance(technical, dict) else False
+                    ),
+                    last_entry_zone_rejection=(
+                        technical.get("zone_rejection") is True
+                        if isinstance(technical, dict) else False
+                    ),
+                    last_entry_eligibility_reason=(
+                        diagnose_signal(technical)[:220]
+                        if isinstance(technical, dict) else "در انتظار تحلیل کندل بسته"
+                    ),
+                    last_entry_candidate_count=last_entry_candidate_count,
+                    last_entry_risk_state=last_entry_risk_state,
+                    last_entry_engine_halted=bool(engine.halted),
+                    last_entry_halt_reason=str(engine.halt_reason or "")[:48],
+                    last_entry_entries_paused=bool(engine.entries_paused),
+                    last_entry_open_position=bool(engine.position is not None),
+                    last_entry_cash=engine.cash,
+                    last_entry_max_trade_loss_usdt=engine.max_trade_loss_usdt,
+                    last_entry_daily_loss_limit_usdt=engine.daily_loss_limit_usdt,
                     last_server_trade_time_ms=state.get("last_trade_time_ms"),
                     server_last_trade_age_seconds=(
                         max(0.0, (
