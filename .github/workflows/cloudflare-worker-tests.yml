@@ -1,15 +1,22 @@
 name: Cloudflare Worker Tests
+concurrency:
+  # Isolate each ref so a stalled run on another branch cannot block this PR.
+  group: cloudflare-worker-tests-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
     paths:
       - 'cloudflare/**'
+      - '.github/workflows/cloudflare-worker-tests.yml'
   pull_request:
     paths:
       - 'cloudflare/**'
+      - '.github/workflows/cloudflare-worker-tests.yml'
   workflow_dispatch:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     defaults:
       run:
         working-directory: cloudflare
@@ -20,5 +27,5 @@ jobs:
           node-version: 22
       - run: npm install --ignore-scripts
       - run: npm run check
-      - run: npm test
+      - run: timeout 90s npm test
       - run: npx wrangler deploy --dry-run --outdir=dist
