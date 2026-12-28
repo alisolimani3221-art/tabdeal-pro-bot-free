@@ -538,7 +538,22 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
 
   async alarm() {
     await this.restorePromise;
-    this.saveDiagnostics({ last_alarm_time_ms: Date.now(), alarm_count: this.diagnostics.alarm_count + 1 });
+    const alarmNow = Date.now();
+    this.saveDiagnostics({ last_alarm_time_ms: alarmNow, alarm_count: this.diagnostics.alarm_count + 1 });
+    if (this.backupSocket && this.backupConnected &&
+        (!Number.isSafeInteger(this.backupLastTradeMs) || alarmNow - this.backupLastTradeMs > 30_000)) {
+      if (this.backupSessionId) {
+        this.streamSessions.close(this.backupSessionId, alarmNow);
+        await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+      }
+      try { this.backupSocket.close(1011, "backup_trade_timeout"); } catch {}
+      this.saveDiagnostics({ backup_last_error: "backup_trade_timeout", backup_closed_at_ms: alarmNow });
+      this.backupSocket = null;
+      this.backupConnected = false;
+      this.backupSessionId = null;
+      this.backupOpenedAtMs = null;
+      this.backupLastTradeMs = null;
+    }
     if (this.connected && this.socket) {
       const tradeAge = Number.isSafeInteger(this.lastAcceptedTradeMs) ? Date.now() - this.lastAcceptedTradeMs : Infinity;
       if (tradeAge <= 30_000) {
