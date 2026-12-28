@@ -75,7 +75,9 @@ class WorkerShadowMonitorTests(unittest.TestCase):
     @patch("worker_shadow_monitor.requests.get")
     def test_rejects_snapshot_whose_rows_do_not_match_reported_continuity(self, get):
         server_now = 1_800_000_000_000
-        get.return_value = FakeResponse(server_snapshot(server_now, count=6))
+        payload = server_snapshot(server_now, count=6, ready=False)
+        payload["contiguous_closed_candles"] = 23
+        get.return_value = FakeResponse(payload)
         state = self.monitor.poll_once()
         self.assertEqual(get.call_count, 1)
         self.assertEqual(state["status"], "error")
