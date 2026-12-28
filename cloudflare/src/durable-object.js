@@ -2,6 +2,7 @@ import { SYMBOL, INTERVAL_MS, parseTradeMessage, newCandle, applyTradeToCandle, 
 import { diagnoseStream } from "./diagnostics.js";
 import { PaperTradingEngine } from "./paper-engine.js";
 import { buildPaperCandidate, isServerPaperSnapshotReady } from "./paper-runtime.js";
+import { StreamSessionTracker } from "./stream-sessions.js";
 
 const UPSTREAM_URL = "wss://api1.tabdeal.org/special_margin/broadcast/";
 const BASE_BACKOFF_MS = 5_000;
@@ -30,6 +31,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       source_session TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('complete'))
     )`);
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
+    this.streamSessions = new StreamSessionTracker();
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
     this.messageQueue = Promise.resolve();
@@ -50,6 +52,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.lastAcceptedTradeMs = Number.isSafeInteger(saved.last_trade_time_ms) ? saved.last_trade_time_ms : null;
       }
       if (diagnostics && typeof diagnostics === "object") this.diagnostics = { ...this.diagnostics, ...diagnostics };
+      const savedSessions = await this.ctx.storage.get("stream_sessions");
+      this.streamSessions = new StreamSessionTracker(savedSessions);
+      await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
       const previousInstanceId = this.diagnostics.instance_id || null;
       this.diagnostics = {
         ...this.diagnostics,
@@ -317,6 +322,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         const previousClose = this.diagnostics.last_close_time_ms;
         const previousSessionMissingClose = Boolean(previousSessionId && previousOpen && (!previousClose || previousClose < previousOpen));
         this.sessionId = crypto.randomUUID();
+        this.streamSessions.open(this.sessionId, this.connectionOpenedAtMs);
+        this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
         this.saveDiagnostics({ last_open_time_ms: this.connectionOpenedAtMs, last_session_id: this.sessionId,
           previous_session_id: previousSessionId || null,
           previous_session_missing_close: previousSessionMissingClose,
@@ -372,6 +379,10 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     // do not apply exponential failure backoff to an orderly server rotation.
     const normalUpstreamRotation = closeCode === 1000 && /please\s+reconnect/i.test(closeReason);
     const closedAt = Date.now();
+    if (this.sessionId) {
+      this.streamSessions.close(this.sessionId, closedAt);
+      this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+    }
     this.saveDiagnostics({
       last_close_time_ms: closedAt,
       last_close_code: closeCode,
@@ -424,6 +435,10 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.socket = null;
       this.connected = false;
       this.connecting = false;
+      if (this.sessionId) {
+        this.streamSessions.close(this.sessionId, Date.now());
+        await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+      }
       if (this.current) {
         this.current.partial = true;
         await this.ctx.storage.put("current_candle", this.current);
@@ -513,8 +528,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.current.source_session = this.sessionId;
     } else {
       const previous = this.current;
+      previous.partial = !this.streamSessions.coversMinute(previous.open_time_ms, previous.open_time_ms + INTERVAL_MS);
       if (!previous.partial) this.persistComplete(previous);
-      const nextMinuteCanBeComplete = canCertifyCompleteMinute(previous, bucket, this.connectionOpenedAtMs);
+      const nextMinuteCanBeComplete = this.streamSessions.coversMinute(bucket, bucket + INTERVAL_MS);
       this.current = { ...newCandle(trade, resuming || !nextMinuteCanBeComplete), source_session: this.sessionId };
     }
 
