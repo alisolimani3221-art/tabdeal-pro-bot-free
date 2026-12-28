@@ -32,7 +32,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     )`);
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
     this.backupSocket = null; this.backupConnected = false; this.backupSessionId = null;
-    this.backupOpenedAtMs = null; this.backupLastTradeMs = null;
+    this.backupOpenedAtMs = null; this.backupLastTradeMs = null; this.backupLastTradeRaw = null;
     this.streamSessions = new StreamSessionTracker();
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
@@ -419,7 +419,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         }
         if (this.backupSocket !== socket) return;
         const parsed = parseTradeMessage(event.data, { now: Date.now() });
-        if (parsed.ok) this.backupLastTradeMs = parsed.timestamp_ms;
+        if (parsed.ok) { this.backupLastTradeMs = parsed.timestamp_ms; this.backupLastTradeRaw = event.data; }
       });
       socket.addEventListener("error", () => {
         if (this.socket === socket) {
@@ -445,6 +445,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.backupSessionId = null;
         this.backupOpenedAtMs = null;
         this.backupLastTradeMs = null;
+        this.backupLastTradeRaw = null;
         this.saveDiagnostics({ backup_close_time_ms: closedAt, backup_close_code: Number.isInteger(event.code) ? event.code : null });
         this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
       });
@@ -509,6 +510,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.backupSessionId = null;
       this.backupOpenedAtMs = null;
       this.backupLastTradeMs = null;
+      this.backupLastTradeRaw = null;
       this.backupConnected = false;
       this.connected = true;
       this.connecting = false;
@@ -583,6 +585,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.backupSessionId = null;
         this.backupOpenedAtMs = null;
         this.backupLastTradeMs = null;
+        this.backupLastTradeRaw = null;
         this.backupConnected = false;
         this.connected = true;
         this.connecting = false;
