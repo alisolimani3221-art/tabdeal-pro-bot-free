@@ -9,6 +9,10 @@ on:
       - "cloudflare/src/stream-sessions.js"
       - "cloudflare/tests/stream-coverage.test.mjs"
       - "cloudflare/tests/stream-sessions.test.mjs"
+      - "cloudflare/src/durable-object.js"
+      - "cloudflare/tests/ingest.test.mjs"
+      - "cloudflare/src/market.js"
+      - "cloudflare/package.json"
       - ".github/workflows/stream-coverage-tests.yml"
   pull_request:
     paths:
@@ -16,6 +20,10 @@ on:
       - "cloudflare/src/stream-sessions.js"
       - "cloudflare/tests/stream-coverage.test.mjs"
       - "cloudflare/tests/stream-sessions.test.mjs"
+      - "cloudflare/src/durable-object.js"
+      - "cloudflare/tests/ingest.test.mjs"
+      - "cloudflare/src/market.js"
+      - "cloudflare/package.json"
 
 permissions:
   contents: read
@@ -31,4 +39,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test tests/stream-coverage.test.mjs tests/stream-sessions.test.mjs
+      - run: npm install --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: npx wrangler deploy --dry-run --outdir=dist
