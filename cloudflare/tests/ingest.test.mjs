@@ -823,3 +823,52 @@ test('out-of-order backup trades cannot roll back backup freshness', async () =>
     else globalThis.WebSocket = originalWebSocket;
   }
 });
+
+
+test('scheduled tick drains accepted primary messages before deciding the stream is stale', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  globalThis.WebSocket = class {
+    constructor() {}
+    addEventListener() {}
+    close() {}
+    send() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    const primary = { close() {} };
+    const backup = { close() {} };
+    const now = Date.now();
+    object.socket = primary;
+    object.connected = true;
+    object.sessionId = "tick-queued-primary";
+    object.connectionOpenedAtMs = now - 240_000;
+    object.primaryLastTradeMs = now - 31_000;
+    object.backupSocket = backup;
+    object.backupConnected = true;
+    object.backupSessionId = "tick-queued-backup";
+    object.backupOpenedAtMs = now - 60_000;
+    object.backupLastTradeMs = now - 500;
+    object.streamSessions.open("tick-queued-primary", now - 240_000);
+    object.streamSessions.open("tick-queued-backup", now - 60_000);
+
+    let releaseQueue;
+    object.messageQueue = new Promise((resolve) => { releaseQueue = resolve; })
+      .then(() => { object.primaryLastTradeMs = Date.now(); });
+
+    const tick = object.fetch(new Request("https://do.internal/tick"));
+    await Promise.resolve();
+    releaseQueue();
+    const response = await tick;
+
+    assert.equal(response.status, 200);
+    assert.equal(object.socket, primary);
+    assert.equal(object.sessionId, "tick-queued-primary");
+    assert.ok(Date.now() - object.primaryLastTradeMs <= 1_000);
+    assert.equal(object.backupSocket, backup);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});
