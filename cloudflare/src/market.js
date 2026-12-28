@@ -55,8 +55,10 @@ export function parseTradeMessage(raw, { now = Date.now(), symbol = SYMBOL } = {
     if (!Number.isSafeInteger(trade.sequence) || trade.sequence < 0) return { ok: false, reason: "invalid_sequence" };
     sequence = trade.sequence;
   }
+  const rawTradeId = first(trade, ["trade_id", "tradeId", "deal_id", "dealId", "id"]);
+  const tradeId = rawTradeId === null ? null : String(rawTradeId).slice(0, 128);
   const sideName = trade.side_name == null ? null : String(trade.side_name).trim().toLowerCase();
-  return { ok: true, symbol: actualSymbol.toUpperCase(), price, quantity, timestamp_ms: stamp, sequence, side_name: sideName };
+  return { ok: true, symbol: actualSymbol.toUpperCase(), price, quantity, timestamp_ms: stamp, sequence, trade_id: tradeId, side_name: sideName };
 }
 
 export function newCandle(trade, partial = false) {
@@ -71,7 +73,9 @@ export function newCandle(trade, partial = false) {
 }
 
 function eventSignature(trade) {
-  return JSON.stringify([trade.sequence ?? null, trade.timestamp_ms, trade.price, trade.quantity, trade.side_name ?? null]);
+  return trade.trade_id !== null && trade.trade_id !== undefined
+    ? JSON.stringify(["id", trade.trade_id])
+    : JSON.stringify(["event", trade.sequence ?? null, trade.timestamp_ms, trade.price, trade.quantity, trade.side_name ?? null]);
 }
 
 export function applyTradeToCandle(candle, trade) {
