@@ -208,7 +208,8 @@ test('keepalive alarm preserves a fresh upstream socket and schedules the next w
   assert.equal(object.socket, activeSocket);
   assert.equal(object.connected, true);
   assert.equal(alarms.length, 1);
-  assert.ok(alarms[0] > Date.now());
+  assert.ok(alarms[0] > Date.now() + 15_000);
+  assert.ok(alarms[0] <= Date.now() + 25_000);
 });
 
 test('keepalive alarm reconnects when the upstream trade stream is stale', async () => {
