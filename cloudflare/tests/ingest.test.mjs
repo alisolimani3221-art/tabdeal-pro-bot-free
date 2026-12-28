@@ -205,6 +205,7 @@ test('keepalive alarm preserves a fresh upstream socket and schedules the next w
   object.connected = true;
   object.connecting = false;
   object.lastAcceptedTradeMs = Date.now();
+  object.primaryLastTradeMs = object.lastAcceptedTradeMs;
 
   await object.alarm();
 
@@ -225,6 +226,7 @@ test('keepalive alarm reconnects when the upstream trade stream is stale', async
   object.connected = true;
   object.connecting = false;
   object.lastAcceptedTradeMs = Date.now() - 31_000;
+  object.primaryLastTradeMs = object.lastAcceptedTradeMs;
   object.current = { partial: false };
   object.sessionId = "session-stale";
   object.instanceId = "instance-test";
@@ -412,6 +414,8 @@ test('scheduled tick replaces a connected socket that has stopped producing vali
     object.connected = true;
     object.connecting = false;
     object.lastAcceptedTradeMs = Date.now() - 31_000;
+    object.primaryLastTradeMs = object.lastAcceptedTradeMs;
+    object.connectionOpenedAtMs = object.lastAcceptedTradeMs - 60_000;
     object.current = { partial: false };
     object.sessionId = "stale-session";
 
