@@ -63,7 +63,7 @@ test('late close from a replaced socket cannot mark the active socket disconnect
   object.connecting = false;
   object.failures = 0;
 
-  object.handleSocketClose(oldSocket);
+  await object.handleSocketClose(oldSocket);
 
   assert.equal(object.socket, activeSocket);
   assert.equal(object.connected, true);
@@ -250,7 +250,7 @@ test('socket close diagnostics persist across Durable Object reconstruction', as
   object.connected = true;
   object.connecting = false;
 
-  object.handleSocketClose(socket, { code: 1006, reason: 'network reset', wasClean: false });
+  await object.handleSocketClose(socket, { code: 1006, reason: 'network reset', wasClean: false });
   await new Promise((resolve) => setImmediate(resolve));
 
   const restored = new BtcCandleDurableObject(ctx, {});
@@ -325,7 +325,7 @@ test('orderly Tabdeal reconnect request uses short rotation delay without increa
   object.failures = 4;
   const before = Date.now();
 
-  object.handleSocketClose(socket, { code: 1000, reason: 'please reconnect', wasClean: true });
+  await object.handleSocketClose(socket, { code: 1000, reason: 'please reconnect', wasClean: true });
 
   assert.equal(object.connected, false);
   assert.equal(object.failures, 4);
@@ -346,7 +346,7 @@ test('abnormal upstream close still uses exponential failure backoff', async () 
   object.failures = 0;
   const before = Date.now();
 
-  object.handleSocketClose(socket, { code: 1006, reason: '', wasClean: false });
+  await object.handleSocketClose(socket, { code: 1006, reason: '', wasClean: false });
 
   assert.equal(object.failures, 1);
   assert.ok(alarms[0] >= before + 5_000);
@@ -457,7 +457,7 @@ test('normal primary rotation promotes a fresh overlapping backup without partia
   let closeCount = 0;
   primary.close = () => { closeCount += 1; };
 
-  object.handleSocketClose(primary, { code: 1000, reason: 'please reconnect', wasClean: true });
+  await object.handleSocketClose(primary, { code: 1000, reason: 'please reconnect', wasClean: true });
 
   assert.equal(object.socket, backup);
   assert.equal(object.connected, true);
@@ -560,13 +560,13 @@ test('promoted backup continues delivering trades and handles its own close even
     const backupSession = object.backupSessionId;
     let received = 0;
     object.onMessage = async () => { received += 1; };
-    object.handleSocketClose(primary, { code: 1000, reason: 'please reconnect', wasClean: true });
+    await object.handleSocketClose(primary, { code: 1000, reason: 'please reconnect', wasClean: true });
     assert.equal(object.socket, backupSocket);
     assert.equal(object.sessionId, backupSession);
     listeners.message({ data: trade(now + 1_000, '90001') });
     await object.messageQueue;
     assert.equal(received, 2);
-    listeners.close({ code: 1000, reason: 'please reconnect', wasClean: true });
+    await listeners.close({ code: 1000, reason: 'please reconnect', wasClean: true });
     assert.equal(object.connected, false);
     assert.equal(object.streamSessions.isActive(backupSession), false);
   } finally {
