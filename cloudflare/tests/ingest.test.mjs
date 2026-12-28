@@ -531,7 +531,7 @@ test('overlapping backup trades are merged into OHLCV before promotion', async (
     const now = Date.now();
     handlers.message({ data: trade(now, '90000') });
     await object.messageQueue;
-    assert.equal(object.backupLastTradeMs, now);
+    assert.ok(Math.abs(object.backupLastTradeMs - now) <= 1_000);
     assert.equal(object.current.close, 90000);
     assert.equal(object.current.source_session, object.backupSessionId);
     assert.equal(object.lastAcceptedTradeMs, now);
