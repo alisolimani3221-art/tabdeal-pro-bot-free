@@ -373,16 +373,29 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         try { socket.send(SYMBOL); } catch { try { socket.close(1011, "backup subscribe failed"); } catch {} }
       });
       socket.addEventListener("message", (event) => {
-        // Validate that the shadow stream is actually delivering fresh trades.
-        // Do not feed its trades into OHLCV while the primary is healthy.
+        // Before promotion the shadow is coverage-only. Once promoted, the
+        // exact same socket becomes the active OHLCV source.
+        if (this.socket === socket) {
+          this.queueSocketMessage(socket, event.data);
+          return;
+        }
         if (this.backupSocket !== socket) return;
         const parsed = parseTradeMessage(event.data, { now: Date.now() });
         if (parsed.ok) this.backupLastTradeMs = parsed.timestamp_ms;
       });
       socket.addEventListener("error", () => {
-        if (this.backupSocket === socket) this.saveDiagnostics({ backup_last_error: "websocket_error" });
+        if (this.socket === socket) {
+          this.lastError = "upstream_websocket_error";
+          this.saveDiagnostics({ last_disconnect_cause: "promoted_backup_websocket_error" });
+        } else if (this.backupSocket === socket) {
+          this.saveDiagnostics({ backup_last_error: "websocket_error" });
+        }
       });
       socket.addEventListener("close", (event) => {
+        if (this.socket === socket) {
+          this.handleSocketClose(socket, event);
+          return;
+        }
         if (this.backupSocket !== socket) return;
         const closedAt = Date.now();
         if (this.backupSessionId) {
