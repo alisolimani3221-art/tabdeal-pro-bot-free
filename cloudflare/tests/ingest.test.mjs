@@ -770,3 +770,25 @@ test('scheduled tick promotes fresh backup even while global feed freshness is c
     else globalThis.WebSocket = originalWebSocket;
   }
 });
+
+
+test('health reports primary and shadow freshness separately', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const now = Date.now();
+  object.connected = true;
+  object.primaryLastTradeMs = now - 31_000;
+  object.backupSocket = {};
+  object.backupConnected = true;
+  object.backupLastTradeMs = now;
+  object.streamSessions.open("health-primary", now - 60_000);
+  object.streamSessions.open("health-backup", now - 30_000);
+
+  const health = object.health();
+
+  assert.equal(health.primary_last_trade_time_ms, now - 31_000);
+  assert.equal(health.backup_connected, true);
+  assert.equal(health.backup_last_trade_time_ms, now);
+  assert.equal(health.active_stream_count, 2);
+});
