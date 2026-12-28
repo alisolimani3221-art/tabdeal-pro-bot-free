@@ -620,3 +620,34 @@ test('backup that never delivered a valid trade cannot leave an open coverage in
   assert.equal(object.streamSessions.isActive('never-traded-backup'), false);
   assert.equal(object.streamSessions.coversMinute(now - 60_000, now), false);
 });
+
+
+test('shadow stream failures use an independent exponential retry delay', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  const handlers = {};
+  globalThis.WebSocket = class {
+    constructor() {}
+    addEventListener(name, callback) { handlers[name] = callback; }
+    send() {}
+    close() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    object.socket = {};
+    object.connected = true;
+    object.connectionOpenedAtMs = Date.now() - 240_000;
+    object.ensureBackupConnected();
+    handlers.open();
+    const before = Date.now();
+    handlers.close({ code: 1006, reason: 'reset', wasClean: false });
+    assert.equal(object.backupSocket, null);
+    assert.equal(object.backupFailures, 1);
+    assert.ok(object.backupNextAttemptAtMs >= before + 5_000);
+    assert.ok(object.backupNextAttemptAtMs <= before + 6_250);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});
