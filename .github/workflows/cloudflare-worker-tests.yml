@@ -1,5 +1,8 @@
 name: Cloudflare Worker Tests
 on:
+  push:
+    paths:
+      - 'cloudflare/**'
   pull_request:
     paths:
       - 'cloudflare/**'
