@@ -34,7 +34,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.backupSocket = null; this.backupConnected = false; this.backupSessionId = null;
     this.backupOpenedAtMs = null; this.backupLastTradeMs = null; this.backupLastTradeRaw = null;
     this.backupFailures = 0; this.backupNextAttemptAtMs = 0;
-    this.backupOpenedAtMs = null; this.backupLastTradeRaw = null; this.backupLastTradeRaw = null;
+    this.primaryLastTradeMs = null;
     this.streamSessions = new StreamSessionTracker();
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
@@ -110,8 +110,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     // Cloudflare outbound WebSockets only prevent DO eviction for a bounded
     // period, so the minute cron must be able to detect and replace stale sockets.
     if (url.pathname === "/tick" && this.connected && this.socket) {
-      const activityReference = Number.isSafeInteger(this.lastAcceptedTradeMs)
-        ? this.lastAcceptedTradeMs : this.connectionOpenedAtMs;
+      const activityReference = Number.isSafeInteger(this.primaryLastTradeMs)
+        ? this.primaryLastTradeMs : this.connectionOpenedAtMs;
       if (Number.isSafeInteger(activityReference) && Date.now() - activityReference > 30_000) {
         const backupFresh = this.backupSocket && this.backupConnected &&
           Number.isSafeInteger(this.backupLastTradeMs) && Date.now() - this.backupLastTradeMs <= 30_000;
@@ -126,6 +126,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           this.socket = this.backupSocket;
           this.sessionId = this.backupSessionId;
           this.connectionOpenedAtMs = this.backupOpenedAtMs;
+          this.primaryLastTradeMs = this.backupLastTradeMs;
           this.backupSocket = null;
           this.backupSessionId = null;
           this.backupOpenedAtMs = null;
@@ -168,8 +169,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
             await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
           }
           this.scheduleBackupReconnect();
-          this.scheduleBackupReconnect();
-         try { this.backupSocket.close(1011, "primary_stale"); } catch {}
+          try { this.backupSocket.close(1011, "primary_stale"); } catch {}
           this.backupSocket = null;
           this.backupConnected = false;
           this.backupSessionId = null;
@@ -369,7 +369,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
       socket.addEventListener("open", () => {
         if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
-        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
+        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now(); this.primaryLastTradeMs = null;
         const previousSessionId = this.diagnostics.last_session_id;
         const previousOpen = this.diagnostics.last_open_time_ms;
         const previousClose = this.diagnostics.last_close_time_ms;
@@ -432,7 +432,11 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         }
         if (this.backupSocket !== socket) return;
         const parsed = parseTradeMessage(event.data, { now: Date.now() });
-        if (parsed.ok) { this.backupLastTradeMs = parsed.timestamp_ms; this.backupLastTradeRaw = event.data; }
+        if (parsed.ok) {
+          this.backupLastTradeMs = parsed.timestamp_ms;
+          this.backupLastTradeRaw = event.data;
+          this.queueSocketMessage(socket, event.data, this.backupSessionId, "backup");
+        }
       });
       socket.addEventListener("error", () => {
         if (this.socket === socket) {
@@ -483,13 +487,19 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.backupNextAttemptAtMs = Date.now() + base + jitter;
   }
 
-  queueSocketMessage(socket, data) {
-    // Re-check ownership when the queued callback runs, not only when the event arrives.
+  queueSocketMessage(socket, data, sessionId = null, streamRole = null) {
+    // Accept only events from a currently owned socket. Once accepted into the
+    // serialized queue, process them even if that socket closes before the
+    // queue drains; otherwise valid final trades disappear during handover.
+    const isPrimary = this.socket === socket;
+    const isBackup = this.backupSocket === socket && this.backupConnected;
+    if (!isPrimary && !isBackup) return;
+    const acceptedSessionId = sessionId || (isPrimary ? this.sessionId : this.backupSessionId);
+    const acceptedRole = streamRole || (isPrimary ? "primary" : "backup");
     this.messageQueue = this.messageQueue.then(() => {
-      if (this.socket !== socket) return;
       this.diagnostics.last_message_time_ms = Date.now();
       this.diagnostics.message_count += 1;
-      return this.onMessage(data);
+      return this.onMessage(data, Date.now(), acceptedSessionId, acceptedRole);
     }).catch(() => { this.lastError = "trade_persist_failed"; });
   }
 
@@ -595,7 +605,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.backupLastTradeRaw = null;
     }
     if (this.connected && this.socket) {
-      const tradeAge = Number.isSafeInteger(this.lastAcceptedTradeMs) ? Date.now() - this.lastAcceptedTradeMs : Infinity;
+      const tradeAge = Number.isSafeInteger(this.primaryLastTradeMs) ? Date.now() - this.primaryLastTradeMs : Infinity;
       if (tradeAge <= 30_000) {
         // Maintain a staggered shadow subscription. It is coverage-only until
         // promoted, so it cannot double-count volume in the active candle.
@@ -618,6 +628,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.socket = this.backupSocket;
         this.sessionId = this.backupSessionId;
         this.connectionOpenedAtMs = this.backupOpenedAtMs;
+        this.primaryLastTradeMs = this.backupLastTradeMs;
         this.backupSocket = null;
         this.backupSessionId = null;
         this.backupOpenedAtMs = null;
@@ -676,7 +687,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.ensureConnected("alarm_reconnect");
   }
 
-  async onMessage(data, now = Date.now()) {
+  async onMessage(data, now = Date.now(), sourceSessionId = this.sessionId, streamRole = "primary") {
     if (typeof data !== "string") return;
     const trade = parseTradeMessage(data, { now });
     if (!trade.ok) {
@@ -692,13 +703,12 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     // They never become a live mark or trigger tick-level position logic.
     if (this.current && bucket === this.current.open_time_ms &&
         trade.timestamp_ms < this.current.last_trade_time_ms) {
-      if (trade.sequence !== null && trade.sequence !== undefined) {
-        const late = applyTradeToCandle(this.current, trade);
-        if (late.accepted) await this.ctx.storage.put("current_candle", this.current);
-      } else {
-        this.current.partial = true;
-        this.reconnectPending = true;
-        this.lastError = "out_of_order_trade_invalidated_warmup";
+      // Overlapping sockets can deliver the same event in a different order.
+      // Merge unique late prints into OHLCV; event signatures suppress mirrored
+      // copies already received from the other socket.
+      const late = applyTradeToCandle(this.current, trade);
+      if (late.accepted) {
+        this.current.source_session = sourceSessionId || this.current.source_session;
         await this.ctx.storage.put("current_candle", this.current);
       }
       return;
@@ -747,21 +757,26 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     }
 
     if (!this.current) {
-      this.current = { ...newCandle(trade, resuming || !(this.connectionOpenedAtMs < bucket)), source_session: this.sessionId };
+      this.current = { ...newCandle(trade, resuming || !(this.connectionOpenedAtMs < bucket)), source_session: sourceSessionId };
     } else if (bucket === this.current.open_time_ms) {
       const result = applyTradeToCandle(this.current, trade);
       if (!result.accepted) return;
-      this.current.source_session = this.sessionId;
+      this.current.source_session = sourceSessionId || this.current.source_session;
     } else {
       const previous = this.current;
       previous.partial = !this.streamSessions.coversMinute(previous.open_time_ms, previous.open_time_ms + INTERVAL_MS);
       if (!previous.partial) this.persistComplete(previous);
       const nextMinuteCanBeComplete = this.streamSessions.coversMinute(bucket, bucket + INTERVAL_MS);
-      this.current = { ...newCandle(trade, resuming || !nextMinuteCanBeComplete), source_session: this.sessionId };
+      this.current = { ...newCandle(trade, resuming || !nextMinuteCanBeComplete), source_session: sourceSessionId };
     }
 
     this.reconnectPending = false;
-    this.lastAcceptedTradeMs = trade.timestamp_ms;
+    this.lastAcceptedTradeMs = Number.isSafeInteger(this.lastAcceptedTradeMs)
+      ? Math.max(this.lastAcceptedTradeMs, trade.timestamp_ms) : trade.timestamp_ms;
+    if (streamRole === "primary") {
+      this.primaryLastTradeMs = Number.isSafeInteger(this.primaryLastTradeMs)
+        ? Math.max(this.primaryLastTradeMs, trade.timestamp_ms) : trade.timestamp_ms;
+    }
     await this.ctx.storage.put("current_candle", this.current);
     await this.processPaperTrade(trade, { gapDetected, riskGapDetected });
   }
