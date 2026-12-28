@@ -33,6 +33,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
     this.backupSocket = null; this.backupConnected = false; this.backupSessionId = null;
     this.backupOpenedAtMs = null; this.backupLastTradeMs = null; this.backupLastTradeRaw = null;
+    this.backupFailures = 0; this.backupNextAttemptAtMs = 0;
     this.backupOpenedAtMs = null; this.backupLastTradeRaw = null; this.backupLastTradeRaw = null;
     this.streamSessions = new StreamSessionTracker();
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
@@ -400,7 +401,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   }
 
   ensureBackupConnected() {
-    if (this.backupSocket || this.backupConnected || !this.connected || !this.socket) return;
+    if (this.backupSocket || this.backupConnected || !this.connected || !this.socket ||
+        Date.now() < this.backupNextAttemptAtMs) return;
     let socket;
     try {
       socket = new WebSocket(UPSTREAM_URL);
@@ -408,6 +410,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       socket.addEventListener("open", () => {
         if (this.backupSocket !== socket) { try { socket.close(1000, "superseded_backup"); } catch {} return; }
         this.backupConnected = true;
+        this.backupFailures = 0;
+        this.backupNextAttemptAtMs = 0;
         this.backupOpenedAtMs = Date.now();
         this.backupLastTradeMs = null;
         this.backupLastTradeRaw = null;
@@ -446,6 +450,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           this.streamSessions.close(this.backupSessionId, closedAt);
           this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
         }
+        const orderlyBackupRotation = Number.isInteger(event.code) && event.code === 1000 && /please\s+reconnect/i.test(String(event.reason || ""));
+        this.scheduleBackupReconnect({ normalRotation: orderlyBackupRotation });
         this.backupSocket = null;
         this.backupConnected = false;
         this.backupSessionId = null;
@@ -458,8 +464,20 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     } catch (error) {
       this.backupSocket = null;
       this.backupConnected = false;
+      this.scheduleBackupReconnect();
       this.saveDiagnostics({ backup_last_error: "constructor:" + (error?.name || "Error") });
     }
+  }
+
+  scheduleBackupReconnect({ normalRotation = false } = {}) {
+    if (normalRotation) {
+      this.backupNextAttemptAtMs = Date.now() + 1_000;
+      return;
+    }
+    this.backupFailures = Math.min(this.backupFailures + 1, 10);
+    const base = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * (2 ** (this.backupFailures - 1)));
+    const jitter = Math.floor(Math.random() * Math.min(5_000, base / 4));
+    this.backupNextAttemptAtMs = Date.now() + base + jitter;
   }
 
   queueSocketMessage(socket, data) {
