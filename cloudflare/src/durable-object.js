@@ -122,7 +122,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
               (Number.isSafeInteger(this.primaryLastTradeMs) ? this.primaryLastTradeMs : this.connectionOpenedAtMs) + 30_000));
             await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
           }
-              this.socket = this.backupSocket;
+          this.socket = this.backupSocket;
           this.sessionId = this.backupSessionId;
           this.connectionOpenedAtMs = this.backupOpenedAtMs;
           this.primaryLastTradeMs = this.backupLastTradeMs;
@@ -130,7 +130,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           this.backupSessionId = null;
           this.backupOpenedAtMs = null;
           this.backupLastTradeMs = null;
-            this.backupConnected = false;
+          this.backupConnected = false;
           this.connected = true;
           this.connecting = false;
           this.reconnectPending = false;
@@ -419,8 +419,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         try { socket.send(SYMBOL); } catch { try { socket.close(1011, "backup subscribe failed"); } catch {} }
       });
       socket.addEventListener("message", (event) => {
-        // Before promotion the shadow is coverage-only. Once promoted, the
-        // exact same socket becomes the active OHLCV source.
+        // Merge both subscriptions into one serialized OHLCV stream. The
+        // shadow remains independently tracked for failover decisions.
         if (this.socket === socket) {
           this.queueSocketMessage(socket, event.data);
           return;
@@ -520,7 +520,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     const normalUpstreamRotation = closeCode === 1000 && /please\s+reconnect/i.test(closeReason);
     const closedAt = Date.now();
     if (this.sessionId) {
-      const lastVerified = Number.isSafeInteger(this.lastAcceptedTradeMs) ? this.lastAcceptedTradeMs : this.connectionOpenedAtMs;
+      const lastVerified = Number.isSafeInteger(this.primaryLastTradeMs) ? this.primaryLastTradeMs : this.connectionOpenedAtMs;
       this.streamSessions.close(this.sessionId, Math.min(closedAt, lastVerified + 30_000));
       this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
     }
