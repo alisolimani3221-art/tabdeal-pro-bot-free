@@ -446,6 +446,7 @@ test('normal primary rotation promotes a fresh overlapping backup without partia
   object.connected = true;
   object.sessionId = 'primary-session';
   object.connectionOpenedAtMs = now - 360_000;
+  object.lastAcceptedTradeMs = now - 1_000;
   object.streamSessions.open('primary-session', now - 360_000);
   object.backupSocket = backup;
   object.backupConnected = true;
@@ -552,7 +553,9 @@ test('promoted backup continues delivering trades and handles its own close even
     object.socket = primary;
     object.connected = true;
     object.sessionId = 'primary-before-promotion';
-    object.streamSessions.open(object.sessionId, Date.now() - 240_000);
+    object.connectionOpenedAtMs = Date.now() - 240_000;
+    object.lastAcceptedTradeMs = Date.now() - 1_000;
+    object.streamSessions.open(object.sessionId, object.connectionOpenedAtMs);
     object.ensureBackupConnected();
     listeners.open();
     const now = Date.now();
