@@ -598,3 +598,25 @@ test('silent backup session is closed and excluded from minute coverage', async 
   assert.equal(object.streamSessions.isActive('silent-backup'), false);
   assert.equal(object.streamSessions.coversMinute(now - 60_000, now), false);
 });
+
+
+test('backup that never delivered a valid trade cannot leave an open coverage interval', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const now = Date.now();
+  object.socket = {};
+  object.connected = true;
+  object.backupSocket = { close() {} };
+  object.backupConnected = true;
+  object.backupSessionId = 'never-traded-backup';
+  object.backupOpenedAtMs = now - 60_000;
+  object.backupLastTradeMs = null;
+  object.streamSessions.open('never-traded-backup', now - 60_000);
+
+  await object.alarm();
+
+  assert.equal(object.backupSocket, null);
+  assert.equal(object.streamSessions.isActive('never-traded-backup'), false);
+  assert.equal(object.streamSessions.coversMinute(now - 60_000, now), false);
+});
