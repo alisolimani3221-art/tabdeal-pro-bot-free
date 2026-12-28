@@ -8,7 +8,9 @@ const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
 const REQUIRED_CANDLES = 23;
 const MAX_LIMIT = 500;
-const KEEPALIVE_ALARM_MS = 60_000;
+// Check the upstream stream three times per minute so silent sessions are
+// replaced quickly, limiting the amount of candle history lost on reconnect.
+const KEEPALIVE_ALARM_MS = 20_000;
 const PAPER_SCAN_INTERVAL_MS = 5_000;
 
 function json(data, status = 200) {
