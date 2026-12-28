@@ -433,3 +433,102 @@ test('scheduled tick replaces a connected socket that has stopped producing vali
     else globalThis.WebSocket = originalWebSocket;
   }
 });
+
+
+test('normal primary rotation promotes a fresh overlapping backup without partializing the candle', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const now = Date.now();
+  const primary = {};
+  const backup = {};
+  object.socket = primary;
+  object.connected = true;
+  object.sessionId = 'primary-session';
+  object.connectionOpenedAtMs = now - 360_000;
+  object.streamSessions.open('primary-session', now - 360_000);
+  object.backupSocket = backup;
+  object.backupConnected = true;
+  object.backupSessionId = 'backup-session';
+  object.backupOpenedAtMs = now - 180_000;
+  object.backupLastTradeMs = now - 1_000;
+  object.streamSessions.open('backup-session', now - 180_000);
+  object.current = { open_time_ms: Math.floor((now - 30_000) / 60_000) * 60_000, partial: false };
+  let closeCount = 0;
+  primary.close = () => { closeCount += 1; };
+
+  object.handleSocketClose(primary, { code: 1000, reason: 'please reconnect', wasClean: true });
+
+  assert.equal(object.socket, backup);
+  assert.equal(object.connected, true);
+  assert.equal(object.sessionId, 'backup-session');
+  assert.equal(object.backupSocket, null);
+  assert.equal(object.current.partial, false);
+  assert.equal(object.streamSessions.isActive('backup-session'), true);
+  assert.equal(object.streamSessions.isActive('primary-session'), false);
+  assert.equal(closeCount, 0);
+});
+
+test('watchdog promotes a fresh backup instead of invalidating the current candle', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const now = Date.now();
+  const primary = { close() {} };
+  const backup = { close() {} };
+  object.socket = primary;
+  object.connected = true;
+  object.sessionId = 'primary-watchdog';
+  object.connectionOpenedAtMs = now - 240_000;
+  object.streamSessions.open('primary-watchdog', now - 240_000);
+  object.backupSocket = backup;
+  object.backupConnected = true;
+  object.backupSessionId = 'backup-watchdog';
+  object.backupOpenedAtMs = now - 60_000;
+  object.backupLastTradeMs = now - 500;
+  object.streamSessions.open('backup-watchdog', now - 60_000);
+  object.lastAcceptedTradeMs = now - 31_000;
+  object.current = { partial: false };
+
+  await object.alarm();
+
+  assert.equal(object.socket, backup);
+  assert.equal(object.connected, true);
+  assert.equal(object.sessionId, 'backup-watchdog');
+  assert.equal(object.current.partial, false);
+  assert.equal(object.streamSessions.isActive('backup-watchdog'), true);
+  assert.equal(object.streamSessions.isActive('primary-watchdog'), false);
+  assert.equal(alarms.length, 1);
+});
+
+test('backup stream is coverage-only and records freshness without processing duplicate OHLCV trades', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  let handlers = {};
+  let backup;
+  globalThis.WebSocket = class {
+    constructor() { backup = this; this.sent = []; }
+    addEventListener(name, callback) { handlers[name] = callback; }
+    send(value) { this.sent.push(value); }
+    close() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    object.socket = {};
+    object.connected = true;
+    object.ensureBackupConnected();
+    handlers.open();
+    assert.equal(object.backupConnected, true);
+    assert.deepEqual(backup.sent, ['BTC_USDT']);
+    const now = Date.now();
+    const before = object.current;
+    handlers.message({ data: trade(now, '90000') });
+    assert.equal(object.backupLastTradeMs, now);
+    assert.equal(object.current, before);
+    assert.equal(object.streamSessions.isActive(object.backupSessionId), true);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});
