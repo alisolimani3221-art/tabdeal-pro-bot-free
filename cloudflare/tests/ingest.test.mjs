@@ -33,11 +33,14 @@ test('reconnect mid-minute cannot certify that partial minute, but next fully ob
   await object.restorePromise;
   const minute = 1_800_000_000_000;
   object.connectionOpenedAtMs = minute + 20_000;
+  object.streamSessions.open("session-A", minute + 20_000);
   await object.onMessage(trade(minute + 30_000, '90000'), minute + 30_000);
   assert.equal(object.current.partial, true);
 
   // Simulate a disconnect and a reconnect after the next minute has already begun.
+  object.streamSessions.close("session-A", minute + 60_000);
   object.connectionOpenedAtMs = minute + 60_000 + 5_000;
+  object.streamSessions.open("session-B", minute + 60_000 + 5_000);
   await object.onMessage(trade(minute + 60_000 + 10_000, '90010'), minute + 60_000 + 10_000);
   assert.equal(object.current.partial, true);
 
@@ -177,6 +180,7 @@ test('completed candle keeps the WebSocket session that produced its trades', as
   const minute = 1_800_000_000_000;
   object.sessionId = 'session-B';
   object.connectionOpenedAtMs = minute;
+  object.streamSessions.open('session-B', minute);
   object.current = {
     open_time_ms: minute, open: 100, high: 105, low: 99, close: 104, volume: 2,
     first_trade_time_ms: minute + 1_000, last_trade_time_ms: minute + 59_000,
