@@ -558,14 +558,14 @@ test('promoted backup continues delivering trades and handles its own close even
     const now = Date.now();
     listeners.message({ data: trade(now, '90000') });
     const backupSession = object.backupSessionId;
+    let received = 0;
+    object.onMessage = async () => { received += 1; };
     object.handleSocketClose(primary, { code: 1000, reason: 'please reconnect', wasClean: true });
     assert.equal(object.socket, backupSocket);
     assert.equal(object.sessionId, backupSession);
-    let received = 0;
-    object.onMessage = async () => { received += 1; };
     listeners.message({ data: trade(now + 1_000, '90001') });
     await object.messageQueue;
-    assert.equal(received, 1);
+    assert.equal(received, 2);
     listeners.close({ code: 1000, reason: 'please reconnect', wasClean: true });
     assert.equal(object.connected, false);
     assert.equal(object.streamSessions.isActive(backupSession), false);
