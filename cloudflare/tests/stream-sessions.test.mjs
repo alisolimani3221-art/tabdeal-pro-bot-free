@@ -35,11 +35,12 @@ test("both sockets disconnected with a gap cannot certify the minute", () => {
   assert.equal(ledger.coversMinute(start, end), false);
 });
 
-test("a reconstructed object closes persisted live sessions conservatively", () => {
-  const now = Date.now();
-  const ledger = new StreamSessionTracker([{ id: "old", openedAtMs: now - 60_000, closedAtMs: null }]);
+test("a reconstructed object fails closed for persisted live sessions", () => {
+  const opened = Date.now() - 60_000;
+  const ledger = new StreamSessionTracker([{ id: "old", openedAtMs: opened, closedAtMs: null }]);
   assert.equal(ledger.activeCount, 0);
-  assert.equal(ledger.snapshot()[0].closedAtMs, now);
+  assert.equal(ledger.snapshot()[0].closedAtMs, opened);
+  assert.equal(ledger.coversMinute(opened, opened + 60_000), false);
 });
 
 test("duplicate session IDs and invalid lifecycle times are rejected", () => {
