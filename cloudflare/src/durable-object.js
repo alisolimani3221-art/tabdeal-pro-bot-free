@@ -111,6 +111,29 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       const activityReference = Number.isSafeInteger(this.lastAcceptedTradeMs)
         ? this.lastAcceptedTradeMs : this.connectionOpenedAtMs;
       if (Number.isSafeInteger(activityReference) && Date.now() - activityReference > 30_000) {
+        const backupFresh = this.backupSocket && this.backupConnected &&
+          Number.isSafeInteger(this.backupLastTradeMs) && Date.now() - this.backupLastTradeMs <= 30_000;
+        if (backupFresh) {
+          const stalePrimary = this.socket;
+          if (this.sessionId) {
+            this.streamSessions.close(this.sessionId, Date.now());
+            await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+          }
+          this.socket = this.backupSocket;
+          this.sessionId = this.backupSessionId;
+          this.connectionOpenedAtMs = this.backupOpenedAtMs;
+          this.backupSocket = null;
+          this.backupSessionId = null;
+          this.backupOpenedAtMs = null;
+          this.backupLastTradeMs = null;
+          this.backupConnected = false;
+          this.connected = true;
+          this.connecting = false;
+          this.reconnectPending = false;
+          this.saveDiagnostics({ last_disconnect_cause: "scheduled_watchdog_primary_timeout_backup_promoted",
+            promoted_backup_at_ms: Date.now(), promoted_session_id: this.sessionId });
+          try { stalePrimary.close(1011, "primary_trade_timeout"); } catch {}
+        } else {
         const staleSocket = this.socket;
         this.socket = null;
         this.connected = false;
@@ -131,8 +154,21 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           last_socket_lost_session_id: this.sessionId,
           last_socket_lost_instance_id: this.instanceId,
         });
+        if (this.backupSocket) {
+          if (this.backupSessionId) {
+            this.streamSessions.close(this.backupSessionId, Date.now());
+            await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+          }
+          try { this.backupSocket.close(1011, "primary_stale"); } catch {}
+          this.backupSocket = null;
+          this.backupConnected = false;
+          this.backupSessionId = null;
+          this.backupOpenedAtMs = null;
+          this.backupLastTradeMs = null;
+        }
         try { staleSocket.close(1011, "scheduled_trade_timeout"); } catch {}
         this.scheduleReconnect();
+        }
       }
     }
     // Record which request path caused a new socket to be created.
