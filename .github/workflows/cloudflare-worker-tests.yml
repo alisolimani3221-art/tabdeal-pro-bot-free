@@ -1,6 +1,7 @@
 name: Cloudflare Worker Tests
 concurrency:
-  group: cloudflare-worker-tests
+  # Isolate each ref so a stalled run on another branch cannot block this PR.
+  group: cloudflare-worker-tests-${{ github.ref }}
   cancel-in-progress: true
 on:
   push:
