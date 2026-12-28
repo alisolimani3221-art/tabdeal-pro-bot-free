@@ -33,6 +33,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.current = null; this.socket = null; this.connected = false; this.connecting = false;
     this.backupSocket = null; this.backupConnected = false; this.backupSessionId = null;
     this.backupOpenedAtMs = null; this.backupLastTradeMs = null; this.backupLastTradeRaw = null;
+    this.backupOpenedAtMs = null; this.backupLastTradeRaw = null; this.backupLastTradeRaw = null;
     this.streamSessions = new StreamSessionTracker();
     this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
     this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
@@ -128,6 +129,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           this.backupSessionId = null;
           this.backupOpenedAtMs = null;
           this.backupLastTradeMs = null;
+          this.backupLastTradeRaw = null;
           this.backupConnected = false;
           this.connected = true;
           this.connecting = false;
@@ -169,6 +171,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           this.backupSessionId = null;
           this.backupOpenedAtMs = null;
           this.backupLastTradeMs = null;
+          this.backupLastTradeRaw = null;
         }
         try { staleSocket.close(1011, "scheduled_trade_timeout"); } catch {}
         this.scheduleReconnect();
@@ -406,6 +409,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.backupConnected = true;
         this.backupOpenedAtMs = Date.now();
         this.backupLastTradeMs = null;
+        this.backupLastTradeRaw = null;
         this.backupSessionId = crypto.randomUUID();
         this.streamSessions.open(this.backupSessionId, this.backupOpenedAtMs);
         this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
@@ -561,6 +565,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.backupSessionId = null;
       this.backupOpenedAtMs = null;
       this.backupLastTradeMs = null;
+      this.backupLastTradeRaw = null;
     }
     if (this.connected && this.socket) {
       const tradeAge = Number.isSafeInteger(this.lastAcceptedTradeMs) ? Date.now() - this.lastAcceptedTradeMs : Infinity;
@@ -634,6 +639,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.backupSessionId = null;
         this.backupOpenedAtMs = null;
         this.backupLastTradeMs = null;
+        this.backupLastTradeRaw = null;
       }
       try { staleSocket.close(1011, "stale_upstream"); } catch {}
       this.scheduleReconnect();
