@@ -7,9 +7,11 @@ on:
   push:
     paths:
       - 'cloudflare/**'
+      - '.github/workflows/cloudflare-worker-tests.yml'
   pull_request:
     paths:
       - 'cloudflare/**'
+      - '.github/workflows/cloudflare-worker-tests.yml'
   workflow_dispatch:
 jobs:
   test:
