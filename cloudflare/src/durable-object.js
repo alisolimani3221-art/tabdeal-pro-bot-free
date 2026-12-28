@@ -437,8 +437,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       });
       socket.addEventListener("close", (event) => {
         if (this.socket === socket) {
-          this.handleSocketClose(socket, event);
-          return;
+          return this.handleSocketClose(socket, event);
         }
         if (this.backupSocket !== socket) return;
         const closedAt = Date.now();
@@ -479,8 +478,11 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     });
   }
 
-  handleSocketClose(socket, event = {}) {
-    // Ignore late events from a socket already replaced by a reconnect/rotation.
+  async handleSocketClose(socket, event = {}) {
+    // Drain already-received primary messages before switching ownership. This
+    // avoids dropping the final queued trades at an orderly upstream rotation.
+    if (this.socket !== socket) return;
+    await this.messageQueue;
     if (this.socket !== socket) return;
     this.connected = false;
     this.connecting = false;
