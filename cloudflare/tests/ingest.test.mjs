@@ -528,14 +528,14 @@ test('overlapping backup trades are merged into OHLCV before promotion', async (
     object.socket = primary;
     object.connected = true;
     object.sessionId = "primary-session";
-    object.connectionOpenedAtMs = Date.now() - 240_000;
-    object.primaryLastTradeMs = Date.now() - 10_000;
+    const now = Date.now();
+    object.connectionOpenedAtMs = now - 240_000;
+    object.primaryLastTradeMs = now - 10_000;
     object.streamSessions.open(object.sessionId, object.connectionOpenedAtMs);
     object.ensureBackupConnected();
     handlers.open();
     assert.equal(object.backupConnected, true);
     assert.deepEqual(backup.sent, ['BTC_USDT']);
-    const now = Date.now();
     handlers.message({ data: trade(now, '90000') });
     await object.messageQueue;
     assert.ok(Math.abs(object.backupLastTradeMs - now) <= 1_000);
