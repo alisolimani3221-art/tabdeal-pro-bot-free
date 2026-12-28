@@ -113,6 +113,10 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.socket = null;
         this.connected = false;
         this.connecting = false;
+        if (this.sessionId) {
+          this.streamSessions.close(this.sessionId, Date.now());
+          await this.ctx.storage.put("stream_sessions", this.streamSessions.snapshot());
+        }
         this.reconnectPending = true;
         if (this.current) {
           this.current.partial = true;
