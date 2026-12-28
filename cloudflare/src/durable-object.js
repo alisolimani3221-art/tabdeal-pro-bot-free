@@ -138,7 +138,6 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           this.reconnectPending = false;
           this.saveDiagnostics({ last_disconnect_cause: "scheduled_watchdog_primary_timeout_backup_promoted",
             promoted_backup_at_ms: Date.now(), promoted_session_id: this.sessionId });
-          if (promotedTradeRaw) this.queueSocketMessage(this.socket, promotedTradeRaw);
           try { stalePrimary.close(1011, "primary_trade_timeout"); } catch {}
         } else {
         const staleSocket = this.socket;
@@ -548,6 +547,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.socket = this.backupSocket;
       this.sessionId = this.backupSessionId;
       this.connectionOpenedAtMs = this.backupOpenedAtMs;
+      this.primaryLastTradeMs = this.backupLastTradeMs;
       this.backupSocket = null;
       this.backupSessionId = null;
       this.backupOpenedAtMs = null;
@@ -558,7 +558,6 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.connecting = false;
       this.reconnectPending = false;
       this.saveDiagnostics({ promoted_backup_at_ms: closedAt, promoted_session_id: this.sessionId });
-      if (promotedTradeRaw) this.queueSocketMessage(this.socket, promotedTradeRaw);
       this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
       return;
     }
@@ -640,7 +639,6 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.reconnectPending = false;
         this.saveDiagnostics({ last_disconnect_cause: "primary_trade_timeout_backup_promoted",
           promoted_backup_at_ms: Date.now(), promoted_session_id: this.sessionId });
-        if (promotedTradeRaw) this.queueSocketMessage(this.socket, promotedTradeRaw);
         try { stalePrimary.close(1011, "primary_trade_timeout"); } catch {}
         this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
         return;
@@ -771,12 +769,6 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     }
 
     this.reconnectPending = false;
-    this.lastAcceptedTradeMs = Number.isSafeInteger(this.lastAcceptedTradeMs)
-      ? Math.max(this.lastAcceptedTradeMs, trade.timestamp_ms) : trade.timestamp_ms;
-    if (streamRole === "primary") {
-      this.primaryLastTradeMs = Number.isSafeInteger(this.primaryLastTradeMs)
-        ? Math.max(this.primaryLastTradeMs, trade.timestamp_ms) : trade.timestamp_ms;
-    }
     await this.ctx.storage.put("current_candle", this.current);
     await this.processPaperTrade(trade, { gapDetected, riskGapDetected });
   }
