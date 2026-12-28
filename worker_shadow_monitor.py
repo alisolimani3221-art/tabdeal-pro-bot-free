@@ -120,22 +120,23 @@ class WorkerShadowMonitor:
 
     def poll_once(self):
         now_ms = int(time.time() * 1000)
+        snapshot = None
         try:
-            readiness = self._request_json(
-                "/v1/markets/{}/readiness".format(self.symbol)
-            )
-            if readiness.get("symbol") != self.symbol or readiness.get("interval") != "1m":
-                raise ValueError("Worker readiness symbol/interval mismatch")
-            candles_payload = self._request_json(
-                "/v1/markets/{}/candles?interval=1m&limit={}".format(
+            # One atomic server snapshot keeps readiness and candle history aligned.
+            # Use the Worker clock: phone clock skew must not discard valid candles.
+            snapshot = self._request_json(
+                "/v1/markets/{}/snapshot?interval=1m&limit={}".format(
                     self.symbol, MAX_CANDLES
                 )
             )
-            if candles_payload.get("symbol") != self.symbol or candles_payload.get("interval") != "1m":
-                raise ValueError("Worker candle symbol/interval mismatch")
-            raw_rows = candles_payload.get("candles")
+            if snapshot.get("symbol") != self.symbol or snapshot.get("interval") != "1m":
+                raise ValueError("Worker snapshot symbol/interval mismatch")
+            raw_rows = snapshot.get("candles")
             if not isinstance(raw_rows, list):
-                raise ValueError("Worker candles field is not a list")
+                raise ValueError("Worker snapshot candles field is not a list")
+            server_now_ms = _safe_int(snapshot.get("server_time_ms"))
+            if server_now_ms is None or server_now_ms <= 0:
+                raise ValueError("Worker snapshot server time is invalid")
             normalized_rows = []
             for row in raw_rows:
                 if not isinstance(row, dict):
@@ -145,7 +146,7 @@ class WorkerShadowMonitor:
                     row.get("low"), row.get("close"), row.get("volume")
                 ])
             validated = validate_closed_candles(
-                normalized_rows, now_ms, interval_ms=60_000, limit=MAX_CANDLES
+                normalized_rows, server_now_ms, interval_ms=60_000, limit=MAX_CANDLES
             )
             comparison = {
                 "local_overlap_count": 0,
@@ -218,52 +219,48 @@ class WorkerShadowMonitor:
                     comparison["local_comparison_status"] = (
                         "error: {}: {}".format(type(compare_exc).__name__, str(compare_exc)[:100])
                     )
-            contiguous = _safe_int(readiness.get("contiguous_closed_candles"))
-            required = _safe_int(readiness.get("required_closed_candles"))
+            contiguous = _safe_int(snapshot.get("contiguous_closed_candles"))
+            required = _safe_int(snapshot.get("required_closed_candles"))
             if contiguous is None or required != 23:
-                raise ValueError("Worker readiness counts are invalid")
-            if readiness.get("ready") is True and contiguous < 23:
+                raise ValueError("Worker snapshot readiness counts are invalid")
+            if snapshot.get("ready") is True and contiguous < 23:
                 raise ValueError("Worker ready flag contradicts candle count")
-            upstream_connected = readiness.get("upstream_connected")
-            if readiness.get("ready") is True and upstream_connected is not True:
+            upstream_connected = snapshot.get("upstream_connected")
+            if snapshot.get("ready") is True and upstream_connected is not True:
                 raise ValueError("Worker ready flag contradicts upstream connection state")
-            # The readiness endpoint reports the total contiguous history available
-            # upstream, while the candles endpoint is deliberately capped at
-            # MAX_CANDLES. Compare the returned window with the minimum required
-            # for analysis, not with the uncapped upstream total.
             if len(validated) < required:
                 raise ValueError(
-                    "Worker candle history is insufficient: readiness requires at least "
-                    "{} contiguous closed candles but endpoint returned only {}".format(
+                    "Worker snapshot history is insufficient: server reports at least "
+                    "{} contiguous closed candles but only {} validate on server time".format(
                         required, len(validated)
                     )
                 )
-            reported_last = _safe_int(readiness.get("last_closed_open_time_ms"))
+            reported_last = _safe_int(snapshot.get("last_closed_open_time_ms"))
             if reported_last is not None:
                 snapshot_delta = validated[-1][0] - reported_last if validated else None
                 if snapshot_delta is None or snapshot_delta < 0 or snapshot_delta > 60_000:
                     raise ValueError(
-                        "Worker readiness/candles snapshots differ by more than one minute"
+                        "Worker snapshot timestamp disagrees with returned candle history"
                     )
             with self._lock:
                 self._state.update({
                     "enabled": True,
-                    "status": "ready" if readiness.get("ready") is True else "connected_not_ready",
+                    "status": "ready" if snapshot.get("ready") is True else "connected_not_ready",
                     "last_check_ms": now_ms,
                     "last_success_ms": now_ms,
                     "error": None,
-                    "ready": readiness.get("ready") is True,
+                    "ready": snapshot.get("ready") is True,
                     "required_closed_candles": required,
                     "contiguous_closed_candles": contiguous,
-                    "upstream_connected": readiness.get("upstream_connected") is True,
-                    "ready_sources": readiness.get("ready_sources") if isinstance(readiness.get("ready_sources"), list) else [],
+                    "upstream_connected": snapshot.get("upstream_connected") is True,
+                    "ready_sources": snapshot.get("ready_sources") if isinstance(snapshot.get("ready_sources"), list) else [],
                     "server_candle_count": len(raw_rows),
-                    "server_last_closed_open_time_ms": _safe_int(readiness.get("last_closed_open_time_ms")),
+                    "server_last_closed_open_time_ms": _safe_int(snapshot.get("last_closed_open_time_ms")),
                     "validated_candle_count": len(validated),
                     **comparison,
-                    "conflict_count": _safe_int(readiness.get("conflict_count")),
-                    "source_conflict_count": _safe_int(readiness.get("source_conflict_count")),
-                    "rejected": readiness.get("rejected") if isinstance(readiness.get("rejected"), dict) else None,
+                    "conflict_count": _safe_int(snapshot.get("conflict_count")),
+                    "source_conflict_count": _safe_int(snapshot.get("source_conflict_count")),
+                    "rejected": snapshot.get("rejected") if isinstance(snapshot.get("rejected"), dict) else None,
                     "local_trading_feed_unchanged": True,
                 })
             self._save()
@@ -275,7 +272,7 @@ class WorkerShadowMonitor:
                     "status": "error",
                     "last_check_ms": now_ms,
                     "ready": False,
-                    "upstream_connected": False,
+                    "upstream_connected": bool(snapshot and snapshot.get("upstream_connected") is True),
                     "error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
                     "local_trading_feed_unchanged": True,
                 })
