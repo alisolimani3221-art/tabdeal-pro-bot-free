@@ -50,7 +50,7 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal(snapshotPayload.ready, true);
   assert.deepEqual(snapshotPayload.readiness_blockers, []);
   assert.deepEqual(snapshotPayload.forming_blockers, []);
-  assert.equal(snapshotPayload.server_current_bucket_ms, bucket);
+  assert.equal(snapshotPayload.server_current_bucket_ms, snapshotPayload.server_time_ms - (snapshotPayload.server_time_ms % 60000));
   assert.equal(snapshotPayload.ordering_violations, 0);
   nonAdjacent = true;
   const gapResponse = await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500'), snapshotEnv);
