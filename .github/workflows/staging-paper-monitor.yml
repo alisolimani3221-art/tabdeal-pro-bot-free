@@ -32,32 +32,37 @@ jobs:
             ["/health", "health"],
             ["/diagnostics", "diagnostics"],
             ["/paper/state", "paper"],
-            ["/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500", "snapshot"]
+            ["/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500", "snapshot"],
+            ["/v1/markets/BTC_USDT/readiness", "readiness"]
           ];
           const result = {};
           for (const [path, key] of checks) {
-            const response = await fetch(base + path, { signal: AbortSignal.timeout(15000), headers: { "cache-control": "no-cache" } });
+            const response = await fetch(base + path, {
+              signal: AbortSignal.timeout(15000),
+              headers: { "cache-control": "no-cache" }
+            });
             const body = await response.json();
             if (!response.ok) throw new Error(path + " returned HTTP " + response.status + ": " + JSON.stringify(body));
             result[key] = body;
           }
-          const { health, diagnostics, paper, snapshot } = result;
+          const { health, diagnostics, paper, snapshot, readiness } = result;
           const failures = [];
           if (paper.available !== true) failures.push("paper engine unavailable");
           if (paper.paper_only !== true) failures.push("paper_only invariant failed");
           if (paper.live_orders_enabled !== false) failures.push("live orders must remain disabled");
           if (health.trading_enabled !== false) failures.push("worker trading_enabled must remain false");
           if (health.upstream !== "connected") failures.push("upstream is not connected");
-          if (snapshot.upstream_connected !== true) failures.push("snapshot upstream is not connected");
-          if (snapshot.ready !== true || snapshot.contiguous_closed_candles < 23) failures.push("candle history not ready: " + (snapshot.contiguous_closed_candles ?? "unknown") + "/23");
+          if (readiness.upstream_connected !== true) failures.push("readiness upstream is not connected");
+          if (readiness.ready !== true || readiness.contiguous_closed_candles < 23) {
+            failures.push("candle history not ready: " + (readiness.contiguous_closed_candles ?? "unknown") + "/23");
+          }
 
           const candles = Array.isArray(snapshot.candles) ? snapshot.candles : [];
-          const tail = candles;
           const gaps = [];
           const sessionChanges = [];
-          for (let i = 1; i < tail.length; i++) {
-            const previous = tail[i - 1];
-            const current = tail[i];
+          for (let i = 1; i < candles.length; i++) {
+            const previous = candles[i - 1];
+            const current = candles[i];
             const delta = Number(current.open_time_ms) - Number(previous.open_time_ms);
             if (delta > 60_000 && delta % 60_000 === 0) {
               gaps.push({
@@ -88,11 +93,12 @@ jobs:
             halted: paper.halted,
             halt_reason: paper.halt_reason,
             upstream: health.upstream,
-            contiguous_closed_candles: snapshot.contiguous_closed_candles,
-            required_closed_candles: snapshot.required_closed_candles,
-            snapshot_ready: snapshot.ready,
-            last_trade_age_ms: Number.isSafeInteger(snapshot.server_time_ms) && Number.isSafeInteger(snapshot.last_trade_time_ms) ? snapshot.server_time_ms - snapshot.last_trade_time_ms : null,
-            last_closed_open_time_ms: snapshot.last_closed_open_time_ms,
+            contiguous_closed_candles: readiness.contiguous_closed_candles,
+            required_closed_candles: readiness.required_closed_candles,
+            snapshot_ready: readiness.ready,
+            last_trade_age_ms: Number.isSafeInteger(readiness.server_time_ms) && Number.isSafeInteger(readiness.last_accepted_trade_time_ms)
+              ? readiness.server_time_ms - readiness.last_accepted_trade_time_ms : null,
+            last_closed_open_time_ms: readiness.last_closed_open_time_ms,
             stream_diagnosis: diagnostics.diagnosis ?? null,
             socket: {
               last_disconnect_cause: socket.last_disconnect_cause ?? null,
@@ -104,11 +110,11 @@ jobs:
               instance_restart_detected: socket.instance_restart_detected ?? null
             },
             snapshot_candle_rows: candles.length,
-  gaps_in_returned_snapshot: gaps,
-  gap_count_in_returned_snapshot: gaps.length,
+            gaps_in_returned_snapshot: gaps,
+            gap_count_in_returned_snapshot: gaps.length,
             session_changes_in_returned_snapshot: sessionChanges,
-  session_change_count_in_returned_snapshot: sessionChanges.length,
-  forming_candle: snapshot.forming_candle ?? null,
+            session_change_count_in_returned_snapshot: sessionChanges.length,
+            forming_candle: readiness.forming_candle ?? null,
             failures
           };
           console.log(JSON.stringify(report, null, 2));
