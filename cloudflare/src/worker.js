@@ -83,6 +83,7 @@ function validateClosedRows(rows, serverTimeMs) {
 
 export default {
   async fetch(request, env) {
+    try {
     if (request.method !== "GET") {
       return new Response(JSON.stringify({ error: "method_not_allowed", allowed: ["GET"] }), {
         status: 405,
@@ -199,6 +200,10 @@ export default {
       return env.BTC_CANDLES.get(id).fetch("https://do.internal/readiness");
     }
     return json({ error: "not_found" }, 404);
+    } catch (error) {
+      console.error("Worker entry fetch failed", error?.stack || error);
+      return json({ error: "worker_entry_fetch_failed", message: String(error?.message || error).slice(0, 500) }, 500);
+    }
   },
   async scheduled(_event, env, ctx) {
     const id = env.BTC_CANDLES.idFromName(SYMBOL);
