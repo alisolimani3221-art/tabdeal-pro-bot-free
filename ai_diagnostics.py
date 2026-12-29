@@ -36,6 +36,9 @@ HEALTH_KEYS = (
     "local_candle_fallback", "android_websocket_disabled", "server_last_price",
     "last_server_trade_time_ms", "server_last_trade_age_seconds",
     "ready", "required_closed_candles", "contiguous_closed_candles",
+    "server_snapshot_age_ms", "server_snapshot_success_ms",
+    "server_snapshot_recent", "server_snapshot_ready",
+    "server_snapshot_upstream_connected", "server_snapshot_poll_duration_ms",
     "retry_attempt", "reconnect_count", "transport_route",
     "tls_trust_source", "tls_android_system_ca_count", "tls_openssl_default_ca_count",
     "tls_certificate_verification", "tls_hostname_verification",
@@ -937,6 +940,13 @@ def build_engine_health_report_lines(app):
             else value("candle_source", "not recorded")
         ),
         "اتصال upstream سرور: " + value("upstream_connected", "false"),
+        "تازگی Snapshot سرور: age={}ms؛ تازه={}؛ آماده={}؛ upstream={}؛ مدت دریافت={}ms".format(
+            value("server_snapshot_age_ms"), value("server_snapshot_recent", "false"),
+            value("server_snapshot_ready", "false"),
+            value("server_snapshot_upstream_connected", "false"),
+            value("server_snapshot_poll_duration_ms"),
+        ),
+        "آخرین زمان موفقیت Snapshot سرور (ms): " + value("server_snapshot_success_ms"),
         "آمادگی داده سرور: " + value("ready", "false"),
         "استفاده از fallback محلی: " + value("local_candle_fallback", "false"),
         "WebSocket گوشی برای کندل: " + (
