@@ -160,34 +160,41 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       });
     }
     if (url.pathname === "/candles") {
-      const limit = Math.max(1, Math.min(MAX_LIMIT, Number(url.searchParams.get("limit") || 100)));
-      const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
-        first_trade_time_ms, last_trade_time_ms, source_session, status
-        FROM candles ORDER BY open_time_ms DESC LIMIT ?`, limit).toArray();
-      return json({
-        symbol: SYMBOL,
-        interval: "1m",
-        ordering: "ascending",
-        candles: rows.reverse(),
-        // The current bucket is separate from completed history. Consumers may
-        // use it only as a live mark; it must never be counted as a closed bar.
-        forming_candle: this.current ? {
-          open_time_ms: this.current.open_time_ms,
-          open: this.current.open,
-          high: this.current.high,
-          low: this.current.low,
-          close: this.current.close,
-          volume: this.current.volume,
-          first_trade_time_ms: this.current.first_trade_time_ms,
-          last_trade_time_ms: this.current.last_trade_time_ms,
-          partial: Boolean(this.current.partial),
-          source_session: this.current.source_session || null,
-        } : null,
-        last_price: this.current && Number.isFinite(this.current.close) ? this.current.close : null,
-        last_trade_time_ms: this.lastAcceptedTradeMs,
-        upstream_connected: this.connected,
-        server_time_ms: Date.now(),
-      });
+      try {
+        const limit = Math.max(1, Math.min(MAX_LIMIT, Number(url.searchParams.get("limit") || 100)));
+        const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
+          first_trade_time_ms, last_trade_time_ms, source_session, status
+          FROM candles ORDER BY open_time_ms DESC LIMIT ?`, limit).toArray();
+        return json({
+          symbol: SYMBOL,
+          interval: "1m",
+          ordering: "ascending",
+          candles: rows.reverse(),
+          // The current bucket is separate from completed history. Consumers may
+          // use it only as a live mark; it must never be counted as a closed bar.
+          forming_candle: this.current ? {
+            open_time_ms: this.current.open_time_ms,
+            open: this.current.open,
+            high: this.current.high,
+            low: this.current.low,
+            close: this.current.close,
+            volume: this.current.volume,
+            first_trade_time_ms: this.current.first_trade_time_ms,
+            last_trade_time_ms: this.current.last_trade_time_ms,
+            partial: Boolean(this.current.partial),
+            source_session: this.current.source_session || null,
+          } : null,
+          last_price: this.current && Number.isFinite(this.current.close) ? this.current.close : null,
+          last_trade_time_ms: this.lastAcceptedTradeMs,
+          upstream_connected: this.connected,
+          server_time_ms: Date.now(),
+        });
+  
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("candle_snapshot_failed", message, error instanceof Error ? error.stack : "");
+        return json({ error: "candle_snapshot_failed", message: message.slice(0, 500) }, 500);
+      }
     }
     return json({ error: "not_found" }, 404);
   }
