@@ -40,7 +40,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.paperEngine = null; this.paperRestoreError = null; this.paperLastEvent = null;
     this.lastPaperScanMonotonicMs = 0;
     this.lastPaperCheckpointAtMs = 0;
-    this.lastPaperRecoveryCheckMonotonicMs = 0;
+    this.lastPaperRecoveryCheckMonotonicMs = -PAPER_SCAN_INTERVAL_MS;
     this.lastCandleCheckpointAtMs = 0;
     this.lastClosedOpenTimeMs = null;
     this.instanceId = crypto.randomUUID();
