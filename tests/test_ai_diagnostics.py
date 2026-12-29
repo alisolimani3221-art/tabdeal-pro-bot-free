@@ -429,6 +429,31 @@ class AIDiagnosticContextTests(unittest.TestCase):
         self.assertIn("نتیجه کنترل موتور/ریسک برای آخرین اسکن: سیگنال معتبر است", rendered)
         self.assertIn("وجه نقد مجازی / سقف زیان معامله / سقف زیان روزانه (USDT): 8.0/1.0/3.0", rendered)
 
+    def test_engine_report_includes_server_snapshot_freshness_telemetry(self):
+        from ai_diagnostics import build_engine_health_report_lines
+        worker = Mock()
+        worker.is_alive.return_value = True
+        app = SimpleNamespace(
+            auto_trader_thread=worker,
+            auto_health={
+                "worker_phase": "waiting_for_server_candles",
+                "server_only": True,
+                "server_snapshot_age_ms": 320,
+                "server_snapshot_success_ms": 1798533859406,
+                "server_snapshot_recent": True,
+                "server_snapshot_ready": True,
+                "server_snapshot_upstream_connected": True,
+                "server_snapshot_poll_duration_ms": 12750,
+            },
+            current_symbol="BTC_USDT",
+        )
+        rendered = "\n".join(build_engine_health_report_lines(app))
+        self.assertIn(
+            "تازگی Snapshot سرور: age=320ms؛ تازه=True؛ آماده=True؛ upstream=True؛ مدت دریافت=12750ms",
+            rendered,
+        )
+        self.assertIn("آخرین زمان موفقیت Snapshot سرور (ms): 1798533859406", rendered)
+
     def test_engine_health_report_exposes_actionable_stream_telemetry(self):
         from ai_diagnostics import build_engine_health_report_lines
         import time
