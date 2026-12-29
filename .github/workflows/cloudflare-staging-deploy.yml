@@ -13,7 +13,6 @@ permissions:
 
 jobs:
   deploy-staging:
-    if: github.ref == 'refs/heads/cloudflare-btc-candle-ingest-design-20261225' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deploy-staging-once]'))
     runs-on: ubuntu-latest
     environment: staging
     defaults:
