@@ -84,6 +84,21 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 1)
         self.assertIn("/snapshot?interval=1m&limit=500", self.requests[0][0])
 
+    def test_success_freshness_timestamp_is_recorded_after_slow_http_response(self):
+        original_get = self.feed.request_get
+
+        def delayed_get(url, **kwargs):
+            response = original_get(url, **kwargs)
+            self.now += 12_000
+            return response
+
+        self.feed.request_get = delayed_get
+        state = self.feed.poll_once()
+
+        self.assertTrue(state["ready"])
+        self.assertEqual(state["last_success_ms"], self.now + 2_500)
+        self.assertEqual(state["last_poll_duration_ms"], 12_000)
+
     def test_disconnected_or_not_ready_server_fails_closed(self):
         self.readiness["ready"] = False
         state = self.feed.poll_once()
