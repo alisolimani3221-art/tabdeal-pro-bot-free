@@ -93,11 +93,11 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
-      return env.BTC_CANDLES.get(id).fetch("https://do.internal/health");
+      return await env.BTC_CANDLES.get(id).fetch("https://do.internal/health");
     }
     if (url.pathname === "/paper/state") {
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
-      return env.BTC_CANDLES.get(id).fetch("https://do.internal/paper/state");
+      return await env.BTC_CANDLES.get(id).fetch("https://do.internal/paper/state");
     }
     if (url.pathname === "/diagnostics") {
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
@@ -193,11 +193,11 @@ export default {
       const limit = Number(rawLimit);
       if (limit < 1 || limit > MAX_LIMIT) return json({ error: "limit_out_of_range", max: MAX_LIMIT }, 400);
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
-      return env.BTC_CANDLES.get(id).fetch(`https://do.internal/candles?limit=${limit}`);
+      return await env.BTC_CANDLES.get(id).fetch(`https://do.internal/candles?limit=${limit}`);
     }
     if (url.pathname === `/v1/markets/${SYMBOL}/readiness`) {
       const id = env.BTC_CANDLES.idFromName(SYMBOL);
-      return env.BTC_CANDLES.get(id).fetch("https://do.internal/readiness");
+      return await env.BTC_CANDLES.get(id).fetch("https://do.internal/readiness");
     }
     return json({ error: "not_found" }, 404);
     } catch (error) {
