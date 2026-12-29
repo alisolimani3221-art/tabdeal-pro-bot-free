@@ -48,6 +48,10 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal(snapshotPayload.validated_closed_candle_count, 23);
   assert.equal(snapshotPayload.contiguous_closed_candles, 23);
   assert.equal(snapshotPayload.ready, true);
+  assert.deepEqual(snapshotPayload.readiness_blockers, []);
+  assert.deepEqual(snapshotPayload.forming_blockers, []);
+  assert.equal(snapshotPayload.server_current_bucket_ms, bucket);
+  assert.equal(snapshotPayload.ordering_violations, 0);
   nonAdjacent = true;
   const gapResponse = await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500'), snapshotEnv);
   const gapPayload = await gapResponse.json();
@@ -62,6 +66,8 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal(futurePayload.validated_closed_candle_count, 20);
   assert.equal(futurePayload.contiguous_closed_candles, 20);
   assert.equal(futurePayload.excluded_current_or_future_candles, 3);
+  assert.ok(futurePayload.rejected_candle_samples.some(item => item.reason === 'current_or_future_bucket'));
+  assert.ok(futurePayload.readiness_blockers.includes('insufficient_contiguous_closed_candles'));
   assert.equal(futurePayload.ready, false, 'current/future buckets must not inflate closed-candle readiness');
 
   threeRowsNotClosed = false;
@@ -70,8 +76,11 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   const malformedPayload = await malformedResponse.json();
   assert.equal(malformedPayload.validated_closed_candle_count, 22);
   assert.equal(malformedPayload.invalid_ohlcv_candles, 1);
+  assert.ok(malformedPayload.rejected_candle_samples.some(item => item.reason === 'invalid_ohlcv'));
   assert.equal(malformedPayload.contiguous_closed_candles, 22);
   assert.equal(malformedPayload.ready, false, 'invalid OHLCV rows must not count toward readiness');
+  assert.ok(malformedPayload.readiness_blockers.includes('insufficient_contiguous_closed_candles'));
+  assert.deepEqual(malformedPayload.forming_blockers, []);
 
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=501'), {})).status, 400);
   const forwarded = [];
