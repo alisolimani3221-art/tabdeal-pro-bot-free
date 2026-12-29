@@ -13,7 +13,7 @@ function json(data, status = 200) {
 // the server's current minute. Never let a current/future row inflate readiness.
 function validateClosedRows(rows, serverTimeMs) {
   if (!Number.isSafeInteger(serverTimeMs) || serverTimeMs <= 0 || !Array.isArray(rows)) {
-    return { rows: [], contiguous: 0, current_or_future_rows: 0, invalid_timestamp_rows: Array.isArray(rows) ? rows.length : 0, ordering_valid: false };
+    return { rows: [], contiguous: 0, current_or_future_rows: 0, invalid_timestamp_rows: Array.isArray(rows) ? rows.length : 0, invalid_ohlcv_rows: 0, ordering_valid: false };
   }
   const currentBucket = Math.floor(serverTimeMs / INTERVAL_MS) * INTERVAL_MS;
   const closed = [];
@@ -37,9 +37,12 @@ function validateClosedRows(rows, serverTimeMs) {
       currentOrFuture++;
       continue;
     }
-    const values = [row.open, row.high, row.low, row.close, row.volume].map(Number);
+    const rawValues = [row.open, row.high, row.low, row.close, row.volume];
+    const values = rawValues.map(Number);
     const [open, high, low, close, volume] = values;
-    if ([row.open, row.high, row.low, row.close, row.volume].some(value => typeof value === "boolean")
+    if (rawValues.some(value => typeof value === "boolean"
+          || !((typeof value === "number" && Number.isFinite(value))
+            || (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)))))
         || !values.every(Number.isFinite)
         || Math.min(open, high, low, close) <= 0
         || volume < 0
