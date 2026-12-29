@@ -40,6 +40,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.paperEngine = null; this.paperRestoreError = null; this.paperLastEvent = null;
     this.lastPaperScanMonotonicMs = 0;
     this.lastPaperCheckpointAtMs = 0;
+    this.lastPaperRecoveryCheckMonotonicMs = 0;
     this.lastCandleCheckpointAtMs = 0;
     this.lastClosedOpenTimeMs = null;
     this.instanceId = crypto.randomUUID();
@@ -148,7 +149,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (url.pathname === "/diagnostics") { const health = this.health(); return json({ ...health, paper_engine: this.paperHealth(), diagnosis: diagnoseStream(health) }); }
     if (url.pathname === "/readiness") return json(this.readiness());
     if (url.pathname === "/snapshot") {
-      const limit = Math.max(1, Math.min(MAX_LIMIT, Number(url.searchParams.get("limit") || 100)));
+      const limit = Math.max(1, Math.min(REQUIRED_CANDLES, Number(url.searchParams.get("limit") || REQUIRED_CANDLES)));
       const readiness = this.readiness();
       const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
         first_trade_time_ms, last_trade_time_ms, source_session, status
@@ -177,7 +178,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     }
     if (url.pathname === "/candles") {
       try {
-        const limit = Math.max(1, Math.min(MAX_LIMIT, Number(url.searchParams.get("limit") || 100)));
+        const limit = Math.max(1, Math.min(REQUIRED_CANDLES, Number(url.searchParams.get("limit") || REQUIRED_CANDLES)));
         const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
           first_trade_time_ms, last_trade_time_ms, source_session, status
           FROM candles ORDER BY open_time_ms DESC LIMIT ?`, limit).toArray();
@@ -271,6 +272,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     const e = this.paperEngine;
     if (!e) return;
     let forceCheckpoint = false;
+    const monotonic = performance.now();
     try {
       if (riskGapDetected && e.position) {
         forceCheckpoint = true;
@@ -284,7 +286,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         const tick = e.processTick(SYMBOL, trade.price);
         if (tick) { this.paperLastEvent = tick; forceCheckpoint = true; }
       }
-      if (e.halted && (e.haltReason === "DATA_GAP" || e.haltReason === "DAILY_MAX_LOSS")) {
+      if (e.halted && (e.haltReason === "DATA_GAP" || e.haltReason === "DAILY_MAX_LOSS") &&
+          monotonic - this.lastPaperRecoveryCheckMonotonicMs >= PAPER_SCAN_INTERVAL_MS) {
+        this.lastPaperRecoveryCheckMonotonicMs = monotonic;
         const recoverySnapshot = this.paperSnapshot();
         if (isServerPaperSnapshotReady(recoverySnapshot, recoverySnapshot.server_time_ms)) {
           if (e.haltReason === "DATA_GAP" && e.dataGapRearmBlockReason() === null) {
@@ -294,7 +298,6 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
           }
         }
       }
-      const monotonic = performance.now();
       if (!e.halted && monotonic - this.lastPaperScanMonotonicMs >= PAPER_SCAN_INTERVAL_MS) {
         this.lastPaperScanMonotonicMs = monotonic;
         const snapshot = this.paperSnapshot();
