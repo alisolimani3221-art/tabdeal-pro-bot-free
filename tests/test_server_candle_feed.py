@@ -99,6 +99,26 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertEqual(state["last_success_ms"], self.now + 2_500)
         self.assertEqual(state["last_poll_duration_ms"], 12_000)
 
+    def test_builder_and_health_snapshot_are_published_under_one_lock(self):
+        original_set_health = self.feed._set_health
+        lock_states = []
+
+        def observe_set_health(values):
+            lock_states.append(self.feed._lock._is_owned())
+            return original_set_health(values)
+
+        self.feed._set_health = observe_set_health
+        ready = self.feed.poll_once()
+        self.assertTrue(ready["ready"])
+
+        def fail_request(*args, **kwargs):
+            raise TimeoutError("server timeout")
+
+        self.feed.request_get = fail_request
+        failed = self.feed.poll_once()
+        self.assertFalse(failed["ready"])
+        self.assertEqual(lock_states, [True, True])
+
     def test_disconnected_or_not_ready_server_fails_closed(self):
         self.readiness["ready"] = False
         state = self.feed.poll_once()
