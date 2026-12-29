@@ -241,8 +241,12 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (!this.current) return;
     const now = Date.now();
     if (!force && now - this.lastCandleCheckpointAtMs < STORAGE_CHECKPOINT_INTERVAL_MS) return;
-    await this.persistCurrentCandle({ force: true });
-    this.lastCandleCheckpointAtMs = now;
+    try {
+      await this.ctx.storage.put("current_candle", this.current);
+      this.lastCandleCheckpointAtMs = now;
+    } catch {
+      this.lastError = "current_candle_checkpoint_failed";
+    }
   }
 
   paperHealth() {
@@ -463,7 +467,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.connecting = false;
       if (this.current) {
         this.current.partial = true;
-        await this.persistCurrentCandle();
+        await this.persistCurrentCandle({ force: true });
       }
       try { staleSocket.close(1011, "stale_upstream"); } catch {}
       this.scheduleReconnect();
