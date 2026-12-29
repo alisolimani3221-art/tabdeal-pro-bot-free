@@ -94,6 +94,15 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   }
 
   async fetch(request) {
+    try {
+      return await this.fetchInternal(request);
+    } catch (error) {
+      console.error("BtcCandleDurableObject.fetch failed", error?.stack || error);
+      return json({ error: "durable_object_fetch_failed", message: String(error?.message || error).slice(0, 500) }, 500);
+    }
+  }
+
+  async fetchInternal(request) {
     await this.restorePromise;
     const url = new URL(request.url);
     // A scheduled tick is an independent watchdog: do not trust the in-memory
