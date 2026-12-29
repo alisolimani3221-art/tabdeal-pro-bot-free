@@ -9,6 +9,7 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   const snapshotForwarded = [];
   let nonAdjacent = false;
   let threeRowsNotClosed = false;
+  let invalidLatestOhlcv = false;
   const snapshotEnv = { BTC_CANDLES: {
     idFromName: (name) => name,
     get: () => ({ fetch: async (url) => {
@@ -22,6 +23,7 @@ test('rejects unknown paths and invalid candle parameters', async () => {
       if (threeRowsNotClosed) {
         for (let i = 20; i < 23; i++) candles[i].open_time_ms = bucket + (i - 20) * 60000;
       }
+      if (invalidLatestOhlcv) candles[22].high = candles[22].low - 1;
       const firstTrade = Math.max(bucket + 1, now - 2000);
       const lastTrade = Math.max(firstTrade + 1, now - 1000);
       const forming = {
@@ -61,6 +63,15 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal(futurePayload.contiguous_closed_candles, 20);
   assert.equal(futurePayload.excluded_current_or_future_candles, 3);
   assert.equal(futurePayload.ready, false, 'current/future buckets must not inflate closed-candle readiness');
+
+  threeRowsNotClosed = false;
+  invalidLatestOhlcv = true;
+  const malformedResponse = await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500'), snapshotEnv);
+  const malformedPayload = await malformedResponse.json();
+  assert.equal(malformedPayload.validated_closed_candle_count, 22);
+  assert.equal(malformedPayload.invalid_ohlcv_candles, 1);
+  assert.equal(malformedPayload.contiguous_closed_candles, 22);
+  assert.equal(malformedPayload.ready, false, 'invalid OHLCV rows must not count toward readiness');
 
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=501'), {})).status, 400);
   const forwarded = [];
