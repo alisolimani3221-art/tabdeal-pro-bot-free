@@ -8,6 +8,7 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=5m'), {})).status, 400);
   const snapshotForwarded = [];
   let nonAdjacent = false;
+  let threeRowsNotClosed = false;
   const snapshotEnv = { BTC_CANDLES: {
     idFromName: (name) => name,
     get: () => ({ fetch: async (url) => {
@@ -18,6 +19,9 @@ test('rejects unknown paths and invalid candle parameters', async () => {
         open_time_ms: bucket - (nonAdjacent ? 24 - i : 23 - i) * 60000,
         open: 100, high: 102, low: 99, close: 101, volume: 1,
       }));
+      if (threeRowsNotClosed) {
+        for (let i = 20; i < 23; i++) candles[i].open_time_ms = bucket + (i - 20) * 60000;
+      }
       const firstTrade = Math.max(bucket + 1, now - 2000);
       const lastTrade = Math.max(firstTrade + 1, now - 1000);
       const forming = {
@@ -38,6 +42,8 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.deepEqual(snapshotForwarded, ['https://do.internal/candles?limit=500']);
   const snapshotPayload = await snapshot.json();
   assert.equal(snapshotPayload.required_closed_candles, 23);
+  assert.equal(snapshotPayload.raw_candle_count, 23);
+  assert.equal(snapshotPayload.validated_closed_candle_count, 23);
   assert.equal(snapshotPayload.contiguous_closed_candles, 23);
   assert.equal(snapshotPayload.ready, true);
   nonAdjacent = true;
@@ -45,6 +51,17 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   const gapPayload = await gapResponse.json();
   assert.equal(gapPayload.contiguous_closed_candles, 23);
   assert.equal(gapPayload.ready, false, 'forming candle must adjoin the newest closed candle');
+
+  nonAdjacent = false;
+  threeRowsNotClosed = true;
+  const futureResponse = await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500'), snapshotEnv);
+  const futurePayload = await futureResponse.json();
+  assert.equal(futurePayload.raw_candle_count, 23);
+  assert.equal(futurePayload.validated_closed_candle_count, 20);
+  assert.equal(futurePayload.contiguous_closed_candles, 20);
+  assert.equal(futurePayload.excluded_current_or_future_candles, 3);
+  assert.equal(futurePayload.ready, false, 'current/future buckets must not inflate closed-candle readiness');
+
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=501'), {})).status, 400);
   const forwarded = [];
   const env = { BTC_CANDLES: {
