@@ -92,7 +92,7 @@ except Exception as _external_log_error:
 from android_tls import mount_tabdeal_tls_compat
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.168"  # Read-only entry diagnostics; server-only paper trading
+APP_VERSION = "1.169"  # Read-only entry diagnostics; server-only paper trading
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -3362,9 +3362,14 @@ class FuturesAnalyzerApp(App):
 
             local_now_ms = int(time.time() * 1000)
             success_ms = state.get("last_success_ms")
+            snapshot_age_ms = (
+                local_now_ms - success_ms
+                if isinstance(success_ms, int) and not isinstance(success_ms, bool)
+                else None
+            )
             snapshot_recent = (
-                isinstance(success_ms, int)
-                and 0 <= local_now_ms - success_ms <= 10_000
+                snapshot_age_ms is not None
+                and 0 <= snapshot_age_ms <= 10_000
             )
             fresh = (
                 state.get("ready") is True
@@ -3391,6 +3396,12 @@ class FuturesAnalyzerApp(App):
                     last_stream_error=str(
                         state.get("last_error") or "server_snapshot_not_fresh"
                     )[:180],
+                    server_snapshot_age_ms=snapshot_age_ms,
+                    server_snapshot_success_ms=success_ms,
+                    server_snapshot_recent=snapshot_recent,
+                    server_snapshot_ready=state.get("ready") is True,
+                    server_snapshot_upstream_connected=state.get("upstream_connected") is True,
+                    server_snapshot_poll_duration_ms=state.get("last_poll_duration_ms"),
                 )
                 if time.monotonic() - last_status_publish >= 10.0:
                     last_status_publish = time.monotonic()
