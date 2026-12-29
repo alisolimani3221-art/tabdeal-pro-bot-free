@@ -22,19 +22,31 @@ function validateClosedRows(rows, serverTimeMs) {
   let invalidOhlcv = 0;
   let previous = null;
   let orderingValid = true;
+  let orderingViolations = 0;
+  const rejectedSamples = [];
+  const sample = (reason, row) => {
+    if (rejectedSamples.length < 5) rejectedSamples.push({
+      reason,
+      open_time_ms: Number.isSafeInteger(row?.open_time_ms) ? row.open_time_ms : null,
+    });
+  };
   for (const row of rows) {
     const stamp = row && row.open_time_ms;
     if (!Number.isSafeInteger(stamp) || stamp <= 0 || stamp % INTERVAL_MS !== 0) {
       invalidTimestamp++;
+      sample("invalid_timestamp_or_alignment", row);
       continue;
     }
     if (previous !== null && stamp <= previous) {
       orderingValid = false;
-      break;
+      orderingViolations++;
+      sample("duplicate_or_out_of_order_timestamp", row);
+      continue;
     }
     previous = stamp;
     if (stamp >= currentBucket) {
       currentOrFuture++;
+      sample("current_or_future_bucket", row);
       continue;
     }
     const rawValues = [row.open, row.high, row.low, row.close, row.volume];
@@ -49,12 +61,13 @@ function validateClosedRows(rows, serverTimeMs) {
         || high < Math.max(open, close, low)
         || low > Math.min(open, close, high)) {
       invalidOhlcv++;
+      sample("invalid_ohlcv", row);
       continue;
     }
     closed.push(row);
   }
   if (!orderingValid) {
-    return { rows: [], contiguous: 0, current_or_future_rows: currentOrFuture, invalid_timestamp_rows: invalidTimestamp, ordering_valid: false };
+    return { rows: [], contiguous: 0, current_or_future_rows: currentOrFuture, invalid_timestamp_rows: invalidTimestamp, invalid_ohlcv_rows: invalidOhlcv, ordering_violations: orderingViolations, rejected_samples: rejectedSamples, ordering_valid: false };
   }
   return {
     rows: closed,
@@ -62,6 +75,8 @@ function validateClosedRows(rows, serverTimeMs) {
     current_or_future_rows: currentOrFuture,
     invalid_timestamp_rows: invalidTimestamp,
     invalid_ohlcv_rows: invalidOhlcv,
+    ordering_violations: orderingViolations,
+    rejected_samples: rejectedSamples,
     ordering_valid: true,
   };
 }
@@ -129,11 +144,25 @@ export default {
         && firstTrade <= formingLastTrade
         && formingLastTrade < formingOpen + INTERVAL_MS
         && lastTrade === formingLastTrade;
-      const ready = validated.ordering_valid
-        && contiguous >= 23
-        && payload.upstream_connected === true
-        && formingValid
-        && liveTradeFresh;
+      const formingBlockers = [];
+      if (!forming || typeof forming !== "object") formingBlockers.push("missing_forming_candle");
+      else {
+        if (!Number.isSafeInteger(formingOpen)) formingBlockers.push("invalid_forming_open_time");
+        if (formingOpen !== currentBucket) formingBlockers.push("forming_not_in_server_current_minute");
+        if (forming.partial !== false) formingBlockers.push("forming_candle_partial");
+        if (lastClosedOpen === null || formingOpen !== lastClosedOpen + INTERVAL_MS) formingBlockers.push("forming_not_adjacent_to_last_closed");
+        if (!Number.isSafeInteger(firstTrade) || !Number.isSafeInteger(formingLastTrade)
+            || formingOpen > firstTrade || firstTrade > formingLastTrade
+            || formingLastTrade >= formingOpen + INTERVAL_MS) formingBlockers.push("forming_trade_times_invalid");
+        if (lastTrade !== formingLastTrade) formingBlockers.push("forming_last_trade_mismatch");
+      }
+      const readinessBlockers = [];
+      if (!validated.ordering_valid) readinessBlockers.push("snapshot_order_invalid");
+      if (contiguous < 23) readinessBlockers.push("insufficient_contiguous_closed_candles");
+      if (payload.upstream_connected !== true) readinessBlockers.push("upstream_disconnected");
+      readinessBlockers.push(...formingBlockers);
+      if (!liveTradeFresh) readinessBlockers.push("last_trade_stale_or_invalid");
+      const ready = readinessBlockers.length === 0;
       return json({
         ...payload,
         candles: rows,
@@ -144,6 +173,13 @@ export default {
         excluded_current_or_future_candles: validated.current_or_future_rows,
         invalid_timestamp_candles: validated.invalid_timestamp_rows,
         invalid_ohlcv_candles: validated.invalid_ohlcv_rows,
+        ordering_violations: validated.ordering_violations,
+        rejected_candle_samples: validated.rejected_samples,
+        raw_first_open_time_ms: rawRows.length ? rawRows[0]?.open_time_ms ?? null : null,
+        raw_last_open_time_ms: rawRows.length ? rawRows[rawRows.length - 1]?.open_time_ms ?? null : null,
+        server_current_bucket_ms: currentBucket,
+        forming_blockers: formingBlockers,
+        readiness_blockers: readinessBlockers,
         snapshot_order_valid: validated.ordering_valid,
         ready,
         last_closed_open_time_ms: lastClosedOpen,
