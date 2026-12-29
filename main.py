@@ -3619,6 +3619,12 @@ class FuturesAnalyzerApp(App):
                     ready=True,
                     # Clear transient/stale feed errors only after this complete
                     # server snapshot has passed freshness and candle validation.
+                    server_snapshot_age_ms=snapshot_age_ms,
+                    server_snapshot_success_ms=success_ms,
+                    server_snapshot_recent=snapshot_recent,
+                    server_snapshot_ready=state.get("ready") is True,
+                    server_snapshot_upstream_connected=state.get("upstream_connected") is True,
+                    server_snapshot_poll_duration_ms=state.get("last_poll_duration_ms"),
                     last_stream_error="",
                     required_closed_candles=23,
                     contiguous_closed_candles=int(builder_status.get("contiguous_closed_candles", 0)),
