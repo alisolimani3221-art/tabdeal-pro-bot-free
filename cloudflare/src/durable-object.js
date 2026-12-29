@@ -127,7 +127,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.reconnectPending = true;
         if (this.current) {
           this.current.partial = true;
-          await this.persistCurrentCandle({ force: true });
+          await await this.ctx.storage.put("current_candle", this.current);
         }
         this.saveDiagnostics({
           last_disconnect_cause: "scheduled_watchdog_trade_timeout",
@@ -241,7 +241,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     if (!this.current) return;
     const now = Date.now();
     if (!force && now - this.lastCandleCheckpointAtMs < STORAGE_CHECKPOINT_INTERVAL_MS) return;
-    await this.ctx.storage.put("current_candle", this.current);
+    await this.persistCurrentCandle({ force: true });
     this.lastCandleCheckpointAtMs = now;
   }
 
@@ -419,7 +419,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     });
     if (this.current) {
       this.current.partial = true;
-      this.ctx.storage.put("current_candle", this.current);
+      this.persistCurrentCandle({ force: true });
     }
     if (!this.manualRotation) this.scheduleReconnect({ normalRotation: normalUpstreamRotation });
   }
@@ -489,12 +489,12 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         trade.timestamp_ms < this.current.last_trade_time_ms) {
       if (trade.sequence !== null && trade.sequence !== undefined) {
         const late = applyTradeToCandle(this.current, trade);
-        if (late.accepted) await this.ctx.storage.put("current_candle", this.current);
+        if (late.accepted) await this.persistCurrentCandle();
       } else {
         this.current.partial = true;
         this.reconnectPending = true;
         this.lastError = "out_of_order_trade_invalidated_warmup";
-        await this.ctx.storage.put("current_candle", this.current);
+        await this.persistCurrentCandle({ force: true });
       }
       return;
     }
@@ -502,7 +502,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.current.partial = true;
       this.reconnectPending = true;
       this.lastError = "out_of_order_trade_invalidated_warmup";
-      await this.ctx.storage.put("current_candle", this.current);
+      await this.persistCurrentCandle({ force: true });
       return;
     }
     if (!this.current && lastClosedOpen !== null && bucket <= lastClosedOpen) return;
@@ -556,7 +556,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
 
     this.reconnectPending = false;
     this.lastAcceptedTradeMs = trade.timestamp_ms;
-    await this.ctx.storage.put("current_candle", this.current);
+    await this.persistCurrentCandle();
     await this.processPaperTrade(trade, { gapDetected, riskGapDetected });
   }
 
