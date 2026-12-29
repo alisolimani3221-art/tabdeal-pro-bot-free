@@ -1,1 +1,1 @@
-Deploy bounded durable storage checkpoints [deploy-staging-once]
+Deploy rate-limited Durable Object persistence [deploy-staging-once]
