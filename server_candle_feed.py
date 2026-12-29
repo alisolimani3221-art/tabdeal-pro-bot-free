@@ -263,21 +263,21 @@ class ServerCandleFeed:
                 completed_ms = int(self.clock_ms())
                 return self._set_health({
                     "worker_phase": "ready",
-                "websocket_connected": False,
-                "upstream_connected": True,
-                "ready": True,
-                "builder_ready": True,
-                "closed_candles": len(closed),
-                "contiguous_closed_candles": contiguous,
-                "required_closed_candles": required,
-                "last_success_ms": completed_ms,
-                "last_check_ms": completed_ms,
-                "last_poll_duration_ms": max(0, completed_ms - poll_started_ms),
-                "server_time_ms": server_now_ms,
-                "last_trade_time_ms": last_trade_ms,
-                "last_price": price,
-                "forming_candle": dict(forming),
-                "last_error": "",
+                    "websocket_connected": False,
+                    "upstream_connected": True,
+                    "ready": True,
+                    "builder_ready": True,
+                    "closed_candles": len(closed),
+                    "contiguous_closed_candles": contiguous,
+                    "required_closed_candles": required,
+                    "last_success_ms": completed_ms,
+                    "last_check_ms": completed_ms,
+                    "last_poll_duration_ms": max(0, completed_ms - poll_started_ms),
+                    "server_time_ms": server_now_ms,
+                    "last_trade_time_ms": last_trade_ms,
+                    "last_price": price,
+                    "forming_candle": dict(forming),
+                    "last_error": "",
                     "builder_status": builder_status,
                 })
         except Exception as exc:
@@ -287,17 +287,17 @@ class ServerCandleFeed:
                 self.builder.current = None
                 snapshot_status = self.builder.status()
                 return self._set_health({
-                "worker_phase": "server_unavailable",
-                "websocket_connected": False,
-                "upstream_connected": bool(
-                    isinstance(snapshot, dict)
-                    and snapshot.get("upstream_connected") is True
-                ),
-                "ready": False,
-                "builder_ready": False,
-                "last_error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
-                "last_check_ms": failed_ms,
-                "last_poll_duration_ms": max(0, failed_ms - poll_started_ms),
+                    "worker_phase": "server_unavailable",
+                    "websocket_connected": False,
+                    "upstream_connected": bool(
+                        isinstance(snapshot, dict)
+                        and snapshot.get("upstream_connected") is True
+                    ),
+                    "ready": False,
+                    "builder_ready": False,
+                    "last_error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
+                    "last_check_ms": failed_ms,
+                    "last_poll_duration_ms": max(0, failed_ms - poll_started_ms),
                     "builder_status": snapshot_status,
                 })
 
