@@ -12,6 +12,8 @@ const MAX_LIMIT = 500;
 // replaced quickly, limiting the amount of candle history lost on reconnect.
 const KEEPALIVE_ALARM_MS = 20_000;
 const PAPER_SCAN_INTERVAL_MS = 5_000;
+// Batch durable writes because the upstream trade stream is much faster than the free-tier row-write budget.
+const STORAGE_CHECKPOINT_INTERVAL_MS = 5_000;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -37,6 +39,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.paperPersistedRecoveryPending = false; this.paperPersistedStateAgeSeconds = null;
     this.paperEngine = null; this.paperRestoreError = null; this.paperLastEvent = null;
     this.lastPaperScanMonotonicMs = 0;
+    this.lastPaperCheckpointAtMs = 0;
+    this.lastCandleCheckpointAtMs = 0;
+    this.lastClosedOpenTimeMs = null;
     this.instanceId = crypto.randomUUID();
     this.instanceStartedAtMs = Date.now();
     this.connectionAttemptReason = "not_started";
@@ -45,6 +50,8 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null,
       normal_rotation_count: 0, last_normal_rotation_time_ms: null };
     this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics"), ctx.storage.get("paper_engine_disabled")]).then(async ([saved, diagnostics, disabled]) => {
+      const lastClosed = this.sql.exec("SELECT open_time_ms FROM candles ORDER BY open_time_ms DESC LIMIT 1").toArray()[0];
+      this.lastClosedOpenTimeMs = lastClosed ? Number(lastClosed.open_time_ms) : null;
       if (saved && typeof saved === "object") {
         this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
         this.lastAcceptedTradeMs = Number.isSafeInteger(saved.last_trade_time_ms) ? saved.last_trade_time_ms : null;
@@ -120,7 +127,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         this.reconnectPending = true;
         if (this.current) {
           this.current.partial = true;
-          await this.ctx.storage.put("current_candle", this.current);
+          await this.persistCurrentCandle({ force: true });
         }
         this.saveDiagnostics({
           last_disconnect_cause: "scheduled_watchdog_trade_timeout",
@@ -214,9 +221,12 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
     this.sql.exec("INSERT INTO paper_engine_state (id, payload, updated_at_ms) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at_ms = excluded.updated_at_ms", payload, Date.now());
   }
 
-  async persistPaperStateOrDisable() {
+  async persistPaperStateOrDisable({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && now - this.lastPaperCheckpointAtMs < STORAGE_CHECKPOINT_INTERVAL_MS) return;
     try {
       this.persistPaperState();
+      this.lastPaperCheckpointAtMs = now;
     } catch {
       // If the checkpoint cannot be committed, stop this in-memory engine.
       // A later reconstruction will force a data-gap close before any new entry.
@@ -225,6 +235,14 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.lastError = this.paperRestoreError;
       try { await this.ctx.storage.put("paper_engine_disabled", this.paperRestoreError); } catch {}
     }
+  }
+
+  async persistCurrentCandle({ force = false } = {}) {
+    if (!this.current) return;
+    const now = Date.now();
+    if (!force && now - this.lastCandleCheckpointAtMs < STORAGE_CHECKPOINT_INTERVAL_MS) return;
+    await this.ctx.storage.put("current_candle", this.current);
+    this.lastCandleCheckpointAtMs = now;
   }
 
   paperHealth() {
@@ -238,8 +256,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       last_state_saved_at_utc: e ? e.stateSavedAtUtc : null };
   }
 
-  paperSnapshot() {
-    const rows = this.sql.exec("SELECT open_time_ms, open, high, low, close, volume, first_trade_time_ms, last_trade_time_ms, source_session, status FROM candles ORDER BY open_time_ms DESC LIMIT ?", MAX_LIMIT).toArray().reverse();
+  paperSnapshot(limit = REQUIRED_CANDLES) {
+    const safeLimit = Math.max(REQUIRED_CANDLES, Math.min(MAX_LIMIT, Number(limit) || REQUIRED_CANDLES));
+    const rows = this.sql.exec("SELECT open_time_ms, open, high, low, close, volume, first_trade_time_ms, last_trade_time_ms, source_session, status FROM candles ORDER BY open_time_ms DESC LIMIT ?", safeLimit).toArray().reverse();
     const forming = this.current ? { open_time_ms: this.current.open_time_ms, open: this.current.open, high: this.current.high, low: this.current.low, close: this.current.close, volume: this.current.volume, first_trade_time_ms: this.current.first_trade_time_ms, last_trade_time_ms: this.current.last_trade_time_ms, partial: Boolean(this.current.partial), source_session: this.current.source_session || null } : null;
     return { symbol: SYMBOL, interval: "1m", candles: rows, forming_candle: forming, contiguous_closed_candles: contiguousTailCount(rows), last_trade_time_ms: this.lastAcceptedTradeMs, server_time_ms: Date.now(), upstream_connected: this.connected, reconnect_check_pending: this.reconnectPending };
   }
@@ -247,17 +266,19 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
   async processPaperTrade(trade, { gapDetected = false, riskGapDetected = false } = {}) {
     const e = this.paperEngine;
     if (!e) return;
+    let forceCheckpoint = false;
     try {
       if (riskGapDetected && e.position) {
+        forceCheckpoint = true;
         this.paperLastEvent = e.haltForDataGap(SYMBOL, trade.price);
-        await this.persistPaperStateOrDisable();
+        await this.persistPaperStateOrDisable({ force: true });
         return;
       }
       // A bounded reconnect gap invalidates new-entry history, but an existing
       // position still follows its normal stop/target/loss rules on this fresh tick.
       if (e.position) {
         const tick = e.processTick(SYMBOL, trade.price);
-        if (tick) this.paperLastEvent = tick;
+        if (tick) { this.paperLastEvent = tick; forceCheckpoint = true; }
       }
       if (e.halted && (e.haltReason === "DATA_GAP" || e.haltReason === "DAILY_MAX_LOSS")) {
         const recoverySnapshot = this.paperSnapshot();
@@ -276,10 +297,10 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
         const candidate = buildPaperCandidate(snapshot, trade.price, snapshot.server_time_ms);
         if (candidate) {
           const scan = e.processScan([candidate]);
-          if (scan.events.length) this.paperLastEvent = scan.events[scan.events.length - 1];
+          if (scan.events.length) { this.paperLastEvent = scan.events[scan.events.length - 1]; forceCheckpoint = true; }
         }
       }
-      await this.persistPaperStateOrDisable();
+      await this.persistPaperStateOrDisable({ force: forceCheckpoint });
     } catch {
       // Strategy, accounting, or storage faults must never leave a runnable engine.
       this.paperEngine = null;
@@ -442,7 +463,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       this.connecting = false;
       if (this.current) {
         this.current.partial = true;
-        await this.ctx.storage.put("current_candle", this.current);
+        await this.persistCurrentCandle();
       }
       try { staleSocket.close(1011, "stale_upstream"); } catch {}
       this.scheduleReconnect();
@@ -460,8 +481,7 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       return;
     }
     const bucket = Math.floor(trade.timestamp_ms / INTERVAL_MS) * INTERVAL_MS;
-    const lastClosedRow = this.sql.exec("SELECT open_time_ms FROM candles ORDER BY open_time_ms DESC LIMIT 1").toArray()[0];
-    const lastClosedOpen = lastClosedRow ? Number(lastClosedRow.open_time_ms) : null;
+    const lastClosedOpen = this.lastClosedOpenTimeMs;
 
     // Late prints may refine OHLCV only when they carry a sequence ID.
     // They never become a live mark or trigger tick-level position logic.
@@ -547,7 +567,9 @@ export function createBtcCandleDurableObjectClass(DurableObjectBase) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete')`, candle.open_time_ms, candle.open,
       candle.high, candle.low, candle.close, candle.volume, candle.first_trade_time_ms,
       candle.last_trade_time_ms, candle.source_session || this.sessionId || "unknown");
-    this.sql.exec("DELETE FROM candles WHERE open_time_ms < ?", Date.now() - 30 * 24 * 60 * 60_000);
+    this.lastClosedOpenTimeMs = candle.open_time_ms;
+    // Bound retained history so public and strategy reads remain predictable.
+    this.sql.exec("DELETE FROM candles WHERE open_time_ms NOT IN (SELECT open_time_ms FROM candles ORDER BY open_time_ms DESC LIMIT 500)");
   }
 }
 }
