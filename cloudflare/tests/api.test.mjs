@@ -14,8 +14,11 @@ test('rejects unknown paths and invalid candle parameters', async () => {
     idFromName: (name) => name,
     get: () => ({ fetch: async (url) => {
       snapshotForwarded.push(url);
-      const now = Date.now();
-      const bucket = now - (now % 60000);
+      const wallClockNow = Date.now();
+      const bucket = wallClockNow - (wallClockNow % 60000);
+      // Pin the synthetic server clock to the middle of the minute so the
+      // forming-candle adjacency test cannot race a real minute boundary.
+      const now = bucket + 30000;
       const candles = Array.from({ length: 23 }, (_, i) => ({
         open_time_ms: bucket - (nonAdjacent ? 24 - i : 23 - i) * 60000,
         open: 100, high: 102, low: 99, close: 101, volume: 1,
