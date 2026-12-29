@@ -19,6 +19,7 @@ function validateClosedRows(rows, serverTimeMs) {
   const closed = [];
   let currentOrFuture = 0;
   let invalidTimestamp = 0;
+  let invalidOhlcv = 0;
   let previous = null;
   let orderingValid = true;
   for (const row of rows) {
@@ -36,6 +37,17 @@ function validateClosedRows(rows, serverTimeMs) {
       currentOrFuture++;
       continue;
     }
+    const values = [row.open, row.high, row.low, row.close, row.volume].map(Number);
+    const [open, high, low, close, volume] = values;
+    if ([row.open, row.high, row.low, row.close, row.volume].some(value => typeof value === "boolean")
+        || !values.every(Number.isFinite)
+        || Math.min(open, high, low, close) <= 0
+        || volume < 0
+        || high < Math.max(open, close, low)
+        || low > Math.min(open, close, high)) {
+      invalidOhlcv++;
+      continue;
+    }
     closed.push(row);
   }
   if (!orderingValid) {
@@ -46,6 +58,7 @@ function validateClosedRows(rows, serverTimeMs) {
     contiguous: contiguousTailCount(closed),
     current_or_future_rows: currentOrFuture,
     invalid_timestamp_rows: invalidTimestamp,
+    invalid_ohlcv_rows: invalidOhlcv,
     ordering_valid: true,
   };
 }
@@ -127,6 +140,7 @@ export default {
         contiguous_closed_candles: contiguous,
         excluded_current_or_future_candles: validated.current_or_future_rows,
         invalid_timestamp_candles: validated.invalid_timestamp_rows,
+        invalid_ohlcv_candles: validated.invalid_ohlcv_rows,
         snapshot_order_valid: validated.ordering_valid,
         ready,
         last_closed_open_time_ms: lastClosedOpen,
