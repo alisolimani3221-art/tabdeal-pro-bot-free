@@ -83,7 +83,7 @@ test('rejects unknown paths and invalid candle parameters', async () => {
   assert.equal(malformedPayload.contiguous_closed_candles, 22);
   assert.equal(malformedPayload.ready, false, 'invalid OHLCV rows must not count toward readiness');
   assert.ok(malformedPayload.readiness_blockers.includes('insufficient_contiguous_closed_candles'));
-  assert.deepEqual(malformedPayload.forming_blockers, []);
+  assert.ok(malformedPayload.forming_blockers.includes('forming_not_adjacent_to_last_closed'), 'removing the newest malformed closed candle must expose the forming-candle gap');
 
   assert.equal((await worker.fetch(new Request('https://worker.invalid/v1/markets/BTC_USDT/snapshot?interval=1m&limit=501'), {})).status, 400);
   const forwarded = [];
