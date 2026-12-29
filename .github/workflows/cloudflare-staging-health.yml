@@ -27,26 +27,30 @@ jobs:
       - name: Read public staging health
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           BASE="https://tabdeal-btc-candle-ingest-staging.alisolimani3221.workers.dev"
-          echo "=== HEALTH ==="
-          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/health?gh_run=${GITHUB_RUN_ID}" | tee health.json
-          echo
-          echo "=== DIAGNOSTICS ==="
-          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/diagnostics?gh_run=${GITHUB_RUN_ID}" | tee diagnostics.json
-          echo
-          echo "=== PAPER ENGINE ==="
-          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/paper/state?gh_run=${GITHUB_RUN_ID}" | tee paper.json
-          echo
-          echo "=== SERVER SNAPSHOT (limit=500) ==="
-          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500&gh_run=${GITHUB_RUN_ID}" | tee snapshot.json
-          echo
-          echo "=== READINESS ==="
-          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/readiness?gh_run=${GITHUB_RUN_ID}" | tee readiness.json
-          echo
-          echo "=== CANDLES (limit=30) ==="
-          curl --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -fsS "$BASE/v1/markets/BTC_USDT/candles?interval=1m&limit=60&gh_run=${GITHUB_RUN_ID}" | tee candles.json
-          echo
+          failed=0
+          probe() {
+            name="$1"
+            path="$2"
+            echo "=== $name ==="
+            code="$(curl --silent --show-error --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 25 -o "$name.json" -w '%{http_code}' "$BASE$path" 2>"$name.curl-error" || true)"
+            echo "HTTP_STATUS=$code"
+            if [ -s "$name.curl-error" ]; then cat "$name.curl-error"; fi
+            if [ -s "$name.json" ]; then cat "$name.json"; else echo "(empty response body)"; fi
+            echo
+            case "$code" in 2??) ;; *) failed=1 ;; esac
+          }
+          probe health "/health?gh_run=${GITHUB_RUN_ID}"
+          probe diagnostics "/diagnostics?gh_run=${GITHUB_RUN_ID}"
+          probe paper "/paper/state?gh_run=${GITHUB_RUN_ID}"
+          probe snapshot "/v1/markets/BTC_USDT/snapshot?interval=1m&limit=500&gh_run=${GITHUB_RUN_ID}"
+          probe readiness "/v1/markets/BTC_USDT/readiness?gh_run=${GITHUB_RUN_ID}"
+          probe candles "/v1/markets/BTC_USDT/candles?interval=1m&limit=60&gh_run=${GITHUB_RUN_ID}"
+          if [ "$failed" -ne 0 ]; then
+            echo "One or more staging endpoints returned a non-2xx response."
+            exit 1
+          fi
       - name: Upload read-only diagnostic snapshots
         if: always()
         uses: actions/upload-artifact@v4
