@@ -3628,6 +3628,11 @@ class FuturesAnalyzerApp(App):
                     last_scanned_closed_open = last_closed_open
                     last_scan_monotonic = time.monotonic()
                     last_technical = technical
+                    # Publish the exact snapshot used by the paper engine to
+                    # the existing analysis panel on Kivy's UI thread.
+                    Clock.schedule_once(
+                        lambda dt, value=dict(technical): self.update_technical_labels(value), 0
+                    )
 
                     events = result.get("events", [])
                     if events:
