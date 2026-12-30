@@ -119,14 +119,41 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertFalse(failed["ready"])
         self.assertEqual(lock_states, [True, True])
 
-    def test_disconnected_or_not_ready_server_fails_closed(self):
+    def test_not_ready_server_keeps_validated_history_in_warmup_without_enabling_analysis(self):
         self.readiness["ready"] = False
         state = self.feed.poll_once()
         self.assertFalse(state["ready"])
         self.assertTrue(state["upstream_connected"])
-        self.assertIsNone(self.builder.current)
-        self.assertIn("server history or upstream is not ready", state["last_error"])
+        self.assertIsNotNone(self.builder.current)
+        self.assertEqual(state["closed_candles"], 23)
+        self.assertEqual(state["worker_phase"], "warming_up")
+        self.assertTrue(state["builder_ready"])
+        self.assertIn("23/23", state["readiness_reason"])
+        self.assertEqual(state["last_error"], "")
 
+    def test_partial_server_history_is_ingested_but_never_marked_ready(self):
+        self.closed = self.closed[-12:]
+        self.readiness["contiguous_closed_candles"] = 12
+        self.readiness["ready"] = False
+        self.last_closed = self.closed[-1]["open_time_ms"]
+        self.readiness["last_closed_open_time_ms"] = self.last_closed
+        self.forming["open_time_ms"] = self.last_closed + 60_000
+        self.forming["first_trade_time_ms"] = self.forming["open_time_ms"] + 1_000
+        self.forming["last_trade_time_ms"] = self.forming["open_time_ms"] + 2_000
+        self.candles["last_trade_time_ms"] = self.forming["last_trade_time_ms"]
+        self.candles["server_time_ms"] = self.forming["open_time_ms"] + 2_500
+        self.candles["last_price"] = self.forming["close"]
+        state = self.feed.poll_once()
+        self.assertFalse(state["ready"])
+        self.assertTrue(state["upstream_connected"])
+        self.assertEqual(state["closed_candles"], 12)
+        self.assertEqual(state["contiguous_closed_candles"], 12)
+        self.assertEqual(state["worker_phase"], "warming_up")
+        self.assertEqual(self.builder.closed[-1][0], self.last_closed)
+        self.assertIsNotNone(self.builder.current)
+        self.assertIn("12/23", state["readiness_reason"])
+        self.assertEqual(state["last_error"], "")
+    
     def test_mismatched_forming_timestamp_is_rejected(self):
         self.forming["open_time_ms"] += 60_000
         state = self.feed.poll_once()
