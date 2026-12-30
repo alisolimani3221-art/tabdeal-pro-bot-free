@@ -59,6 +59,12 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         )
         self.assertIn("self.update_technical_labels(value)", method)
 
+    def test_server_feed_user_agent_matches_app_version(self):
+        feed = Path("server_candle_feed.py").read_text(encoding="utf-8")
+        diagnostics = Path("ai_diagnostics.py").read_text(encoding="utf-8")
+        self.assertIn("TabdealFuturesAnalyzer/1.170", feed)
+        self.assertIn('APP_VERSION = "1.170"', diagnostics)
+
     def test_server_runner_uses_only_validated_worker_snapshots(self):
         feed = Path("server_candle_feed.py").read_text(encoding="utf-8")
         self.assertIn("WORKER_BASE_URL", feed)
