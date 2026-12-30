@@ -27,10 +27,13 @@ def probe(timeout=3):
     http = {"status": None}
 
     def request_get(url, headers=None, timeout=None):
+        requested = timeout if isinstance(timeout, (tuple, list)) else (timeout, timeout)
+        connect_timeout = min(5.0, float(requested[0] or 3.0))
+        read_timeout = min(10.0, float(requested[1] or 3.0))
         response = requests.get(
             url,
             headers=headers,
-            timeout=(min(5.0, timeout or 3.0), min(10.0, timeout or 3.0)),
+            timeout=(connect_timeout, read_timeout),
         )
         http["status"] = response.status_code
         return response
