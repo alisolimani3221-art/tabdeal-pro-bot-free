@@ -415,7 +415,7 @@ jobs:
               symbol, bids[0][0], asks[0][0], sizing["risk_amount"]))
           PY
 
-      - name: Probe Tabdeal public Futures candle history (read-only)
+      - name: Probe Cloudflare server candle recovery snapshot (read-only)
         if: github.head_ref != 'fix/background-market-service-20261219' && github.ref != 'refs/heads/server-only-candle-feed-20261226'
         run: |
           python - <<'PY'
@@ -428,10 +428,10 @@ jobs:
               json.dumps(report, sort_keys=True, indent=2), encoding="utf-8"
           )
           print(json.dumps(report, sort_keys=True))
-          if report["status"] == "validated_public_klines":
-              print("TABDEAL_PUBLIC_KLINES: validated")
+          if report["status"] == "validated_server_snapshot":
+              print("CLOUDFLARE_CANDLE_RECOVERY_SNAPSHOT: validated")
           else:
-              print("::warning::No validated public Futures kline endpoint; keep candle-history warm-up gated.")
+              print("::warning::Cloudflare server snapshot did not pass recovery validation; keep candle-history warm-up gated.")
 
       - name: Upload Tabdeal candle endpoint probe report
         if: always()
