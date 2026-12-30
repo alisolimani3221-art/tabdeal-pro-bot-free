@@ -98,6 +98,17 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertIn("در حالت آماده‌باش برقرار نمی‌شود", diagnostics)
         self.assertIn("پس از تحویل کار به سرویس بررسی می‌شود", diagnostics)
 
+
+    def test_manual_candle_recovery_probe_uses_authoritative_cloudflare_snapshot(self):
+        probe = Path("tabdeal_candle_endpoint_probe.py").read_text(encoding="utf-8")
+        self.assertIn("from server_candle_feed import REQUIRED_CANDLES, ServerCandleFeed", probe)
+        self.assertIn("feed.poll_once()", probe)
+        self.assertIn('"source": "cloudflare_worker_https"', probe)
+        self.assertIn('"local_fallback": False', probe)
+        self.assertIn('"phone_websocket": False', probe)
+        self.assertNotIn("api1.tabdeal.org", probe)
+        self.assertNotIn("continuousKlines", probe)
+
     def test_background_service_config_contains_no_local_candle_paths(self):
         main = Path("main.py").read_text(encoding="utf-8")
         start = main.index("    def _market_service_config(self):")
