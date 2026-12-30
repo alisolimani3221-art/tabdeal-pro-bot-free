@@ -45,6 +45,20 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertIn("android_websocket_disabled=True", main)
         self.assertIn("local_candle_fallback=False", main)
 
+    def test_first_valid_server_snapshot_is_not_misclassified_as_a_data_gap(self):
+        main = Path("main.py").read_text(encoding="utf-8")
+        start = main.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        end = main.index("    def _paper_stream_worker(self, symbol, builder, engine):", start)
+        method = main[start:end]
+        self.assertIn("has_seen_valid_snapshot = False", method)
+        self.assertIn("if has_seen_valid_snapshot and not snapshot_recent:", method)
+        self.assertIn("has_seen_valid_snapshot = True", method)
+        self.assertLess(
+            method.index("has_seen_valid_snapshot = True"),
+            method.index("if data_gap_pending:"),
+        )
+        self.assertIn("self.update_technical_labels(value)", method)
+
     def test_server_runner_uses_only_validated_worker_snapshots(self):
         feed = Path("server_candle_feed.py").read_text(encoding="utf-8")
         self.assertIn("WORKER_BASE_URL", feed)
