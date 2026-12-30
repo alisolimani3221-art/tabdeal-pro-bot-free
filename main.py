@@ -3395,6 +3395,11 @@ class FuturesAnalyzerApp(App):
             )
         )
         data_gap_pending = startup_recovery_requires_flatten
+        # The worker starts before the first HTTP poll can finish. That initial
+        # not-ready state is startup warm-up, not a reconnect/data gap. Only
+        # treat a stale snapshot as a gap after at least one valid snapshot
+        # has actually been observed in this worker session.
+        has_seen_valid_snapshot = False
         position_entry_closed_open = None
         last_scanned_closed_open = None
         last_technical = None
@@ -3447,7 +3452,7 @@ class FuturesAnalyzerApp(App):
                 # only a sustained loss of fresh server data is treated as a
                 # position-continuity gap. This avoids needless flattening on
                 # one transient mobile-network timeout.
-                if not snapshot_recent:
+                if has_seen_valid_snapshot and not snapshot_recent:
                     data_gap_pending = True
                 self._update_engine_health(
                     worker_phase="waiting_for_server_candles",
@@ -3504,6 +3509,10 @@ class FuturesAnalyzerApp(App):
                 if self.auto_stop_event.wait(0.5):
                     return
                 continue
+
+            # From this point onward the snapshot and shared builder have
+            # passed all server-only freshness/continuity checks.
+            has_seen_valid_snapshot = True
 
             if data_gap_pending:
                 if engine.position is not None:
