@@ -85,6 +85,13 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertNotIn("local_candles_provider", startup)
         self.assertNotIn("load_latest_contiguous_candles", startup)
 
+    def test_active_app_reports_standby_service_as_waiting_not_disconnected(self):
+        diagnostics = Path("ai_diagnostics.py").read_text(encoding="utf-8")
+        self.assertIn('waiting_for_app = status.get("state") == "app_process_alive"', diagnostics)
+        self.assertIn('"standby_waiting_for_app" if waiting_for_app', diagnostics)
+        self.assertIn("در حالت آماده‌باش برقرار نمی‌شود", diagnostics)
+        self.assertIn("پس از تحویل کار به سرویس بررسی می‌شود", diagnostics)
+
     def test_background_service_config_contains_no_local_candle_paths(self):
         main = Path("main.py").read_text(encoding="utf-8")
         start = main.index("    def _market_service_config(self):")
