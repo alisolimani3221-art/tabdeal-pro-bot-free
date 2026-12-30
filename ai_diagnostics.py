@@ -336,7 +336,7 @@ def _background_market_service_health(app):
         return {"state": "not_available", "detail": "user_data_dir_unavailable",
                 "app_start_state": "not_available", "app_start_detail": "",
                 "heartbeat_age_seconds": None, "status_age_seconds": None,
-                "worker_phase": "unknown", "websocket_connected": False,
+                "worker_phase": "standby_waiting_for_app", "waiting_for_app": False, "websocket_connected": False,
                 "server_only": False, "upstream_connected": False, "ready": False,
                 "contiguous_closed_candles": 0, "required_closed_candles": 23,
                 "last_success_ms": None, "last_trade_time_ms": None, "last_price": None,
@@ -374,8 +374,13 @@ def _background_market_service_health(app):
         )
     except OSError:
         pass
+    waiting_for_app = status.get("state") == "app_process_alive"
     telemetry = {
-        "worker_phase": _safe_status(status.get("worker_phase", "unknown"), 80),
+        "waiting_for_app": waiting_for_app,
+        "worker_phase": (
+            "standby_waiting_for_app" if waiting_for_app
+            else _safe_status(status.get("worker_phase", "unknown"), 80)
+        ),
         "websocket_connected": bool(status.get("websocket_connected", False)),
         "server_only": bool(status.get("server_only", False)),
         "upstream_connected": bool(status.get("upstream_connected", False)),
@@ -1072,18 +1077,45 @@ def build_engine_health_report_lines(app):
     data = _read_only_market_data_health(app)
     standby = _background_market_service_health(app)
     lines.extend([
-        "وضعیت سرویس جمع‌آوری پس‌زمینه: " + standby["state"],
-        "جزئیات سرویس جمع‌آوری پس‌زمینه: " + (standby["detail"] or "ثبت نشده"),
-        "مرحله واقعی کارگر سرویس: " + standby["worker_phase"],
-        "اتصال upstream سرویس: " + str(standby["upstream_connected"]),
-        "آمادگی تاریخچه سرور سرویس: " + str(standby["ready"]),
-        "کندل‌های پیوسته سرویس: {}/{}".format(
-            standby["contiguous_closed_candles"], standby["required_closed_candles"]
+        "وضعیت سرویس جمع‌آوری پس‌زمینه: " + (
+            "آماده‌باش؛ برنامه اصلی فعال است و سرویس تا خروج برنامه دریافت را شروع نمی‌کند"
+            if standby.get("waiting_for_app") else standby["state"]
         ),
-        "پیام‌های دریافتی سرویس: " + str(standby["received_messages"]),
-        "معاملات معتبر دریافت‌شده توسط سرویس: " + str(standby["valid_market_trades"]),
-        "کندل‌های بسته‌شده سرویس: " + str(standby["closed_candles"]),
-        "کندل‌های ذخیره‌شده سرویس: " + str(standby["durable_candle_count"]),
+        "جزئیات سرویس جمع‌آوری پس‌زمینه: " + (standby["detail"] or "ثبت نشده"),
+        "مرحله واقعی کارگر سرویس: " + (
+            "آماده‌باش؛ کارگر مستقل هنوز فعال نشده"
+            if standby.get("waiting_for_app") else standby["worker_phase"]
+        ),
+        "اتصال upstream سرویس: " + (
+            "در حالت آماده‌باش برقرار نمی‌شود"
+            if standby.get("waiting_for_app") else str(standby["upstream_connected"])
+        ),
+        "آمادگی تاریخچه سرور سرویس: " + (
+            "پس از تحویل کار به سرویس بررسی می‌شود"
+            if standby.get("waiting_for_app") else str(standby["ready"])
+        ),
+        "کندل‌های پیوسته سرویس: " + (
+            "در حالت آماده‌باش جمع‌آوری نمی‌شود"
+            if standby.get("waiting_for_app") else "{}/{}".format(
+                standby["contiguous_closed_candles"], standby["required_closed_candles"]
+            )
+        ),
+        "پیام‌های دریافتی سرویس: " + (
+            "در حالت آماده‌باش دریافت ندارد"
+            if standby.get("waiting_for_app") else str(standby["received_messages"])
+        ),
+        "معاملات معتبر دریافت‌شده توسط سرویس: " + (
+            "در حالت آماده‌باش دریافت ندارد"
+            if standby.get("waiting_for_app") else str(standby["valid_market_trades"])
+        ),
+        "کندل‌های بسته‌شده سرویس: " + (
+            "در حالت آماده‌باش جمع‌آوری نمی‌شود"
+            if standby.get("waiting_for_app") else str(standby["closed_candles"])
+        ),
+        "کندل‌های ذخیره‌شده سرویس: " + (
+            "در حالت آماده‌باش جمع‌آوری نمی‌شود"
+            if standby.get("waiting_for_app") else str(standby["durable_candle_count"])
+        ),
         "آخرین خطای سرویس: " + (standby["last_error"] or "ندارد"),
         "نتیجه درخواست شروع سرویس از برنامه: " + standby["app_start_state"],
         "جزئیات درخواست شروع سرویس: " + (standby["app_start_detail"] or "ثبت نشده"),
