@@ -2123,6 +2123,72 @@ class FuturesAnalyzerApp(App):
         close_button.bind(on_press=popup.dismiss)
         popup.open()
 
+        # Fetch the authoritative server-side paper engine independently of
+        # the phone's local paper-engine state. This is diagnostic-only GET;
+        # it never changes engine state or submits an order.
+        server_paper_prefix = "موتور آزمایشی مستقل سرور: "
+        lines.append(server_paper_prefix + "در حال دریافت وضعیت...")
+        report_text_state["value"] = "\n".join(lines)
+        render_report()
+
+        def fetch_server_paper_state():
+            try:
+                from server_candle_feed import WORKER_BASE_URL
+                response = requests.get(
+                    WORKER_BASE_URL + "/paper/state",
+                    headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+                    timeout=(4, 8),
+                )
+                response.raise_for_status()
+                state = response.json()
+                if not isinstance(state, dict):
+                    raise ValueError("invalid server paper-state response")
+                if state.get("engine") != "server_paper_v1":
+                    raise ValueError("unexpected server paper-engine identity")
+                position = state.get("open_position")
+                position_label = (
+                    "OPEN:" + str(position.get("symbol", "unknown")) + ":" +
+                    str(position.get("side", "unknown"))
+                    if isinstance(position, dict) else "NONE"
+                )
+                detail = (
+                    "available={}; paper_only={}; live_orders_enabled={}; "
+                    "halted={}; halt_reason={}; entries_paused={}; "
+                    "cash_usdt={}; equity_usdt={}; open_position={}; "
+                    "closed_trades={}; scans={}; last_event={}; "
+                    "last_state_saved_at_utc={}; restore_error={}"
+                ).format(
+                    state.get("available"), state.get("paper_only"),
+                    state.get("live_orders_enabled"), state.get("halted"),
+                    state.get("halt_reason"), state.get("entries_paused"),
+                    state.get("cash_usdt"), state.get("equity_usdt"),
+                    position_label, state.get("closed_trades"), state.get("scans"),
+                    str(state.get("last_event"))[:220],
+                    state.get("last_state_saved_at_utc"), state.get("restore_error"),
+                )
+            except Exception as exc:
+                detail = "UNAVAILABLE: {}: {}".format(
+                    type(exc).__name__, str(exc)[:180]
+                )
+
+            def publish_server_paper_state(_dt):
+                replacement = server_paper_prefix + detail
+                for index, line in enumerate(lines):
+                    if line.startswith(server_paper_prefix):
+                        lines[index] = replacement
+                        break
+                report_text_state["value"] = "\n".join(lines)
+                render_report()
+
+            Clock.schedule_once(publish_server_paper_state, 0)
+
+        self.server_paper_diagnostic_thread = threading.Thread(
+            target=fetch_server_paper_state,
+            name="ServerPaperStateDiagnostic",
+            daemon=True,
+        )
+        self.server_paper_diagnostic_thread.start()
+
     def open_multi_market_scan(self, instance):
         """Open a read-only scan of every active USDT futures order book."""
         body = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
