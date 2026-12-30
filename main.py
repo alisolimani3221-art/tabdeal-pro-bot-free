@@ -2065,16 +2065,16 @@ class FuturesAnalyzerApp(App):
                 refresh_history_probe_line("آزمایش قبلی هنوز در حال اجراست.")
                 return
             history_probe_button.disabled = True
-            history_probe_button.text = fa("در حال آزمایش مسیرهای عمومی...")
-            refresh_history_probe_line("در حال بررسی دستی؛ فقط درخواست GET عمومی، بدون کلید و بدون سفارش.")
+            history_probe_button.text = fa("در حال آزمایش بازیابی از سرور...")
+            refresh_history_probe_line("در حال بررسی Snapshot رسمی Cloudflare؛ فقط GET، بدون کلید و بدون سفارش.")
 
             def worker():
                 try:
                     from tabdeal_candle_endpoint_probe import probe
                     result = probe(timeout=3)
                     rows = result.get("results", []) if isinstance(result, dict) else []
-                    valid_candles = sum(1 for item in rows if item.get("valid") and item.get("kind") == "candle")
-                    valid_trades = sum(1 for item in rows if item.get("valid") and item.get("kind") == "trades")
+                    valid_candles = sum(int(item.get("rows") or 1) for item in rows if item.get("valid") and item.get("kind") == "candle")
+                    valid_trades = sum(int(item.get("rows") or 1) for item in rows if item.get("valid") and item.get("kind") == "trades")
                     counts = {}
                     for item in rows:
                         code = str(item.get("http_status") or item.get("detail") or "unknown")
@@ -2093,9 +2093,9 @@ class FuturesAnalyzerApp(App):
                     elif tls_failed:
                         outcome = "اعتبارسنجی گواهی TLS ناموفق بود؛ درباره وجود مسیر تاریخچه نمی‌توان نتیجه گرفت."
                     elif not_found_only:
-                        outcome = "تمام مسیرهای بررسی‌شده پاسخ 404 دادند؛ API عمومی تاریخچه تأیید نشد."
+                        outcome = "مسیر Snapshot سرور پیدا نشد (404)؛ مسیر بازیابی سرور باید بررسی شود."
                     else:
-                        outcome = "هیچ مسیر تاریخچه معتبری تأیید نشد."
+                        outcome = "بازیابی از Snapshot سرور هنوز تأیید نشده است."
                     outcome += " بررسی: {}؛ پاسخ‌ها: {}؛ سفارش واقعی: غیرفعال.".format(
                         len(rows), ", ".join("{}×{}".format(key, value) for key, value in sorted(counts.items()))[:100]
                     )
