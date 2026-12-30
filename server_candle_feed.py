@@ -133,7 +133,7 @@ class ServerCandleFeed:
         return bool(enabled)
 
     def poll_once(self):
-        now_ms = int(self.clock_ms())
+        poll_started_ms = int(self.clock_ms())
         snapshot = None
         try:
             # One Durable Object request returns readiness, closed history and
@@ -260,41 +260,46 @@ class ServerCandleFeed:
                 if builder_status.get("ready") is not True:
                     raise ValueError("validated server snapshot did not produce a ready builder")
 
-            return self._set_health({
-                "worker_phase": "ready",
-                "websocket_connected": False,
-                "upstream_connected": True,
-                "ready": True,
-                "builder_ready": True,
-                "closed_candles": len(closed),
-                "contiguous_closed_candles": contiguous,
-                "required_closed_candles": required,
-                "last_success_ms": now_ms,
-                "server_time_ms": server_now_ms,
-                "last_trade_time_ms": last_trade_ms,
-                "last_price": price,
-                "forming_candle": dict(forming),
-                "last_error": "",
-                "builder_status": builder_status,
-            })
+                completed_ms = int(self.clock_ms())
+                return self._set_health({
+                    "worker_phase": "ready",
+                    "websocket_connected": False,
+                    "upstream_connected": True,
+                    "ready": True,
+                    "builder_ready": True,
+                    "closed_candles": len(closed),
+                    "contiguous_closed_candles": contiguous,
+                    "required_closed_candles": required,
+                    "last_success_ms": completed_ms,
+                    "last_check_ms": completed_ms,
+                    "last_poll_duration_ms": max(0, completed_ms - poll_started_ms),
+                    "server_time_ms": server_now_ms,
+                    "last_trade_time_ms": last_trade_ms,
+                    "last_price": price,
+                    "forming_candle": dict(forming),
+                    "last_error": "",
+                    "builder_status": builder_status,
+                })
         except Exception as exc:
+            failed_ms = int(self.clock_ms())
             # Fail closed: never expose stale candles or consult a local fallback.
             with self._lock:
                 self.builder.current = None
                 snapshot_status = self.builder.status()
-            return self._set_health({
-                "worker_phase": "server_unavailable",
-                "websocket_connected": False,
-                "upstream_connected": bool(
-                    isinstance(snapshot, dict)
-                    and snapshot.get("upstream_connected") is True
-                ),
-                "ready": False,
-                "builder_ready": False,
-                "last_error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
-                "last_check_ms": now_ms,
-                "builder_status": snapshot_status,
-            })
+                return self._set_health({
+                    "worker_phase": "server_unavailable",
+                    "websocket_connected": False,
+                    "upstream_connected": bool(
+                        isinstance(snapshot, dict)
+                        and snapshot.get("upstream_connected") is True
+                    ),
+                    "ready": False,
+                    "builder_ready": False,
+                    "last_error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
+                    "last_check_ms": failed_ms,
+                    "last_poll_duration_ms": max(0, failed_ms - poll_started_ms),
+                    "builder_status": snapshot_status,
+                })
 
     def run(self):
         self._set_health({"worker_phase": "connecting"})

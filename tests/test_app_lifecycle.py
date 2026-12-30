@@ -185,7 +185,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         runner = source[start:end]
         self.assertIn('state.get("ready") is True', runner)
         self.assertIn('state.get("upstream_connected") is True', runner)
-        self.assertIn("now_ms - success_ms <= 10_000", runner)
+        self.assertIn("snapshot_age_ms <= 10_000", runner)
+        self.assertIn("server_snapshot_poll_duration_ms", runner)
         self.assertIn('worker_phase="waiting_for_server_candles"', runner)
         self.assertIn("engine.halt_for_data_gap(symbol, price)", runner)
         self.assertIn("engine.process_tick(symbol, price)", runner)
@@ -791,7 +792,8 @@ class AppLifecycleIntegrationTests(unittest.TestCase):
         end = source.index("\n    def _paper_stream_worker", start)
         runner = source[start:end]
         self.assertIn("last_success_ms", runner)
-        self.assertIn("now_ms - success_ms <= 10_000", runner)
+        self.assertIn("snapshot_age_ms <= 10_000", runner)
+        self.assertIn("server_snapshot_poll_duration_ms", runner)
         self.assertIn("engine.process_tick(symbol, price)", runner)
         self.assertIn("engine.halt_for_data_gap(symbol, price)", runner)
         self.assertIn("waiting_for_server_candles", runner)
