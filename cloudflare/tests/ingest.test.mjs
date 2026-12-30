@@ -1,0 +1,431 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createBtcCandleDurableObjectClass } from '../src/durable-object.js';
+class TestDurableObjectBase { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }
+const BtcCandleDurableObject = createBtcCandleDurableObjectClass(TestDurableObjectBase);
+
+function makeContext() {
+  const saved = new Map();
+  const inserted = [];
+  const alarms = [];
+  const ctx = {
+    storage: {
+      sql: {
+        exec(query, ...args) {
+          if (query.startsWith('INSERT OR REPLACE INTO candles')) inserted.push(args);
+          return { toArray: () => [] };
+        }
+      },
+      async get(key) { return saved.get(key); },
+      async put(key, value) { saved.set(key, structuredClone(value)); },
+      setAlarm(timestamp) { alarms.push(timestamp); }
+    }
+  };
+  return { ctx, inserted, alarms };
+}
+const trade = (timestamp, price) => JSON.stringify({
+  trade: { symbol: 'BTC_USDT', price, amount: '0.01', updated: timestamp }
+});
+
+test('reconnect mid-minute cannot certify that partial minute, but next fully observed minute can', async () => {
+  const { ctx, inserted } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const minute = 1_800_000_000_000;
+  object.connectionOpenedAtMs = minute + 20_000;
+  await object.onMessage(trade(minute + 30_000, '90000'), minute + 30_000);
+  assert.equal(object.current.partial, true);
+
+  // Simulate a disconnect and a reconnect after the next minute has already begun.
+  object.connectionOpenedAtMs = minute + 60_000 + 5_000;
+  await object.onMessage(trade(minute + 60_000 + 10_000, '90010'), minute + 60_000 + 10_000);
+  assert.equal(object.current.partial, true);
+
+  await object.onMessage(trade(minute + 120_000 + 10_000, '90020'), minute + 120_000 + 10_000);
+  assert.equal(object.current.partial, false);
+
+  await object.onMessage(trade(minute + 180_000 + 10_000, '90030'), minute + 180_000 + 10_000);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0][0], minute + 120_000);
+});
+
+test('late close from a replaced socket cannot mark the active socket disconnected', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const oldSocket = {};
+  const activeSocket = {};
+  object.socket = activeSocket;
+  object.connected = true;
+  object.connecting = false;
+  object.failures = 0;
+
+  object.handleSocketClose(oldSocket);
+
+  assert.equal(object.socket, activeSocket);
+  assert.equal(object.connected, true);
+  assert.equal(object.connecting, false);
+  assert.equal(object.failures, 0);
+});
+
+test('queued messages from a superseded socket are discarded when processed', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const oldSocket = {};
+  const activeSocket = {};
+  object.socket = activeSocket;
+  let processed = 0;
+  object.onMessage = async () => { processed += 1; };
+  object.queueSocketMessage(oldSocket, trade(1_800_000_000_000, '90000'));
+  await object.messageQueue;
+  assert.equal(processed, 0);
+});
+
+test('readiness requires 23 contiguous closed candles, a live socket, and a fresh trade', async () => {
+  const { ctx } = makeContext();
+  const now = Date.now();
+  const rows = Array.from({ length: 23 }, (_, i) => ({ open_time_ms: now - (22 - i) * 60_000 }));
+  ctx.storage.sql.exec = () => ({ toArray: () => rows.slice().reverse() });
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  object.connected = true;
+  object.current = { partial: false };
+  object.lastAcceptedTradeMs = now;
+  assert.equal(object.readiness().ready, true);
+
+  object.lastAcceptedTradeMs = now - 31_000;
+  assert.equal(object.readiness().ready, false);
+  object.lastAcceptedTradeMs = now;
+  object.connected = false;
+  assert.equal(object.readiness().ready, false);
+});
+
+test('atomic snapshot returns readiness and candle history from one DO read', async () => {
+  const { ctx } = makeContext();
+  const now = Math.floor(Date.now() / 60_000) * 60_000;
+  const rows = Array.from({ length: 23 }, (_, i) => ({
+    open_time_ms: now - (23 - i) * 60_000,
+    open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i,
+    volume: 1, first_trade_time_ms: now - (23 - i) * 60_000 + 1000,
+    last_trade_time_ms: now - (23 - i) * 60_000 + 2000,
+    source_session: 'test-session', status: 'complete',
+  }));
+  ctx.storage.sql.exec = () => ({ toArray: () => rows.slice().reverse() });
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  object.connected = true;
+  object.current = {
+    open_time_ms: now, open: 123, high: 125, low: 122, close: 124,
+    volume: 2, first_trade_time_ms: now + 1000,
+    last_trade_time_ms: now + 2000, partial: false,
+  };
+  object.lastAcceptedTradeMs = Date.now();
+  const response = await object.fetch(new Request('https://do.internal/snapshot?limit=23'));
+  assert.equal(response.status, 200);
+  const snapshot = await response.json();
+  assert.equal(snapshot.ready, true);
+  assert.equal(snapshot.upstream_connected, true);
+  assert.equal(snapshot.contiguous_closed_candles, 23);
+  assert.equal(snapshot.candles.length, 23);
+  assert.equal(snapshot.last_closed_open_time_ms, rows[22].open_time_ms);
+  assert.equal(snapshot.forming_candle.open_time_ms, now);
+  assert.equal(snapshot.forming_candle.partial, false);
+});
+
+test('readiness rejects a 23-row history containing a minute gap', async () => {
+  const { ctx } = makeContext();
+  const now = Date.now();
+  const rows = Array.from({ length: 23 }, (_, i) => ({ open_time_ms: now - (22 - i) * 60_000 }));
+  for (let i = 8; i < rows.length; i++) rows[i] = { open_time_ms: rows[i].open_time_ms + 60_000 };
+  ctx.storage.sql.exec = () => ({ toArray: () => rows.slice().reverse() });
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  object.connected = true;
+  object.current = { partial: false };
+  object.lastAcceptedTradeMs = now;
+  assert.equal(object.readiness().ready, false);
+  assert.equal(object.readiness().contiguous_closed_candles, 15);
+});
+
+
+test('first public read starts the upstream WebSocket without waiting for Cron', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  let constructed = 0;
+  globalThis.WebSocket = class {
+    constructor(url) { this.url = url; constructed += 1; }
+    addEventListener() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    const response = await object.fetch(new Request('https://do.internal/health'));
+    assert.equal(response.status, 200);
+    assert.equal(constructed, 1);
+    assert.equal(object.connecting, true);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});
+
+
+test('completed candle keeps the WebSocket session that produced its trades', async () => {
+  const { ctx, inserted } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const minute = 1_800_000_000_000;
+  object.sessionId = 'session-B';
+  object.connectionOpenedAtMs = minute;
+  object.current = {
+    open_time_ms: minute, open: 100, high: 105, low: 99, close: 104, volume: 2,
+    first_trade_time_ms: minute + 1_000, last_trade_time_ms: minute + 59_000,
+    partial: false, sequences: [], source_session: 'session-A'
+  };
+
+  await object.onMessage(trade(minute + 60_000 + 1_000, '106'), minute + 60_000 + 1_000);
+
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0][8], 'session-A');
+  assert.equal(object.current.source_session, 'session-B');
+});
+
+
+test('keepalive alarm preserves a fresh upstream socket and schedules the next wake', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  let closeCalls = 0;
+  const activeSocket = { close() { closeCalls += 1; } };
+  object.socket = activeSocket;
+  object.connected = true;
+  object.connecting = false;
+  object.lastAcceptedTradeMs = Date.now();
+
+  await object.alarm();
+
+  assert.equal(closeCalls, 0);
+  assert.equal(object.socket, activeSocket);
+  assert.equal(object.connected, true);
+  assert.equal(alarms.length, 1);
+  assert.ok(alarms[0] > Date.now() + 15_000);
+  assert.ok(alarms[0] <= Date.now() + 25_000);
+});
+
+test('keepalive alarm reconnects when the upstream trade stream is stale', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  let closeCalls = 0;
+  object.socket = { close() { closeCalls += 1; } };
+  object.connected = true;
+  object.connecting = false;
+  object.lastAcceptedTradeMs = Date.now() - 31_000;
+  object.current = { partial: false };
+  object.sessionId = "session-stale";
+  object.instanceId = "instance-test";
+
+  await object.alarm();
+
+  assert.equal(object.diagnostics.last_socket_lost_without_close_reason, "keepalive_trade_timeout");
+  assert.equal(object.diagnostics.last_socket_lost_session_id, "session-stale");
+  assert.equal(object.diagnostics.last_socket_lost_instance_id, "instance-test");
+  assert.equal(closeCalls, 1);
+  assert.equal(object.socket, null);
+  assert.equal(object.connected, false);
+  assert.equal(object.current.partial, true);
+  assert.equal(alarms.length, 1);
+});
+
+test('socket close diagnostics persist across Durable Object reconstruction', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+
+  object.handleSocketClose(socket, { code: 1006, reason: 'network reset', wasClean: false });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const restored = new BtcCandleDurableObject(ctx, {});
+  await restored.restorePromise;
+  const health = restored.health();
+  assert.equal(health.socket_diagnostics.last_close_code, 1006);
+  assert.equal(health.socket_diagnostics.last_close_reason, 'network reset');
+  assert.equal(health.socket_diagnostics.last_close_was_clean, false);
+  assert.equal(health.socket_diagnostics.last_disconnect_cause, 'upstream_close');
+  assert.ok(Number.isSafeInteger(health.socket_diagnostics.last_close_time_ms));
+});
+
+test('alarm diagnostics count and timestamp survive reconstruction', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  // Keep the alarm on the healthy-socket path so Node 22 never opens a real network socket.
+  object.socket = { close() {} };
+  object.connected = true;
+  object.lastAcceptedTradeMs = Date.now();
+  await object.alarm();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const restored = new BtcCandleDurableObject(ctx, {});
+  await restored.restorePromise;
+  assert.equal(restored.diagnostics.alarm_count, 1);
+  assert.ok(Number.isSafeInteger(restored.diagnostics.last_alarm_time_ms));
+});
+
+
+test('read-only candle API exposes the live forming bucket separately from closed history', async () => {
+  const { ctx } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const now = Date.now();
+  object.connected = true;
+  object.connecting = false;
+  object.lastAcceptedTradeMs = now;
+  object.current = {
+    open_time_ms: Math.floor(now / 60_000) * 60_000,
+    open: 100, high: 102, low: 99, close: 101.5, volume: 4,
+    first_trade_time_ms: now - 20_000, last_trade_time_ms: now,
+    partial: false, source_session: 'test-session', sequences: [],
+  };
+
+  const candlesResponse = await object.fetch(new Request('https://do.internal/candles?limit=100'));
+  const candles = await candlesResponse.json();
+  assert.deepEqual(candles.candles, []);
+  assert.equal(candles.forming_candle.open_time_ms, object.current.open_time_ms);
+  assert.equal(candles.forming_candle.close, 101.5);
+  assert.equal(candles.forming_candle.partial, false);
+  assert.equal(candles.last_price, 101.5);
+  assert.equal(candles.last_trade_time_ms, now);
+  assert.equal(candles.upstream_connected, true);
+
+  const readinessResponse = await object.fetch(new Request('https://do.internal/readiness'));
+  const readiness = await readinessResponse.json();
+  assert.equal(readiness.forming_candle.close, 101.5);
+  assert.equal(readiness.last_price, 101.5);
+  assert.equal(readiness.upstream_connected, true);
+});
+
+
+test('orderly Tabdeal reconnect request uses short rotation delay without increasing failure backoff', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+  object.failures = 4;
+  const before = Date.now();
+
+  object.handleSocketClose(socket, { code: 1000, reason: 'please reconnect', wasClean: true });
+
+  assert.equal(object.connected, false);
+  assert.equal(object.failures, 4);
+  assert.equal(object.diagnostics.last_disconnect_cause, 'upstream_requested_rotation');
+  assert.equal(object.diagnostics.normal_rotation_count, 1);
+  assert.ok(alarms[0] >= before + 1_000);
+  assert.ok(alarms[0] <= before + 1_500);
+});
+
+test('abnormal upstream close still uses exponential failure backoff', async () => {
+  const { ctx, alarms } = makeContext();
+  const object = new BtcCandleDurableObject(ctx, {});
+  await object.restorePromise;
+  const socket = {};
+  object.socket = socket;
+  object.connected = true;
+  object.connecting = false;
+  object.failures = 0;
+  const before = Date.now();
+
+  object.handleSocketClose(socket, { code: 1006, reason: '', wasClean: false });
+
+  assert.equal(object.failures, 1);
+  assert.ok(alarms[0] >= before + 5_000);
+  assert.ok(alarms[0] <= before + 6_250);
+});
+
+
+test('runtime instance identity is refreshed on Durable Object reconstruction', async () => {
+  const { ctx } = makeContext();
+  const first = new BtcCandleDurableObject(ctx, {});
+  await first.restorePromise;
+  const firstId = first.diagnostics.instance_id;
+  assert.ok(firstId);
+  assert.equal(first.diagnostics.instance_reconstruction_detected, false);
+
+  const second = new BtcCandleDurableObject(ctx, {});
+  await second.restorePromise;
+  assert.notEqual(second.diagnostics.instance_id, firstId);
+  assert.equal(second.diagnostics.previous_instance_id, firstId);
+  assert.equal(second.diagnostics.instance_reconstruction_detected, true);
+  assert.equal(second.diagnostics.instance_boot_count, 2);
+});
+
+test('socket open records the trigger that caused the reconnect', async () => {
+  const { ctx } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  let handlers = {};
+  globalThis.WebSocket = class {
+    constructor() { this.sent = []; handlers = {}; }
+    addEventListener(name, callback) { handlers[name] = callback; }
+    send(value) { this.sent.push(value); }
+    close() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    object.ensureConnected('test_public_read');
+    handlers.open();
+    assert.equal(object.diagnostics.last_open_reason, 'test_public_read');
+    assert.equal(object.diagnostics.last_open_instance_id, object.instanceId);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});
+
+
+test('scheduled tick replaces a connected socket that has stopped producing valid trades', async () => {
+  const { ctx, alarms } = makeContext();
+  const originalWebSocket = globalThis.WebSocket;
+  let constructed = 0;
+  globalThis.WebSocket = class {
+    constructor() { constructed += 1; }
+    addEventListener() {}
+    close() {}
+    send() {}
+  };
+  try {
+    const object = new BtcCandleDurableObject(ctx, {});
+    await object.restorePromise;
+    let oldCloseCalls = 0;
+    object.socket = { close() { oldCloseCalls += 1; } };
+    object.connected = true;
+    object.connecting = false;
+    object.lastAcceptedTradeMs = Date.now() - 31_000;
+    object.current = { partial: false };
+    object.sessionId = "stale-session";
+
+    const response = await object.fetch(new Request("https://do.internal/tick"));
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(oldCloseCalls, 1);
+    assert.equal(constructed, 1);
+    assert.equal(object.connected, false);
+    assert.equal(object.connecting, true);
+    assert.equal(object.current.partial, true);
+    assert.equal(object.diagnostics.last_disconnect_cause, "scheduled_watchdog_trade_timeout");
+    assert.equal(object.diagnostics.last_socket_lost_session_id, "stale-session");
+    assert.equal(body.state, "connecting");
+    assert.equal(alarms.length, 1);
+  } finally {
+    if (originalWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = originalWebSocket;
+  }
+});

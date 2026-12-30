@@ -1,0 +1,582 @@
+import { SYMBOL, INTERVAL_MS, parseTradeMessage, newCandle, applyTradeToCandle, contiguousTailCount, canCertifyCompleteMinute } from "./market.js";
+import { diagnoseStream } from "./diagnostics.js";
+import { PaperTradingEngine } from "./paper-engine.js";
+import { buildPaperCandidate, isServerPaperSnapshotReady } from "./paper-runtime.js";
+
+const UPSTREAM_URL = "wss://api1.tabdeal.org/special_margin/broadcast/";
+const BASE_BACKOFF_MS = 5_000;
+const MAX_BACKOFF_MS = 5 * 60_000;
+const REQUIRED_CANDLES = 23;
+const MAX_LIMIT = 500;
+// Check the upstream stream three times per minute so silent sessions are
+// replaced quickly, limiting the amount of candle history lost on reconnect.
+const KEEPALIVE_ALARM_MS = 20_000;
+const PAPER_SCAN_INTERVAL_MS = 5_000;
+// Batch durable writes because the upstream trade stream is much faster than the free-tier row-write budget.
+const STORAGE_CHECKPOINT_INTERVAL_MS = 5_000;
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+}
+
+export function createBtcCandleDurableObjectClass(DurableObjectBase) {
+  return class BtcCandleDurableObject extends DurableObjectBase {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx = ctx; this.env = env; this.sql = ctx.storage.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS paper_engine_state (id INTEGER PRIMARY KEY CHECK(id = 1), payload TEXT NOT NULL, updated_at_ms INTEGER NOT NULL)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS candles (
+      open_time_ms INTEGER PRIMARY KEY, open REAL NOT NULL, high REAL NOT NULL,
+      low REAL NOT NULL, close REAL NOT NULL, volume REAL NOT NULL,
+      first_trade_time_ms INTEGER NOT NULL, last_trade_time_ms INTEGER NOT NULL,
+      source_session TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('complete'))
+    )`);
+    this.current = null; this.socket = null; this.connected = false; this.connecting = false;
+    this.manualRotation = false; this.failures = 0; this.lastAcceptedTradeMs = null;
+    this.lastError = null; this.connectionOpenedAtMs = null; this.sessionId = null;
+    this.messageQueue = Promise.resolve();
+    this.reconnectPending = true;
+    this.paperPersistedRecoveryPending = false; this.paperPersistedStateAgeSeconds = null;
+    this.paperEngine = null; this.paperRestoreError = null; this.paperLastEvent = null;
+    this.lastPaperScanMonotonicMs = 0;
+    this.lastPaperCheckpointAtMs = 0;
+    this.lastPaperRecoveryCheckMonotonicMs = -PAPER_SCAN_INTERVAL_MS;
+    this.lastCandleCheckpointAtMs = 0;
+    this.lastClosedOpenTimeMs = null;
+    this.instanceId = crypto.randomUUID();
+    this.instanceStartedAtMs = Date.now();
+    this.connectionAttemptReason = "not_started";
+    this.diagnostics = { last_open_time_ms: null, last_close_time_ms: null, last_close_code: null,
+      last_close_reason: null, last_close_was_clean: null, last_disconnect_cause: null,
+      last_alarm_time_ms: null, alarm_count: 0, last_session_id: null, last_message_time_ms: null, message_count: 0, invalid_message_count: 0, last_invalid_message_reason: null,
+      normal_rotation_count: 0, last_normal_rotation_time_ms: null };
+    this.restorePromise = Promise.all([ctx.storage.get("current_candle"), ctx.storage.get("socket_diagnostics"), ctx.storage.get("paper_engine_disabled")]).then(async ([saved, diagnostics, disabled]) => {
+      const lastClosed = this.sql.exec("SELECT open_time_ms FROM candles ORDER BY open_time_ms DESC LIMIT 1").toArray()[0];
+      this.lastClosedOpenTimeMs = lastClosed ? Number(lastClosed.open_time_ms) : null;
+      if (saved && typeof saved === "object") {
+        this.current = { ...saved, partial: true, sequences: Array.isArray(saved.sequences) ? saved.sequences : [] };
+        this.lastAcceptedTradeMs = Number.isSafeInteger(saved.last_trade_time_ms) ? saved.last_trade_time_ms : null;
+      }
+      if (diagnostics && typeof diagnostics === "object") this.diagnostics = { ...this.diagnostics, ...diagnostics };
+      const previousInstanceId = this.diagnostics.instance_id || null;
+      this.diagnostics = {
+        ...this.diagnostics,
+        previous_instance_id: previousInstanceId,
+        instance_id: this.instanceId,
+        instance_started_at_ms: this.instanceStartedAtMs,
+        instance_boot_count: (Number(this.diagnostics.instance_boot_count) || 0) + 1,
+        instance_reconstruction_detected: Boolean(previousInstanceId && previousInstanceId !== this.instanceId),
+      };
+      try {
+        await this.ctx.storage.put("socket_diagnostics", this.diagnostics);
+      } catch {
+        this.lastError = "diagnostics_persist_failed";
+      }
+      if (disabled) {
+        this.paperEngine = null;
+        this.paperRestoreError = String(disabled).slice(0, 80);
+        this.lastError = this.paperRestoreError;
+        return;
+      }
+      const persisted = this.sql.exec("SELECT payload FROM paper_engine_state WHERE id = 1").toArray()[0];
+      if (persisted && typeof persisted.payload === "string") {
+        try {
+          this.paperEngine = PaperTradingEngine.restoreState(JSON.parse(persisted.payload));
+          this.paperPersistedRecoveryPending = Boolean(this.paperEngine.position);
+          this.paperPersistedStateAgeSeconds = this.paperEngine.persistedStateAgeSeconds;
+          // Restored open positions are flattened at the first fresh upstream trade,
+          // never at a stale pre-restart mark. The restored candle is forced partial,
+          // so processPaperTrade receives a data-gap flag on that first update.
+          this.persistPaperState();
+        } catch {
+          this.paperEngine = null;
+          this.paperRestoreError = "paper_state_restore_failed";
+          this.lastError = this.paperRestoreError;
+        }
+      } else {
+        this.paperEngine = new PaperTradingEngine({ capital: 8, maxTradeLossUsdt: 1, dailyLossLimitUsdt: 3, maxLeverage: 3, feeRate: 0.0005, slippageRate: 0.0002 });
+        this.paperPersistedRecoveryPending = false; this.paperPersistedStateAgeSeconds = null;
+        this.persistPaperState();
+      }
+    });
+  }
+
+  async fetch(request) {
+    try {
+      return await this.fetchInternal(request);
+    } catch (error) {
+      console.error("BtcCandleDurableObject.fetch failed", error?.stack || error);
+      return json({ error: "durable_object_fetch_failed", message: String(error?.message || error).slice(0, 500) }, 500);
+    }
+  }
+
+  async fetchInternal(request) {
+    await this.restorePromise;
+    const url = new URL(request.url);
+    // A scheduled tick is an independent watchdog: do not trust the in-memory
+    // connected flag if the upstream has stopped delivering valid BTC trades.
+    // Cloudflare outbound WebSockets only prevent DO eviction for a bounded
+    // period, so the minute cron must be able to detect and replace stale sockets.
+    if (url.pathname === "/tick" && this.connected && this.socket) {
+      const activityReference = Number.isSafeInteger(this.lastAcceptedTradeMs)
+        ? this.lastAcceptedTradeMs : this.connectionOpenedAtMs;
+      if (Number.isSafeInteger(activityReference) && Date.now() - activityReference > 30_000) {
+        const staleSocket = this.socket;
+        this.socket = null;
+        this.connected = false;
+        this.connecting = false;
+        this.reconnectPending = true;
+        if (this.current) {
+          this.current.partial = true;
+          await await this.ctx.storage.put("current_candle", this.current);
+        }
+        this.saveDiagnostics({
+          last_disconnect_cause: "scheduled_watchdog_trade_timeout",
+          last_socket_lost_without_close_at_ms: Date.now(),
+          last_socket_lost_without_close_reason: "no_valid_trade_within_30s",
+          last_socket_lost_session_id: this.sessionId,
+          last_socket_lost_instance_id: this.instanceId,
+        });
+        try { staleSocket.close(1011, "scheduled_trade_timeout"); } catch {}
+        this.scheduleReconnect();
+      }
+    }
+    // Record which request path caused a new socket to be created.
+    this.ensureConnected(url.pathname === "/tick" ? "scheduled_tick" : `public_fetch:${url.pathname}`);
+    if (url.pathname === "/tick") return json({ ok: true, state: this.connected ? "connected" : this.connecting ? "connecting" : "reconnecting" });
+    if (url.pathname === "/health") return json(this.health());
+    if (url.pathname === "/paper/state") return json(this.paperHealth());
+    if (url.pathname === "/diagnostics") { const health = this.health(); return json({ ...health, paper_engine: this.paperHealth(), diagnosis: diagnoseStream(health) }); }
+    if (url.pathname === "/readiness") return json(this.readiness());
+    if (url.pathname === "/snapshot") {
+      const limit = Math.max(1, Math.min(REQUIRED_CANDLES, Number(url.searchParams.get("limit") || REQUIRED_CANDLES)));
+      const readiness = this.readiness();
+      const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
+        first_trade_time_ms, last_trade_time_ms, source_session, status
+        FROM candles ORDER BY open_time_ms DESC LIMIT ?`, limit).toArray().reverse();
+      return json({
+        ...readiness,
+        candles: rows,
+        ordering: "ascending",
+        forming_candle: this.current ? {
+          open_time_ms: this.current.open_time_ms,
+          open: this.current.open,
+          high: this.current.high,
+          low: this.current.low,
+          close: this.current.close,
+          volume: this.current.volume,
+          first_trade_time_ms: this.current.first_trade_time_ms,
+          last_trade_time_ms: this.current.last_trade_time_ms,
+          partial: Boolean(this.current.partial),
+          source_session: this.current.source_session || null,
+        } : null,
+        last_price: this.current && Number.isFinite(this.current.close) ? this.current.close : null,
+        last_trade_time_ms: this.lastAcceptedTradeMs,
+        upstream_connected: this.connected,
+        server_time_ms: Date.now(),
+      });
+    }
+    if (url.pathname === "/candles") {
+      try {
+        const limit = Math.max(1, Math.min(REQUIRED_CANDLES, Number(url.searchParams.get("limit") || REQUIRED_CANDLES)));
+        const rows = this.sql.exec(`SELECT open_time_ms, open, high, low, close, volume,
+          first_trade_time_ms, last_trade_time_ms, source_session, status
+          FROM candles ORDER BY open_time_ms DESC LIMIT ?`, limit).toArray();
+        return json({
+          symbol: SYMBOL,
+          interval: "1m",
+          ordering: "ascending",
+          candles: rows.reverse(),
+          // The current bucket is separate from completed history. Consumers may
+          // use it only as a live mark; it must never be counted as a closed bar.
+          forming_candle: this.current ? {
+            open_time_ms: this.current.open_time_ms,
+            open: this.current.open,
+            high: this.current.high,
+            low: this.current.low,
+            close: this.current.close,
+            volume: this.current.volume,
+            first_trade_time_ms: this.current.first_trade_time_ms,
+            last_trade_time_ms: this.current.last_trade_time_ms,
+            partial: Boolean(this.current.partial),
+            source_session: this.current.source_session || null,
+          } : null,
+          last_price: this.current && Number.isFinite(this.current.close) ? this.current.close : null,
+          last_trade_time_ms: this.lastAcceptedTradeMs,
+          upstream_connected: this.connected,
+          server_time_ms: Date.now(),
+        });
+  
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("candle_snapshot_failed", message, error instanceof Error ? error.stack : "");
+        return json({ error: "candle_snapshot_failed", message: message.slice(0, 500) }, 500);
+      }
+    }
+    return json({ error: "not_found" }, 404);
+  }
+
+  persistPaperState() {
+    if (!this.paperEngine) return;
+    const payload = JSON.stringify(this.paperEngine.exportState());
+    this.sql.exec("INSERT INTO paper_engine_state (id, payload, updated_at_ms) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at_ms = excluded.updated_at_ms", payload, Date.now());
+  }
+
+  async persistPaperStateOrDisable({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && now - this.lastPaperCheckpointAtMs < STORAGE_CHECKPOINT_INTERVAL_MS) return;
+    try {
+      this.persistPaperState();
+      this.lastPaperCheckpointAtMs = now;
+    } catch {
+      // If the checkpoint cannot be committed, stop this in-memory engine.
+      // A later reconstruction will force a data-gap close before any new entry.
+      this.paperEngine = null;
+      this.paperRestoreError = "paper_state_persist_failed";
+      this.lastError = this.paperRestoreError;
+      try { await this.ctx.storage.put("paper_engine_disabled", this.paperRestoreError); } catch {}
+    }
+  }
+
+  async persistCurrentCandle({ force = false } = {}) {
+    if (!this.current) return;
+    const now = Date.now();
+    if (!force && now - this.lastCandleCheckpointAtMs < STORAGE_CHECKPOINT_INTERVAL_MS) return;
+    try {
+      await this.ctx.storage.put("current_candle", this.current);
+      this.lastCandleCheckpointAtMs = now;
+    } catch {
+      this.lastError = "current_candle_checkpoint_failed";
+    }
+  }
+
+  paperHealth() {
+    const e = this.paperEngine;
+    return { engine: "server_paper_v1", available: Boolean(e), restore_error: this.paperRestoreError, paper_only: true, live_orders_enabled: false,
+      halted: e ? e.halted : true, halt_reason: e ? e.haltReason : "PAPER_STATE_UNAVAILABLE",
+      entries_paused: e ? e.entriesPaused : true, cash_usdt: e ? e.cash : null, equity_usdt: e ? e.equity : null,
+      daily_loss_floor_usdt: e ? e.dailyLossFloor : null, max_trade_loss_usdt: e ? e.maxTradeLossUsdt : null,
+      daily_loss_limit_usdt: e ? e.dailyLossLimitUsdt : null, open_position: e ? e.position : null,
+      closed_trades: e ? e.closedTrades.length : null, scans: e ? e.scans : null, last_event: this.paperLastEvent,
+      last_state_saved_at_utc: e ? e.stateSavedAtUtc : null };
+  }
+
+  paperSnapshot(limit = REQUIRED_CANDLES) {
+    const safeLimit = Math.max(REQUIRED_CANDLES, Math.min(MAX_LIMIT, Number(limit) || REQUIRED_CANDLES));
+    const rows = this.sql.exec("SELECT open_time_ms, open, high, low, close, volume, first_trade_time_ms, last_trade_time_ms, source_session, status FROM candles ORDER BY open_time_ms DESC LIMIT ?", safeLimit).toArray().reverse();
+    const forming = this.current ? { open_time_ms: this.current.open_time_ms, open: this.current.open, high: this.current.high, low: this.current.low, close: this.current.close, volume: this.current.volume, first_trade_time_ms: this.current.first_trade_time_ms, last_trade_time_ms: this.current.last_trade_time_ms, partial: Boolean(this.current.partial), source_session: this.current.source_session || null } : null;
+    return { symbol: SYMBOL, interval: "1m", candles: rows, forming_candle: forming, contiguous_closed_candles: contiguousTailCount(rows), last_trade_time_ms: this.lastAcceptedTradeMs, server_time_ms: Date.now(), upstream_connected: this.connected, reconnect_check_pending: this.reconnectPending };
+  }
+
+  async processPaperTrade(trade, { gapDetected = false, riskGapDetected = false } = {}) {
+    const e = this.paperEngine;
+    if (!e) return;
+    let forceCheckpoint = false;
+    const monotonic = performance.now();
+    try {
+      if (riskGapDetected && e.position) {
+        forceCheckpoint = true;
+        this.paperLastEvent = e.haltForDataGap(SYMBOL, trade.price);
+        await this.persistPaperStateOrDisable({ force: true });
+        return;
+      }
+      // A bounded reconnect gap invalidates new-entry history, but an existing
+      // position still follows its normal stop/target/loss rules on this fresh tick.
+      if (e.position) {
+        const tick = e.processTick(SYMBOL, trade.price);
+        if (tick) { this.paperLastEvent = tick; forceCheckpoint = true; }
+      }
+      if (e.halted && (e.haltReason === "DATA_GAP" || e.haltReason === "DAILY_MAX_LOSS") &&
+          monotonic - this.lastPaperRecoveryCheckMonotonicMs >= PAPER_SCAN_INTERVAL_MS) {
+        this.lastPaperRecoveryCheckMonotonicMs = monotonic;
+        const recoverySnapshot = this.paperSnapshot();
+        if (isServerPaperSnapshotReady(recoverySnapshot, recoverySnapshot.server_time_ms)) {
+          if (e.haltReason === "DATA_GAP" && e.dataGapRearmBlockReason() === null) {
+            e.rearmAfterDataGap();
+          } else if (e.haltReason === "DAILY_MAX_LOSS" && e.dailyResetAvailable()) {
+            e.rearmAfterDailyReset();
+          }
+        }
+      }
+      if (!e.halted && monotonic - this.lastPaperScanMonotonicMs >= PAPER_SCAN_INTERVAL_MS) {
+        this.lastPaperScanMonotonicMs = monotonic;
+        const snapshot = this.paperSnapshot();
+        const candidate = buildPaperCandidate(snapshot, trade.price, snapshot.server_time_ms);
+        if (candidate) {
+          const scan = e.processScan([candidate]);
+          if (scan.events.length) { this.paperLastEvent = scan.events[scan.events.length - 1]; forceCheckpoint = true; }
+        }
+      }
+      await this.persistPaperStateOrDisable({ force: forceCheckpoint });
+    } catch {
+      // Strategy, accounting, or storage faults must never leave a runnable engine.
+      this.paperEngine = null;
+      this.paperRestoreError = "paper_runtime_error";
+      this.lastError = this.paperRestoreError;
+      try { await this.ctx.storage.put("paper_engine_disabled", this.paperRestoreError); } catch {}
+    }
+  }
+
+  health() {
+    return { service: "tabdeal-btc-candle-ingest", mode: "read_only", trading_enabled: false,
+      symbol: SYMBOL, upstream: this.connected ? "connected" : this.connecting ? "connecting" : "disconnected",
+      last_accepted_trade_time_ms: this.lastAcceptedTradeMs, last_error: this.lastError,
+      reconnect_failures: this.failures, current_candle_partial: this.current ? Boolean(this.current.partial) : null,
+      paper_engine: this.paperHealth(), socket_diagnostics: { ...this.diagnostics }, server_time_ms: Date.now() };
+  }
+
+  readiness() {
+    const rows = this.sql.exec("SELECT open_time_ms FROM candles ORDER BY open_time_ms DESC LIMIT 23").toArray().reverse();
+    const contiguous = contiguousTailCount(rows);
+    return { symbol: SYMBOL, interval: "1m", required_closed_candles: REQUIRED_CANDLES,
+      contiguous_closed_candles: contiguous,
+      ready: contiguous >= REQUIRED_CANDLES && this.connected && Boolean(this.current) && !this.current.partial && Number.isSafeInteger(this.lastAcceptedTradeMs) && Date.now() - this.lastAcceptedTradeMs <= 30_000,
+      upstream_connected: this.connected, last_accepted_trade_time_ms: this.lastAcceptedTradeMs,
+      current_candle_partial: this.current ? Boolean(this.current.partial) : null,
+      forming_candle: this.current ? {
+        open_time_ms: this.current.open_time_ms,
+        open: this.current.open, high: this.current.high, low: this.current.low,
+        close: this.current.close, volume: this.current.volume,
+        first_trade_time_ms: this.current.first_trade_time_ms,
+        last_trade_time_ms: this.current.last_trade_time_ms,
+        partial: Boolean(this.current.partial),
+        source_session: this.current.source_session || null,
+      } : null,
+      last_price: this.current && Number.isFinite(this.current.close) ? this.current.close : null,
+      server_time_ms: Date.now(),
+      last_closed_open_time_ms: rows.length ? rows[rows.length - 1].open_time_ms : null };
+  }
+
+  ensureConnected(reason = "unspecified") {
+    if (this.connected || this.connecting) return;
+    this.connectionAttemptReason = reason;
+    this.connecting = true; this.manualRotation = false;
+    try {
+      const socket = new WebSocket(UPSTREAM_URL); this.socket = socket;
+      socket.addEventListener("open", () => {
+        if (this.socket !== socket) { socket.close(1000, "superseded_socket"); return; }
+        this.connected = true; this.connecting = false; this.failures = 0; this.lastError = null; this.connectionOpenedAtMs = Date.now();
+        const previousSessionId = this.diagnostics.last_session_id;
+        const previousOpen = this.diagnostics.last_open_time_ms;
+        const previousClose = this.diagnostics.last_close_time_ms;
+        const previousSessionMissingClose = Boolean(previousSessionId && previousOpen && (!previousClose || previousClose < previousOpen));
+        this.sessionId = crypto.randomUUID();
+        this.saveDiagnostics({ last_open_time_ms: this.connectionOpenedAtMs, last_session_id: this.sessionId,
+          previous_session_id: previousSessionId || null,
+          previous_session_missing_close: previousSessionMissingClose,
+          last_session_instance_id: this.instanceId,
+          last_open_instance_id: this.instanceId,
+          last_open_reason: this.connectionAttemptReason,
+          last_disconnect_cause: null });
+        this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
+        try { socket.send(SYMBOL); } catch { this.lastError = "subscribe_send_failed"; socket.close(1011, "subscribe failed"); return; }
+      });
+      socket.addEventListener("message", (event) => this.queueSocketMessage(socket, event.data));
+      socket.addEventListener("error", () => {
+        if (this.socket === socket) {
+          this.lastError = "upstream_websocket_error";
+          this.saveDiagnostics({ last_disconnect_cause: "websocket_error" });
+        }
+      });
+      socket.addEventListener("close", (event) => this.handleSocketClose(socket, event));
+    } catch (error) {
+      this.connecting = false; this.lastError = `websocket_constructor:${error?.name || "Error"}`;
+      this.saveDiagnostics({ last_disconnect_cause: "websocket_constructor_error" });
+      this.scheduleReconnect();
+    }
+  }
+
+  queueSocketMessage(socket, data) {
+    // Re-check ownership when the queued callback runs, not only when the event arrives.
+    this.messageQueue = this.messageQueue.then(() => {
+      if (this.socket !== socket) return;
+      this.diagnostics.last_message_time_ms = Date.now();
+      this.diagnostics.message_count += 1;
+      return this.onMessage(data);
+    }).catch(() => { this.lastError = "trade_persist_failed"; });
+  }
+
+  saveDiagnostics(patch) {
+    this.diagnostics = { ...this.diagnostics, ...patch };
+    this.ctx.storage.put("socket_diagnostics", this.diagnostics).catch(() => {
+      this.lastError = "diagnostics_persist_failed";
+    });
+  }
+
+  handleSocketClose(socket, event = {}) {
+    // Ignore late events from a socket already replaced by a reconnect/rotation.
+    if (this.socket !== socket) return;
+    this.connected = false;
+    this.connecting = false;
+    this.reconnectPending = true;
+    const closeCode = Number.isInteger(event.code) ? event.code : null;
+    const closeReason = typeof event.reason === "string" ? event.reason.slice(0, 160) : "";
+    // Tabdeal intentionally rotates this public broadcast with a normal 1000
+    // close and the reason "please reconnect". This is not a failed connection:
+    // do not apply exponential failure backoff to an orderly server rotation.
+    const normalUpstreamRotation = closeCode === 1000 && /please\s+reconnect/i.test(closeReason);
+    const closedAt = Date.now();
+    this.saveDiagnostics({
+      last_close_time_ms: closedAt,
+      last_close_code: closeCode,
+      last_close_reason: closeReason || null,
+      last_close_was_clean: typeof event.wasClean === "boolean" ? event.wasClean : null,
+      last_disconnect_cause: this.manualRotation ? "manual_rotation" : normalUpstreamRotation ? "upstream_requested_rotation" : "upstream_close",
+      ...(normalUpstreamRotation ? { normal_rotation_count: (this.diagnostics.normal_rotation_count || 0) + 1, last_normal_rotation_time_ms: closedAt } : {})
+    });
+    if (this.current) {
+      this.current.partial = true;
+      this.persistCurrentCandle({ force: true });
+    }
+    if (!this.manualRotation) this.scheduleReconnect({ normalRotation: normalUpstreamRotation });
+  }
+
+  scheduleReconnect({ normalRotation = false } = {}) {
+    if (normalRotation) {
+      // Small bounded delay prevents a tight reconnect loop while avoiding the
+      // multi-minute exponential waits that create candle-history gaps.
+      const jitter = Math.floor(Math.random() * 500);
+      this.ctx.storage.setAlarm(Date.now() + 1_000 + jitter);
+      return;
+    }
+    this.failures = Math.min(this.failures + 1, 10);
+    const base = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * (2 ** (this.failures - 1)));
+    const jitter = Math.floor(Math.random() * Math.min(5_000, base / 4));
+    this.ctx.storage.setAlarm(Date.now() + base + jitter);
+  }
+
+  async alarm() {
+    await this.restorePromise;
+    this.saveDiagnostics({ last_alarm_time_ms: Date.now(), alarm_count: this.diagnostics.alarm_count + 1 });
+    if (this.connected && this.socket) {
+      const tradeAge = Number.isSafeInteger(this.lastAcceptedTradeMs) ? Date.now() - this.lastAcceptedTradeMs : Infinity;
+      if (tradeAge <= 30_000) {
+        // Standard outbound WebSockets do not hibernate. A one-minute durable alarm
+        // wakes the object before Cloudflare's 70-140s idle eviction window.
+        this.ctx.storage.setAlarm(Date.now() + KEEPALIVE_ALARM_MS);
+        return;
+      }
+      this.lastError = "upstream_trade_timeout";
+      const staleSocket = this.socket;
+      this.saveDiagnostics({
+        last_disconnect_cause: "keepalive_trade_timeout",
+        last_socket_lost_without_close_at_ms: Date.now(),
+        last_socket_lost_without_close_reason: "keepalive_trade_timeout",
+        last_socket_lost_session_id: this.sessionId,
+        last_socket_lost_instance_id: this.instanceId,
+      });
+      this.socket = null;
+      this.connected = false;
+      this.connecting = false;
+      if (this.current) {
+        this.current.partial = true;
+        await this.persistCurrentCandle({ force: true });
+      }
+      try { staleSocket.close(1011, "stale_upstream"); } catch {}
+      this.scheduleReconnect();
+      return;
+    }
+    this.ensureConnected("alarm_reconnect");
+  }
+
+  async onMessage(data, now = Date.now()) {
+    if (typeof data !== "string") return;
+    const trade = parseTradeMessage(data, { now });
+    if (!trade.ok) {
+      this.diagnostics.invalid_message_count += 1;
+      this.diagnostics.last_invalid_message_reason = trade.reason;
+      return;
+    }
+    const bucket = Math.floor(trade.timestamp_ms / INTERVAL_MS) * INTERVAL_MS;
+    const lastClosedOpen = this.lastClosedOpenTimeMs;
+
+    // Late prints may refine OHLCV only when they carry a sequence ID.
+    // They never become a live mark or trigger tick-level position logic.
+    if (this.current && bucket === this.current.open_time_ms &&
+        trade.timestamp_ms < this.current.last_trade_time_ms) {
+      if (trade.sequence !== null && trade.sequence !== undefined) {
+        const late = applyTradeToCandle(this.current, trade);
+        if (late.accepted) await this.persistCurrentCandle();
+      } else {
+        this.current.partial = true;
+        this.reconnectPending = true;
+        this.lastError = "out_of_order_trade_invalidated_warmup";
+        await this.persistCurrentCandle({ force: true });
+      }
+      return;
+    }
+    if (this.current && bucket < this.current.open_time_ms) {
+      this.current.partial = true;
+      this.reconnectPending = true;
+      this.lastError = "out_of_order_trade_invalidated_warmup";
+      await this.persistCurrentCandle({ force: true });
+      return;
+    }
+    if (!this.current && lastClosedOpen !== null && bucket <= lastClosedOpen) return;
+
+    let gapDetected = false;
+    let riskGapDetected = false;
+    const resuming = this.reconnectPending;
+    if (resuming) {
+      const resumeBucket = this.current ? this.current.open_time_ms : lastClosedOpen;
+      const referenceBucket = lastClosedOpen !== null ? lastClosedOpen : resumeBucket;
+      const adjacentResume = resumeBucket !== null && bucket === resumeBucket + INTERVAL_MS;
+      const missingMinutes = adjacentResume || referenceBucket === null ? 0 :
+        Math.max(0, Math.floor((bucket - referenceBucket) / INTERVAL_MS) - 1);
+      if (missingMinutes > 0) {
+        gapDetected = true;
+        riskGapDetected = missingMinutes > 2 || lastClosedOpen === null;
+        this.lastError = "reconnect_gap_missing_" + missingMinutes + "_minutes";
+      }
+    } else if (this.current) {
+      if (bucket > this.current.open_time_ms + INTERVAL_MS) {
+        gapDetected = true;
+        riskGapDetected = true;
+        this.lastError = "market_data_gap_detected";
+      }
+    } else if (lastClosedOpen !== null && bucket !== lastClosedOpen + INTERVAL_MS) {
+      gapDetected = true;
+      riskGapDetected = true;
+      this.lastError = "market_data_gap_after_finalization";
+    }
+
+    if (this.paperPersistedRecoveryPending) {
+      const savedAt = this.paperEngine ? Date.parse(this.paperEngine.stateSavedAtUtc) : NaN;
+      const age = Number.isFinite(savedAt) ? Math.max(0, (Date.now() - savedAt) / 1000) : NaN;
+      if (!Number.isFinite(age) || age > 300) riskGapDetected = true;
+      this.paperPersistedRecoveryPending = false;
+      this.paperPersistedStateAgeSeconds = null;
+    }
+
+    if (!this.current) {
+      this.current = { ...newCandle(trade, resuming || !(this.connectionOpenedAtMs < bucket)), source_session: this.sessionId };
+    } else if (bucket === this.current.open_time_ms) {
+      const result = applyTradeToCandle(this.current, trade);
+      if (!result.accepted) return;
+      this.current.source_session = this.sessionId;
+    } else {
+      const previous = this.current;
+      if (!previous.partial) this.persistComplete(previous);
+      const nextMinuteCanBeComplete = canCertifyCompleteMinute(previous, bucket, this.connectionOpenedAtMs);
+      this.current = { ...newCandle(trade, resuming || !nextMinuteCanBeComplete), source_session: this.sessionId };
+    }
+
+    this.reconnectPending = false;
+    this.lastAcceptedTradeMs = trade.timestamp_ms;
+    await this.persistCurrentCandle();
+    await this.processPaperTrade(trade, { gapDetected, riskGapDetected });
+  }
+
+  persistComplete(candle) {
+    this.sql.exec(`INSERT OR REPLACE INTO candles
+      (open_time_ms, open, high, low, close, volume, first_trade_time_ms,
+       last_trade_time_ms, source_session, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete')`, candle.open_time_ms, candle.open,
+      candle.high, candle.low, candle.close, candle.volume, candle.first_trade_time_ms,
+      candle.last_trade_time_ms, candle.source_session || this.sessionId || "unknown");
+    this.lastClosedOpenTimeMs = candle.open_time_ms;
+    // Bound retained history so public and strategy reads remain predictable.
+    this.sql.exec("DELETE FROM candles WHERE open_time_ms NOT IN (SELECT open_time_ms FROM candles ORDER BY open_time_ms DESC LIMIT 500)");
+  }
+}
+}
