@@ -151,10 +151,13 @@ class ServerCandleFeed:
             contiguous = snapshot.get("contiguous_closed_candles")
             if required != REQUIRED_CANDLES or isinstance(contiguous, bool) or not isinstance(contiguous, int):
                 raise ValueError("Worker snapshot readiness counts are invalid")
-            if snapshot.get("ready") is not True or snapshot.get("upstream_connected") is not True:
-                raise ValueError("server history or upstream is not ready")
-            if contiguous < REQUIRED_CANDLES:
-                raise ValueError("server history has fewer than 23 contiguous closed candles")
+            if snapshot.get("upstream_connected") is not True:
+                raise ValueError("server upstream is disconnected")
+            snapshot_ready = snapshot.get("ready") is True
+            if snapshot.get("ready") not in (True, False):
+                raise ValueError("Worker snapshot ready flag is invalid")
+            if snapshot_ready and contiguous < REQUIRED_CANDLES:
+                raise ValueError("Worker claims ready with fewer than 23 contiguous closed candles")
 
             raw_rows = snapshot.get("candles")
             if not isinstance(raw_rows, list):
@@ -181,10 +184,12 @@ class ServerCandleFeed:
             closed = validate_closed_candles(
                 rows, server_now_ms, interval_ms=60_000, limit=MAX_CANDLES
             )
-            if len(closed) < REQUIRED_CANDLES:
+            if not closed:
+                raise ValueError("Worker snapshot contains no validated closed candles")
+            if contiguous < len(closed):
                 raise ValueError(
-                    "Worker snapshot history is insufficient: returned {} validated closed candles; 23 required".format(
-                        len(closed)
+                    "Worker contiguous count {} is below {} validated closed rows".format(
+                        contiguous, len(closed)
                     )
                 )
             last_closed = _integer(closed[-1][0], "last closed candle time")
@@ -257,16 +262,25 @@ class ServerCandleFeed:
                 self.builder._fresh_contiguous_required = False
                 self.builder._fresh_contiguous_start_open_time = None
                 builder_status = self.builder.status()
-                if builder_status.get("ready") is not True:
-                    raise ValueError("validated server snapshot did not produce a ready builder")
+                builder_ready = builder_status.get("ready") is True
+                ready = bool(
+                    snapshot_ready and contiguous >= REQUIRED_CANDLES and builder_ready
+                )
+                if snapshot_ready and not builder_ready:
+                    raise ValueError("Worker claims ready but validated snapshot did not produce a ready builder")
+                if ready and len(closed) < REQUIRED_CANDLES:
+                    raise ValueError("ready snapshot did not contain 23 validated closed candles")
 
                 completed_ms = int(self.clock_ms())
                 return self._set_health({
-                    "worker_phase": "ready",
+                    "worker_phase": "ready" if ready else "warming_up",
                     "websocket_connected": False,
                     "upstream_connected": True,
-                    "ready": True,
-                    "builder_ready": True,
+                    "ready": ready,
+                    "builder_ready": builder_ready,
+                    "readiness_reason": "" if ready else "server_history_warming_up:{}/{}".format(
+                        min(contiguous, REQUIRED_CANDLES), REQUIRED_CANDLES
+                    ),
                     "closed_candles": len(closed),
                     "contiguous_closed_candles": contiguous,
                     "required_closed_candles": required,
