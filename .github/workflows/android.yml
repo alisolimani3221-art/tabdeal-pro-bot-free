@@ -18,6 +18,7 @@ on:
         type: boolean
   pull_request:
     branches:
+      - feat/server-paper-state-diagnostics-20261230
       - main
       - feat/read-only-entry-diagnostics-v168-20261227
       - fix/background-market-service-20261219
