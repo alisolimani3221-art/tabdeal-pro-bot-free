@@ -186,6 +186,12 @@ class ServerCandleFeed:
             )
             if not closed:
                 raise ValueError("Worker snapshot contains no validated closed candles")
+            if snapshot_ready and len(closed) < REQUIRED_CANDLES:
+                raise ValueError(
+                    "Worker snapshot history is insufficient: returned {} validated closed candles; 23 required".format(
+                        len(closed)
+                    )
+                )
             if contiguous < len(closed):
                 raise ValueError(
                     "Worker contiguous count {} is below {} validated closed rows".format(
