@@ -1,76 +1,71 @@
-import time
 import unittest
 from unittest.mock import patch
 
 import tabdeal_candle_endpoint_probe as probe
 
 
-class FuturesHistoryProbeTests(unittest.TestCase):
-    def contiguous_klines(self, count=23):
-        current_bucket = int(time.time() * 1000) // 60000 * 60000
-        start = current_bucket - count * 60000
-        return [
-            [start + index * 60000, "100", "102", "99", "101", "3.5"]
-            for index in range(count)
-        ]
+class CloudflareSnapshotProbeTests(unittest.TestCase):
+    def test_rejects_invalid_timeouts_before_network(self):
+        for value in (0, -1, 10.1, True, "bad", None):
+            with self.subTest(timeout=value):
+                with self.assertRaises(ValueError):
+                    probe.probe(timeout=value)
 
-    def test_accepts_only_contiguous_closed_minute_ohlcv(self):
-        valid, reason, count = probe._valid_klines(self.contiguous_klines())
-        self.assertTrue(valid)
-        self.assertIn("contiguous closed 1m", reason)
-        self.assertEqual(count, 23)
+    def test_uses_isolated_builder_and_authoritative_server_feed(self):
+        builder = type("Builder", (), {"status": lambda self: {"ready": True}})()
+        health = {
+            "ready": True,
+            "upstream_connected": True,
+            "closed_candles": 23,
+            "builder_status": {"ready": True},
+            "last_error": "",
+        }
 
-    def test_rejects_gapped_or_duplicate_candle_history(self):
-        rows = self.contiguous_klines()
-        for index in range(10, len(rows)):
-            rows[index][0] += 60000
-        valid, reason, _ = probe._valid_klines(rows)
-        self.assertFalse(valid)
-        self.assertIn("gap", reason)
+        class FakeFeed:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+            def poll_once(self):
+                return health
 
-        rows = self.contiguous_klines()
-        rows[10][0] = rows[9][0]
-        valid, reason, _ = probe._valid_klines(rows)
-        self.assertFalse(valid)
-        self.assertIn("duplicate", reason)
+        with patch("market_candles.TradeCandleBuilder", return_value=builder) as make_builder, \
+             patch("server_candle_feed.ServerCandleFeed", FakeFeed):
+            report = probe.probe(timeout=2)
 
-    def test_validates_public_trade_rows_without_accepting_bad_values(self):
-        valid, reason, count = probe._valid_trade_rows([
-            {"price": "100.5", "qty": "0.2", "time": 1800000000000},
-            {"price": "NaN", "qty": "1", "time": 1800000000001},
-        ])
-        self.assertTrue(valid)
-        self.assertIn("1 trade rows", reason)
-        self.assertEqual(count, 2)
-
-    def test_probe_is_bounded_and_read_only(self):
-        with self.assertRaises(ValueError):
-            probe.probe(timeout=6)
-        with self.assertRaises(ValueError):
-            probe.probe(timeout=0)
-
-        klines = self.contiguous_klines()
-
-        fake_context = object()
-
-        def fake_request(url, timeout, ssl_context):
-            self.assertLessEqual(timeout, 5)
-            self.assertIs(ssl_context, fake_context)
-            if "/klines?" in url:
-                return 200, klines, ""
-            return 404, None, "not found"
-
-        with patch.object(probe, "_verified_ssl_context", return_value=fake_context) as tls_context, \
-             patch.object(probe, "_request", side_effect=fake_request) as request:
-            report = probe.probe(timeout=1)
-        tls_context.assert_called_once_with()
-        self.assertEqual(request.call_count, 20)
-        self.assertEqual(report["status"], "validated_public_klines")
+        make_builder.assert_called_once_with("BTC_USDT", max_candles=2000)
+        self.assertEqual(report["status"], "validated_server_snapshot")
+        self.assertEqual(report["source"], "cloudflare_worker_https")
+        self.assertFalse(report["local_fallback"])
+        self.assertFalse(report["phone_websocket"])
         self.assertFalse(report["live_orders"])
-        self.assertEqual(
-            sum(1 for row in report["results"] if row["valid"] and row["kind"] == "candle"),
-            4,
-        )
+        self.assertEqual(report["results"][0]["rows"], 23)
+        self.assertTrue(report["results"][0]["valid"])
+
+    def test_unready_server_snapshot_fails_closed(self):
+        health = {
+            "ready": False,
+            "upstream_connected": True,
+            "closed_candles": 8,
+            "builder_status": {"ready": False},
+            "last_error": "history warming",
+        }
+
+        class FakeFeed:
+            def __init__(self, **kwargs):
+                pass
+            def poll_once(self):
+                return health
+
+        with patch("market_candles.TradeCandleBuilder") as make_builder, \
+             patch("server_candle_feed.ServerCandleFeed", FakeFeed):
+            report = probe.probe(timeout=3)
+
+        self.assertEqual(report["status"], "server_snapshot_not_ready")
+        self.assertFalse(report["results"][0]["valid"])
+        self.assertEqual(report["results"][0]["rows"], 8)
+        self.assertIn("history warming", report["results"][0]["detail"])
+        self.assertFalse(report["local_fallback"])
+        self.assertFalse(report["phone_websocket"])
+        self.assertFalse(report["live_orders"])
 
 
 if __name__ == "__main__":
