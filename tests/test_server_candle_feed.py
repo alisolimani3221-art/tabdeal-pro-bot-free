@@ -131,6 +131,7 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertIn("23/23", state["readiness_reason"])
         self.assertEqual(state["last_error"], "")
 
+    # Partial snapshots warm the indicators only; the engine remains fail-closed.
     def test_partial_server_history_is_ingested_but_never_marked_ready(self):
         self.closed = self.closed[-12:]
         self.readiness["contiguous_closed_candles"] = 12
