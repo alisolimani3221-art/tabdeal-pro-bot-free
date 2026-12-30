@@ -2,7 +2,7 @@
 # v1.103: combine Android platform trust roots with the bundled CA set for verified WebSocket TLS.
 # v1.99: preserve manual monitor control and recover the correct saved worker mode; paper-only.
 # v1.76: one-minute-only paper entry on the v1.75 single-stream baseline.
-name: Tabdeal Futures CI and signed APK build (v1.169)
+name: Tabdeal Futures CI and signed APK build (v1.170)
 # v1.57: validate Android same-process foreground keepalive and preserve the existing paper-only market worker. Live orders remain disabled.
 # v1.60: regression coverage includes deterministic read-only WebSocket handshake timeout handling.
 # v1.65: persist verified candles immediately on normal minute rollover.
@@ -443,7 +443,7 @@ jobs:
           retention-days: 7
 
       - name: Verify live Cloudflare server-only BTC candle feed
-        if: github.ref == 'refs/heads/server-only-candle-feed-20261226' || (github.ref == 'refs/heads/fix/atomic-app-candle-snapshot-v167-20261227' || ((github.ref == 'refs/heads/feat/read-only-entry-diagnostics-v168-20261227' || github.ref == 'refs/heads/fix/server-snapshot-freshness-v169-20261229') || (github.head_ref == 'feat/read-only-entry-diagnostics-v168-20261227' || github.head_ref == 'fix/server-snapshot-freshness-v169-20261229'))) || ((github.ref == 'refs/heads/feat/read-only-entry-diagnostics-v168-20261227' || github.ref == 'refs/heads/fix/server-snapshot-freshness-v169-20261229') || (github.head_ref == 'feat/read-only-entry-diagnostics-v168-20261227' || github.head_ref == 'fix/server-snapshot-freshness-v169-20261229'))
+        if: github.head_ref == 'fix/server-first-snapshot-initial-scan-v170' || github.ref == 'refs/heads/server-only-candle-feed-20261226' || (github.ref == 'refs/heads/fix/atomic-app-candle-snapshot-v167-20261227' || ((github.ref == 'refs/heads/feat/read-only-entry-diagnostics-v168-20261227' || github.ref == 'refs/heads/fix/server-snapshot-freshness-v169-20261229') || (github.head_ref == 'feat/read-only-entry-diagnostics-v168-20261227' || github.head_ref == 'fix/server-snapshot-freshness-v169-20261229'))) || ((github.ref == 'refs/heads/feat/read-only-entry-diagnostics-v168-20261227' || github.ref == 'refs/heads/fix/server-snapshot-freshness-v169-20261229') || (github.head_ref == 'feat/read-only-entry-diagnostics-v168-20261227' || github.head_ref == 'fix/server-snapshot-freshness-v169-20261229'))
         timeout-minutes: 1
         run: |
           python - <<'PY'
@@ -458,7 +458,7 @@ jobs:
               for attempt in range(3):
                   request = urllib.request.Request(
                       base + path,
-                      headers={"Accept": "application/json", "Cache-Control": "no-cache", "User-Agent": "TabdealFuturesAnalyzer/1.169 (CI server-feed probe)"},
+                      headers={"Accept": "application/json", "Cache-Control": "no-cache", "User-Agent": "TabdealFuturesAnalyzer/1.170 (CI server-feed probe)"},
                   )
                   try:
                       with urllib.request.urlopen(request, timeout=15) as response:
