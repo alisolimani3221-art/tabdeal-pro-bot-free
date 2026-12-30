@@ -134,6 +134,7 @@ class ServerCandleFeedTests(unittest.TestCase):
     # Partial snapshots warm the indicators only; the engine remains fail-closed.
     def test_partial_server_history_is_ingested_but_never_marked_ready(self):
         self.closed = self.closed[-12:]
+        self.candles["candles"] = self.closed
         self.readiness["contiguous_closed_candles"] = 12
         self.readiness["ready"] = False
         self.last_closed = self.closed[-1]["open_time_ms"]
