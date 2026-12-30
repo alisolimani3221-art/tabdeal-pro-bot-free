@@ -25,15 +25,13 @@ def probe(timeout=3):
     from server_candle_feed import REQUIRED_CANDLES, ServerCandleFeed
 
     http = {"status": None}
+    probe_timeout = timeout
 
     def request_get(url, headers=None, timeout=None):
-        requested = timeout if isinstance(timeout, (tuple, list)) else (timeout, timeout)
-        connect_timeout = min(5.0, float(requested[0] or 3.0))
-        read_timeout = min(10.0, float(requested[1] or 3.0))
         response = requests.get(
             url,
             headers=headers,
-            timeout=(connect_timeout, read_timeout),
+            timeout=(min(5.0, probe_timeout), min(10.0, probe_timeout)),
         )
         http["status"] = response.status_code
         return response
