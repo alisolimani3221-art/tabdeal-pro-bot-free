@@ -120,6 +120,12 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         self.assertEqual(second["status"], "error")
         self.assertFalse(second["ready"])
         self.assertFalse(second["upstream_connected"])
+        self.assertEqual(second["contiguous_closed_candles"], 0)
+        self.assertEqual(second["validated_candle_count"], 0)
+        self.assertEqual(second["server_candle_count"], 0)
+        self.assertEqual(second["ready_sources"], [])
+        self.assertIsNone(second["server_last_closed_open_time_ms"])
+        self.assertEqual(second["local_comparison_status"], "unavailable")
         self.assertEqual(second["last_success_ms"], last_success)
         self.assertIn("network timeout", second["error"])
 
