@@ -83,6 +83,10 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertEqual(len(self.builder.candles_for_analysis()), 24)
         self.assertEqual(len(self.requests), 1)
         self.assertIn("/snapshot?interval=1m&limit=500", self.requests[0][0])
+        self.assertEqual(self.requests[0][1]["timeout"], (5.0, 10.0))
+        self.assertEqual(state["request_timeout_connect_seconds"], 5.0)
+        self.assertEqual(state["request_timeout_read_seconds"], 10.0)
+        self.assertIsNotNone(state["last_http_request_duration_ms"])
 
     def test_success_freshness_timestamp_is_recorded_after_slow_http_response(self):
         original_get = self.feed.request_get
@@ -233,6 +237,9 @@ class ServerCandleFeedTests(unittest.TestCase):
         self.assertFalse(state["ready"])
         self.assertFalse(state["upstream_connected"])
         self.assertEqual(state["worker_phase"], "server_unavailable")
+        self.assertIn("request_timeout_config=connect:5.0s/read:10.0s", state["last_error"])
+        self.assertEqual(state["last_request_exception_type"], "TimeoutError")
+        self.assertIsNotNone(state["last_http_request_duration_ms"])
         self.assertEqual(len(feed.builder.closed), 0)
         self.assertEqual(feed.builder.current, None)
 
