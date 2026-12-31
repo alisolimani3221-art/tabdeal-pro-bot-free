@@ -76,6 +76,12 @@ class ServerCandleFeed:
             "received_messages": 0,
             "last_error": "",
             "last_success_ms": None,
+            "last_request_started_ms": None,
+            "last_request_completed_ms": None,
+            "last_http_request_duration_ms": None,
+            "last_request_exception_type": "",
+            "request_timeout_connect_seconds": REQUEST_TIMEOUT[0],
+            "request_timeout_read_seconds": REQUEST_TIMEOUT[1],
             "server_time_ms": None,
             "last_trade_time_ms": None,
             "last_price": None,
@@ -145,6 +151,8 @@ class ServerCandleFeed:
                     self.symbol, MAX_CANDLES
                 )
             )
+            http_completed_ms = int(self.clock_ms())
+            http_duration_ms = max(0, http_completed_ms - poll_started_ms)
             if snapshot.get("symbol") != self.symbol or snapshot.get("interval") != "1m":
                 raise ValueError("Worker snapshot symbol/interval mismatch")
             required = snapshot.get("required_closed_candles")
@@ -293,6 +301,12 @@ class ServerCandleFeed:
                     "last_success_ms": completed_ms,
                     "last_check_ms": completed_ms,
                     "last_poll_duration_ms": max(0, completed_ms - poll_started_ms),
+                    "last_request_started_ms": poll_started_ms,
+                    "last_request_completed_ms": http_completed_ms,
+                    "last_http_request_duration_ms": http_duration_ms,
+                    "last_request_exception_type": "",
+                    "request_timeout_connect_seconds": REQUEST_TIMEOUT[0],
+                    "request_timeout_read_seconds": REQUEST_TIMEOUT[1],
                     "server_time_ms": server_now_ms,
                     "last_trade_time_ms": last_trade_ms,
                     "last_price": price,
@@ -302,6 +316,7 @@ class ServerCandleFeed:
                 })
         except Exception as exc:
             failed_ms = int(self.clock_ms())
+            http_duration_ms = max(0, failed_ms - poll_started_ms)
             # Fail closed: never expose stale candles or consult a local fallback.
             with self._lock:
                 self.builder.current = None
@@ -315,9 +330,18 @@ class ServerCandleFeed:
                     ),
                     "ready": False,
                     "builder_ready": False,
-                    "last_error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
+                    "last_error": "{}: {}; request_timeout_config=connect:{}s/read:{}s; elapsed_ms={}".format(
+                        type(exc).__name__, str(exc)[:140],
+                        REQUEST_TIMEOUT[0], REQUEST_TIMEOUT[1], http_duration_ms,
+                    ),
                     "last_check_ms": failed_ms,
-                    "last_poll_duration_ms": max(0, failed_ms - poll_started_ms),
+                    "last_poll_duration_ms": http_duration_ms,
+                    "last_request_started_ms": poll_started_ms,
+                    "last_request_completed_ms": failed_ms,
+                    "last_http_request_duration_ms": http_duration_ms,
+                    "last_request_exception_type": type(exc).__name__,
+                    "request_timeout_connect_seconds": REQUEST_TIMEOUT[0],
+                    "request_timeout_read_seconds": REQUEST_TIMEOUT[1],
                     "builder_status": snapshot_status,
                 })
 
