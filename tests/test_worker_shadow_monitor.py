@@ -136,5 +136,31 @@ class WorkerShadowMonitorTests(unittest.TestCase):
         self.assertIn("network timeout", second["error"])
 
 
+    @patch("worker_shadow_monitor.requests.get")
+    def test_reports_raw_timestamp_reason_when_server_count_exceeds_closed_rows(self, get):
+        server_now = 1_800_000_000_000
+        payload = server_snapshot(server_now, count=23, ready=False)
+        # Simulate a Worker history whose minute buckets are shifted into the
+        # future relative to its own server clock. Only the first row is closed.
+        for row in payload["candles"]:
+            row["open_time_ms"] += 22 * 60_000
+        payload["last_closed_open_time_ms"] = payload["candles"][-1]["open_time_ms"]
+        payload["contiguous_closed_candles"] = 23
+        get.return_value = FakeResponse(payload)
+        state = self.monitor.poll_once()
+
+        self.assertEqual(state["status"], "error")
+        self.assertEqual(state["server_candle_count"], 23)
+        self.assertEqual(state["validated_candle_count"], 1)
+        self.assertEqual(state["raw_closed_candidate_rows"], 1)
+        self.assertEqual(state["raw_closed_contiguous_suffix"], 1)
+        self.assertEqual(state["raw_current_or_future_rows"], 22)
+        self.assertEqual(state["server_current_bucket_ms"], server_now - (server_now % 60_000))
+        self.assertEqual(
+            state["raw_rejected_samples"][0]["reason"], "current_or_future_bucket"
+        )
+        self.assertTrue(state["local_trading_feed_unchanged"])
+
+
 if __name__ == "__main__":
     unittest.main()
