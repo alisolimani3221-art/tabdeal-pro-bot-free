@@ -76,6 +76,12 @@ class ServerCandleFeed:
             "received_messages": 0,
             "last_error": "",
             "last_success_ms": None,
+            "last_request_started_ms": None,
+            "last_request_completed_ms": None,
+            "last_http_request_duration_ms": None,
+            "last_request_exception_type": "",
+            "request_timeout_connect_seconds": REQUEST_TIMEOUT[0],
+            "request_timeout_read_seconds": REQUEST_TIMEOUT[1],
             "server_time_ms": None,
             "last_trade_time_ms": None,
             "last_price": None,
@@ -93,7 +99,7 @@ class ServerCandleFeed:
             headers={
                 "Accept": "application/json",
                 "Cache-Control": "no-cache",
-                "User-Agent": "TabdealFuturesAnalyzer/1.167 (Android; atomic server snapshot)",
+                "User-Agent": "TabdealFuturesAnalyzer/1.171 (Android; atomic server snapshot)",
             },
             timeout=REQUEST_TIMEOUT,
         )
@@ -145,16 +151,21 @@ class ServerCandleFeed:
                     self.symbol, MAX_CANDLES
                 )
             )
+            http_completed_ms = int(self.clock_ms())
+            http_duration_ms = max(0, http_completed_ms - poll_started_ms)
             if snapshot.get("symbol") != self.symbol or snapshot.get("interval") != "1m":
                 raise ValueError("Worker snapshot symbol/interval mismatch")
             required = snapshot.get("required_closed_candles")
             contiguous = snapshot.get("contiguous_closed_candles")
             if required != REQUIRED_CANDLES or isinstance(contiguous, bool) or not isinstance(contiguous, int):
                 raise ValueError("Worker snapshot readiness counts are invalid")
-            if snapshot.get("ready") is not True or snapshot.get("upstream_connected") is not True:
-                raise ValueError("server history or upstream is not ready")
-            if contiguous < REQUIRED_CANDLES:
-                raise ValueError("server history has fewer than 23 contiguous closed candles")
+            if snapshot.get("upstream_connected") is not True:
+                raise ValueError("server upstream is disconnected")
+            snapshot_ready = snapshot.get("ready") is True
+            if snapshot.get("ready") not in (True, False):
+                raise ValueError("Worker snapshot ready flag is invalid")
+            if snapshot_ready and contiguous < REQUIRED_CANDLES:
+                raise ValueError("Worker claims ready with fewer than 23 contiguous closed candles")
 
             raw_rows = snapshot.get("candles")
             if not isinstance(raw_rows, list):
@@ -181,10 +192,18 @@ class ServerCandleFeed:
             closed = validate_closed_candles(
                 rows, server_now_ms, interval_ms=60_000, limit=MAX_CANDLES
             )
-            if len(closed) < REQUIRED_CANDLES:
+            if not closed:
+                raise ValueError("Worker snapshot contains no validated closed candles")
+            if snapshot_ready and len(closed) < REQUIRED_CANDLES:
                 raise ValueError(
                     "Worker snapshot history is insufficient: returned {} validated closed candles; 23 required".format(
                         len(closed)
+                    )
+                )
+            if contiguous < len(closed):
+                raise ValueError(
+                    "Worker contiguous count {} is below {} validated closed rows".format(
+                        contiguous, len(closed)
                     )
                 )
             last_closed = _integer(closed[-1][0], "last closed candle time")
@@ -257,22 +276,37 @@ class ServerCandleFeed:
                 self.builder._fresh_contiguous_required = False
                 self.builder._fresh_contiguous_start_open_time = None
                 builder_status = self.builder.status()
-                if builder_status.get("ready") is not True:
-                    raise ValueError("validated server snapshot did not produce a ready builder")
+                builder_ready = builder_status.get("ready") is True
+                ready = bool(
+                    snapshot_ready and contiguous >= REQUIRED_CANDLES and builder_ready
+                )
+                if snapshot_ready and not builder_ready:
+                    raise ValueError("Worker claims ready but validated snapshot did not produce a ready builder")
+                if ready and len(closed) < REQUIRED_CANDLES:
+                    raise ValueError("ready snapshot did not contain 23 validated closed candles")
 
                 completed_ms = int(self.clock_ms())
                 return self._set_health({
-                    "worker_phase": "ready",
+                    "worker_phase": "ready" if ready else "warming_up",
                     "websocket_connected": False,
                     "upstream_connected": True,
-                    "ready": True,
-                    "builder_ready": True,
+                    "ready": ready,
+                    "builder_ready": builder_ready,
+                    "readiness_reason": "" if ready else "server_history_warming_up:{}/{}".format(
+                        min(contiguous, REQUIRED_CANDLES), REQUIRED_CANDLES
+                    ),
                     "closed_candles": len(closed),
                     "contiguous_closed_candles": contiguous,
                     "required_closed_candles": required,
                     "last_success_ms": completed_ms,
                     "last_check_ms": completed_ms,
                     "last_poll_duration_ms": max(0, completed_ms - poll_started_ms),
+                    "last_request_started_ms": poll_started_ms,
+                    "last_request_completed_ms": http_completed_ms,
+                    "last_http_request_duration_ms": http_duration_ms,
+                    "last_request_exception_type": "",
+                    "request_timeout_connect_seconds": REQUEST_TIMEOUT[0],
+                    "request_timeout_read_seconds": REQUEST_TIMEOUT[1],
                     "server_time_ms": server_now_ms,
                     "last_trade_time_ms": last_trade_ms,
                     "last_price": price,
@@ -282,6 +316,7 @@ class ServerCandleFeed:
                 })
         except Exception as exc:
             failed_ms = int(self.clock_ms())
+            http_duration_ms = max(0, failed_ms - poll_started_ms)
             # Fail closed: never expose stale candles or consult a local fallback.
             with self._lock:
                 self.builder.current = None
@@ -295,9 +330,18 @@ class ServerCandleFeed:
                     ),
                     "ready": False,
                     "builder_ready": False,
-                    "last_error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
+                    "last_error": "{}: {}; request_timeout_config=connect:{}s/read:{}s; elapsed_ms={}".format(
+                        type(exc).__name__, str(exc)[:140],
+                        REQUEST_TIMEOUT[0], REQUEST_TIMEOUT[1], http_duration_ms,
+                    ),
                     "last_check_ms": failed_ms,
-                    "last_poll_duration_ms": max(0, failed_ms - poll_started_ms),
+                    "last_poll_duration_ms": http_duration_ms,
+                    "last_request_started_ms": poll_started_ms,
+                    "last_request_completed_ms": failed_ms,
+                    "last_http_request_duration_ms": http_duration_ms,
+                    "last_request_exception_type": type(exc).__name__,
+                    "request_timeout_connect_seconds": REQUEST_TIMEOUT[0],
+                    "request_timeout_read_seconds": REQUEST_TIMEOUT[1],
                     "builder_status": snapshot_status,
                 })
 

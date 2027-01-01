@@ -45,6 +45,26 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertIn("android_websocket_disabled=True", main)
         self.assertIn("local_candle_fallback=False", main)
 
+    def test_first_valid_server_snapshot_is_not_misclassified_as_a_data_gap(self):
+        main = Path("main.py").read_text(encoding="utf-8")
+        start = main.index("    def _server_only_paper_stream_worker(self, symbol, builder, engine):")
+        end = main.index("    def _paper_stream_worker(self, symbol, builder, engine):", start)
+        method = main[start:end]
+        self.assertIn("has_seen_valid_snapshot = False", method)
+        self.assertIn("if has_seen_valid_snapshot and not snapshot_recent:", method)
+        self.assertIn("has_seen_valid_snapshot = True", method)
+        self.assertLess(
+            method.index("has_seen_valid_snapshot = True"),
+            method.index("if data_gap_pending:"),
+        )
+        self.assertIn("self.update_technical_labels(value)", method)
+
+    def test_server_feed_user_agent_matches_app_version(self):
+        feed = Path("server_candle_feed.py").read_text(encoding="utf-8")
+        diagnostics = Path("ai_diagnostics.py").read_text(encoding="utf-8")
+        self.assertIn("TabdealFuturesAnalyzer/1.171", feed)
+        self.assertIn('APP_VERSION = "1.171"', diagnostics)
+
     def test_server_runner_uses_only_validated_worker_snapshots(self):
         feed = Path("server_candle_feed.py").read_text(encoding="utf-8")
         self.assertIn("WORKER_BASE_URL", feed)
@@ -70,6 +90,24 @@ class ServerOnlyIntegrationTests(unittest.TestCase):
         self.assertIn("WorkerShadowMonitor(shadow_path)", startup)
         self.assertNotIn("local_candles_provider", startup)
         self.assertNotIn("load_latest_contiguous_candles", startup)
+
+    def test_active_app_reports_standby_service_as_waiting_not_disconnected(self):
+        diagnostics = Path("ai_diagnostics.py").read_text(encoding="utf-8")
+        self.assertIn('waiting_for_app = status.get("state") == "app_process_alive"', diagnostics)
+        self.assertIn('"standby_waiting_for_app" if waiting_for_app', diagnostics)
+        self.assertIn("در حالت آماده‌باش برقرار نمی‌شود", diagnostics)
+        self.assertIn("پس از تحویل کار به سرویس بررسی می‌شود", diagnostics)
+
+
+    def test_manual_candle_recovery_probe_uses_authoritative_cloudflare_snapshot(self):
+        probe = Path("tabdeal_candle_endpoint_probe.py").read_text(encoding="utf-8")
+        self.assertIn("from server_candle_feed import REQUIRED_CANDLES, ServerCandleFeed", probe)
+        self.assertIn("feed.poll_once()", probe)
+        self.assertIn('"source": "cloudflare_worker_https"', probe)
+        self.assertIn('"local_fallback": False', probe)
+        self.assertIn('"phone_websocket": False', probe)
+        self.assertNotIn("api1.tabdeal.org", probe)
+        self.assertNotIn("continuousKlines", probe)
 
     def test_background_service_config_contains_no_local_candle_paths(self):
         main = Path("main.py").read_text(encoding="utf-8")

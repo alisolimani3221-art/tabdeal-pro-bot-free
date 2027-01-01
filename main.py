@@ -92,7 +92,7 @@ except Exception as _external_log_error:
 from android_tls import mount_tabdeal_tls_compat
 
 # v1.114 CI/release gate: diagnostics and package metadata are version-aligned.
-APP_VERSION = "1.169"  # Read-only entry diagnostics; server-only paper trading
+APP_VERSION = "1.171"  # Read-only entry diagnostics; server-only paper trading
 # v1.107: arm direct no-proxy retry from low-level connect exceptions; callbacks are not invoked by WebSocket.connect().
 # v1.95: separate transport heartbeat from market-data silence; preserve safe candle warm-up gates.
 # v1.90: both market monitoring modes require explicit manual activation.
@@ -2065,16 +2065,16 @@ class FuturesAnalyzerApp(App):
                 refresh_history_probe_line("آزمایش قبلی هنوز در حال اجراست.")
                 return
             history_probe_button.disabled = True
-            history_probe_button.text = fa("در حال آزمایش مسیرهای عمومی...")
-            refresh_history_probe_line("در حال بررسی دستی؛ فقط درخواست GET عمومی، بدون کلید و بدون سفارش.")
+            history_probe_button.text = fa("در حال آزمایش بازیابی از سرور...")
+            refresh_history_probe_line("در حال بررسی Snapshot رسمی Cloudflare؛ فقط GET، بدون کلید و بدون سفارش.")
 
             def worker():
                 try:
                     from tabdeal_candle_endpoint_probe import probe
                     result = probe(timeout=3)
                     rows = result.get("results", []) if isinstance(result, dict) else []
-                    valid_candles = sum(1 for item in rows if item.get("valid") and item.get("kind") == "candle")
-                    valid_trades = sum(1 for item in rows if item.get("valid") and item.get("kind") == "trades")
+                    valid_candles = sum(int(item.get("rows") or 1) for item in rows if item.get("valid") and item.get("kind") == "candle")
+                    valid_trades = sum(int(item.get("rows") or 1) for item in rows if item.get("valid") and item.get("kind") == "trades")
                     counts = {}
                     for item in rows:
                         code = str(item.get("http_status") or item.get("detail") or "unknown")
@@ -2093,9 +2093,9 @@ class FuturesAnalyzerApp(App):
                     elif tls_failed:
                         outcome = "اعتبارسنجی گواهی TLS ناموفق بود؛ درباره وجود مسیر تاریخچه نمی‌توان نتیجه گرفت."
                     elif not_found_only:
-                        outcome = "تمام مسیرهای بررسی‌شده پاسخ 404 دادند؛ API عمومی تاریخچه تأیید نشد."
+                        outcome = "مسیر Snapshot سرور پیدا نشد (404)؛ مسیر بازیابی سرور باید بررسی شود."
                     else:
-                        outcome = "هیچ مسیر تاریخچه معتبری تأیید نشد."
+                        outcome = "بازیابی از Snapshot سرور هنوز تأیید نشده است."
                     outcome += " بررسی: {}؛ پاسخ‌ها: {}؛ سفارش واقعی: غیرفعال.".format(
                         len(rows), ", ".join("{}×{}".format(key, value) for key, value in sorted(counts.items()))[:100]
                     )
@@ -3395,6 +3395,11 @@ class FuturesAnalyzerApp(App):
             )
         )
         data_gap_pending = startup_recovery_requires_flatten
+        # The worker starts before the first HTTP poll can finish. That initial
+        # not-ready state is startup warm-up, not a reconnect/data gap. Only
+        # treat a stale snapshot as a gap after at least one valid snapshot
+        # has actually been observed in this worker session.
+        has_seen_valid_snapshot = False
         position_entry_closed_open = None
         last_scanned_closed_open = None
         last_technical = None
@@ -3447,7 +3452,7 @@ class FuturesAnalyzerApp(App):
                 # only a sustained loss of fresh server data is treated as a
                 # position-continuity gap. This avoids needless flattening on
                 # one transient mobile-network timeout.
-                if not snapshot_recent:
+                if has_seen_valid_snapshot and not snapshot_recent:
                     data_gap_pending = True
                 self._update_engine_health(
                     worker_phase="waiting_for_server_candles",
@@ -3504,6 +3509,10 @@ class FuturesAnalyzerApp(App):
                 if self.auto_stop_event.wait(0.5):
                     return
                 continue
+
+            # From this point onward the snapshot and shared builder have
+            # passed all server-only freshness/continuity checks.
+            has_seen_valid_snapshot = True
 
             if data_gap_pending:
                 if engine.position is not None:
@@ -3619,6 +3628,11 @@ class FuturesAnalyzerApp(App):
                     last_scanned_closed_open = last_closed_open
                     last_scan_monotonic = time.monotonic()
                     last_technical = technical
+                    # Publish the exact snapshot used by the paper engine to
+                    # the existing analysis panel on Kivy's UI thread.
+                    Clock.schedule_once(
+                        lambda dt, value=dict(technical): self.update_technical_labels(value), 0
+                    )
 
                     events = result.get("events", [])
                     if events:

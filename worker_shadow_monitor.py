@@ -121,6 +121,11 @@ class WorkerShadowMonitor:
     def poll_once(self):
         now_ms = int(time.time() * 1000)
         snapshot = None
+        raw_rows = None
+        validated = []
+        server_now_ms = None
+        contiguous = None
+        reported_last = None
         try:
             # One atomic server snapshot keeps readiness and candle history aligned.
             # Use the Worker clock: phone clock skew must not discard valid candles.
@@ -220,6 +225,7 @@ class WorkerShadowMonitor:
                         "error: {}: {}".format(type(compare_exc).__name__, str(compare_exc)[:100])
                     )
             contiguous = _safe_int(snapshot.get("contiguous_closed_candles"))
+            reported_last = _safe_int(snapshot.get("last_closed_open_time_ms"))
             required = _safe_int(snapshot.get("required_closed_candles"))
             if contiguous is None or required != 23:
                 raise ValueError("Worker snapshot readiness counts are invalid")
@@ -235,7 +241,6 @@ class WorkerShadowMonitor:
                         required, len(validated)
                     )
                 )
-            reported_last = _safe_int(snapshot.get("last_closed_open_time_ms"))
             if reported_last is not None:
                 snapshot_delta = validated[-1][0] - reported_last if validated else None
                 if snapshot_delta is None or snapshot_delta < 0 or snapshot_delta > 60_000:
@@ -257,6 +262,10 @@ class WorkerShadowMonitor:
                     "server_candle_count": len(raw_rows),
                     "server_last_closed_open_time_ms": _safe_int(snapshot.get("last_closed_open_time_ms")),
                     "validated_candle_count": len(validated),
+                    "server_reported_contiguous_candles": contiguous,
+                    "server_time_ms": server_now_ms,
+                    "validated_first_open_time_ms": validated[0][0] if validated else None,
+                    "validated_last_open_time_ms": validated[-1][0] if validated else None,
                     **comparison,
                     "conflict_count": _safe_int(snapshot.get("conflict_count")),
                     "source_conflict_count": _safe_int(snapshot.get("source_conflict_count")),
@@ -272,7 +281,26 @@ class WorkerShadowMonitor:
                     "status": "error",
                     "last_check_ms": now_ms,
                     "ready": False,
+                    "required_closed_candles": 23,
+                    "contiguous_closed_candles": 0,
                     "upstream_connected": bool(snapshot and snapshot.get("upstream_connected") is True),
+                    "ready_sources": [],
+                    "server_candle_count": len(raw_rows) if isinstance(raw_rows, list) else 0,
+                    "server_last_closed_open_time_ms": reported_last,
+                    "validated_candle_count": len(validated),
+                    "server_reported_contiguous_candles": contiguous,
+                    "server_time_ms": server_now_ms,
+                    "validated_first_open_time_ms": validated[0][0] if validated else None,
+                    "validated_last_open_time_ms": validated[-1][0] if validated else None,
+                    "local_overlap_count": 0,
+                    "local_match_count": 0,
+                    "local_mismatch_count": 0,
+                    "local_mismatch_fields": {},
+                    "local_mismatch_examples": [],
+                    "local_comparison_status": "unavailable",
+                    "conflict_count": None,
+                    "source_conflict_count": None,
+                    "rejected": None,
                     "error": "{}: {}".format(type(exc).__name__, str(exc)[:180]),
                     "local_trading_feed_unchanged": True,
                 })
