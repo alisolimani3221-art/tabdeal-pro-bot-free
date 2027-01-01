@@ -4499,19 +4499,30 @@ class FuturesAnalyzerApp(App):
         state = monitor.snapshot()
         return (
             "status={}; ready={}; candles={}/{}; upstream_connected={}; "
-            "ready_sources={}; validated={}; local_compare={} "
-            "overlap={}/match={}/mismatch={}; field_mismatch={}; samples={}; conflicts={}; error={}"
+            "ready_sources={}; raw/validated={}/{}; closed_candidates={}; "
+            "closed_suffix={}; server_bucket_ms={}; raw_range_ms={}->{}; "
+            "rejected_ts/future/ohlcv/order={}/{}/{}/{}; raw_rejects={}; "
+            "local_compare={} overlap={}/match={}/mismatch={}; "
+            "field_mismatch={}; samples={}; conflicts={}; error={}"
         ).format(
             state.get("status"), state.get("ready"),
             state.get("contiguous_closed_candles"),
             state.get("required_closed_candles"),
             state.get("upstream_connected"), state.get("ready_sources"),
-            state.get("validated_candle_count"),
+            state.get("server_candle_count"), state.get("validated_candle_count"),
+            state.get("raw_closed_candidate_rows"),
+            state.get("raw_closed_contiguous_suffix"),
+            state.get("server_current_bucket_ms"),
+            state.get("raw_first_open_time_ms"), state.get("raw_last_open_time_ms"),
+            state.get("raw_invalid_timestamp_or_alignment"),
+            state.get("raw_current_or_future_rows"),
+            state.get("raw_invalid_ohlcv_rows"), state.get("raw_ordering_violations"),
+            str(state.get("raw_rejected_samples") or [])[:420],
             state.get("local_comparison_status"),
             state.get("local_overlap_count"), state.get("local_match_count"),
             state.get("local_mismatch_count"),
             str(state.get("local_mismatch_fields") or {})[:220],
-            str(state.get("local_mismatch_examples") or [])[:420],
+            str(state.get("local_mismatch_examples") or [])[:300],
             state.get("conflict_count"), state.get("error") or "none"
         )
 
