@@ -24,6 +24,89 @@ def _safe_int(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _snapshot_row_diagnostics(rows, server_now_ms):
+    """Explain exactly why raw Worker rows do or do not qualify as closed minutes."""
+    interval_ms = 60_000
+    bucket_ms = server_now_ms - (server_now_ms % interval_ms)
+    result = {
+        "raw_first_open_time_ms": None,
+        "raw_last_open_time_ms": None,
+        "server_current_bucket_ms": bucket_ms,
+        "raw_invalid_timestamp_or_alignment": 0,
+        "raw_current_or_future_rows": 0,
+        "raw_invalid_ohlcv_rows": 0,
+        "raw_ordering_violations": 0,
+        "raw_closed_candidate_rows": 0,
+        "raw_closed_contiguous_suffix": 0,
+        "raw_rejected_samples": [],
+    }
+    stamps = []
+    previous = None
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            result["raw_invalid_timestamp_or_alignment"] += 1
+            if len(result["raw_rejected_samples"]) < 5:
+                result["raw_rejected_samples"].append({"index": index, "reason": "row_not_object"})
+            continue
+        stamp = row.get("open_time_ms")
+        if _safe_int(stamp) is None or stamp <= 0 or stamp % interval_ms:
+            result["raw_invalid_timestamp_or_alignment"] += 1
+            reason = "invalid_timestamp_or_alignment"
+        elif previous is not None and stamp <= previous:
+            result["raw_ordering_violations"] += 1
+            reason = "duplicate_or_out_of_order_timestamp"
+        else:
+            previous = stamp
+            if result["raw_first_open_time_ms"] is None:
+                result["raw_first_open_time_ms"] = stamp
+            result["raw_last_open_time_ms"] = stamp
+            if stamp >= bucket_ms:
+                result["raw_current_or_future_rows"] += 1
+                reason = "current_or_future_bucket"
+            else:
+                values = []
+                valid = True
+                for key in ("open", "high", "low", "close", "volume"):
+                    value = row.get(key)
+                    if isinstance(value, bool):
+                        valid = False
+                        break
+                    try:
+                        number = float(value)
+                    except (TypeError, ValueError, OverflowError):
+                        valid = False
+                        break
+                    if not math.isfinite(number):
+                        valid = False
+                        break
+                    values.append(number)
+                if (not valid or min(values[:4]) <= 0 or values[4] < 0
+                        or values[1] < max(values[0], values[3], values[2])
+                        or values[2] > min(values[0], values[3], values[1])):
+                    result["raw_invalid_ohlcv_rows"] += 1
+                    reason = "invalid_ohlcv"
+                else:
+                    result["raw_closed_candidate_rows"] += 1
+                    stamps.append(stamp)
+                    reason = None
+        if reason and len(result["raw_rejected_samples"]) < 5:
+            result["raw_rejected_samples"].append({
+                "index": index,
+                "open_time_ms": stamp if isinstance(stamp, int) and not isinstance(stamp, bool) else None,
+                "delta_from_server_bucket_ms": (
+                    stamp - bucket_ms if isinstance(stamp, int) and not isinstance(stamp, bool) else None
+                ),
+                "reason": reason,
+            })
+    suffix = 0
+    for index in range(len(stamps) - 1, -1, -1):
+        if index < len(stamps) - 1 and stamps[index + 1] - stamps[index] != interval_ms:
+            break
+        suffix += 1
+    result["raw_closed_contiguous_suffix"] = suffix
+    return result
+
+
 class WorkerShadowMonitor:
     def __init__(self, state_path, symbol="BTC_USDT", base_url=WORKER_BASE_URL,
                  local_candles_provider=None):
@@ -46,6 +129,16 @@ class WorkerShadowMonitor:
             "upstream_connected": False,
             "ready_sources": [],
             "server_candle_count": 0,
+            "raw_first_open_time_ms": None,
+            "raw_last_open_time_ms": None,
+            "server_current_bucket_ms": None,
+            "raw_invalid_timestamp_or_alignment": 0,
+            "raw_current_or_future_rows": 0,
+            "raw_invalid_ohlcv_rows": 0,
+            "raw_ordering_violations": 0,
+            "raw_closed_candidate_rows": 0,
+            "raw_closed_contiguous_suffix": 0,
+            "raw_rejected_samples": [],
             "server_last_closed_open_time_ms": None,
             "validated_candle_count": 0,
             "local_overlap_count": 0,
@@ -126,6 +219,7 @@ class WorkerShadowMonitor:
         server_now_ms = None
         contiguous = None
         reported_last = None
+        row_diagnostics = {}
         try:
             # One atomic server snapshot keeps readiness and candle history aligned.
             # Use the Worker clock: phone clock skew must not discard valid candles.
@@ -142,6 +236,7 @@ class WorkerShadowMonitor:
             server_now_ms = _safe_int(snapshot.get("server_time_ms"))
             if server_now_ms is None or server_now_ms <= 0:
                 raise ValueError("Worker snapshot server time is invalid")
+            row_diagnostics = _snapshot_row_diagnostics(raw_rows, server_now_ms)
             normalized_rows = []
             for row in raw_rows:
                 if not isinstance(row, dict):
@@ -260,6 +355,7 @@ class WorkerShadowMonitor:
                     "upstream_connected": snapshot.get("upstream_connected") is True,
                     "ready_sources": snapshot.get("ready_sources") if isinstance(snapshot.get("ready_sources"), list) else [],
                     "server_candle_count": len(raw_rows),
+                    **row_diagnostics,
                     "server_last_closed_open_time_ms": _safe_int(snapshot.get("last_closed_open_time_ms")),
                     "validated_candle_count": len(validated),
                     "server_reported_contiguous_candles": contiguous,
@@ -286,6 +382,7 @@ class WorkerShadowMonitor:
                     "upstream_connected": bool(snapshot and snapshot.get("upstream_connected") is True),
                     "ready_sources": [],
                     "server_candle_count": len(raw_rows) if isinstance(raw_rows, list) else 0,
+                    **row_diagnostics,
                     "server_last_closed_open_time_ms": reported_last,
                     "validated_candle_count": len(validated),
                     "server_reported_contiguous_candles": contiguous,
