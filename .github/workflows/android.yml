@@ -543,6 +543,12 @@ jobs:
                     "forming_adjacent={}".format(forming_adjacent),
                     "forming_partial={}".format(forming.get("partial") if isinstance(forming, dict) else None),
                     "trade_age_ms={}".format(trade_age))
+              raise SystemExit(
+                  "RELEASE BLOCKED: Cloudflare BTC snapshot is reachable but not ready "
+                  "({}/23 contiguous closed candles). APK CI must not report a "
+                  "release-ready result until the server supplies 23 validated candles."
+                  .format(contiguous)
+              )
           PY
 
       - name: Live read-only scan of every active futures order book
